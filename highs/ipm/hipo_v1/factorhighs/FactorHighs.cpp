@@ -153,7 +153,8 @@ Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
 
   Int status =
       HighsExtras::metis::nodeND(&n, full_ptr, full_rows, nullptr, options,
-                                 perm, iperm.data(), options_.should_stop, options_.stop_data);
+                                 perm, iperm.data(), options_.should_stop,
+                                 options_.stop_data, nullptr);
 
   if (options_.one_indexing)
     for (Int i = 0; i < n; ++i) perm[i]++;

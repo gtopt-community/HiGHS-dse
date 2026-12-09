@@ -104,6 +104,10 @@ void FHsolver::setParallel(bool tree, bool node) {
   options_.parallel_node = node;
 }
 
+void FHsolver::setParallelMetis(bool parallel) {
+  options_.parallel_metis = parallel;
+}
+
 void FHsolver::setParallelSolve(bool forward, bool backward, bool diag) {
   options_.parallel_forward = forward;
   options_.parallel_backward = backward;
@@ -162,13 +166,17 @@ static Int getFull(Int n, Int nz, const Int* rows, const Int* ptr,
 }
 
 // Runs f(a) and g(b) in parallel, for METIS to order two subgraphs at once
-void metisForkCallback(void* data, void (*f)(void*), void* a, void (*g)(void*),
-                       void* b) {
-  (void)data;
+static void metisForkCallback(void (*f)(void*), void* a, void (*g)(void*),
+                              void* b) {
   highs::parallel::TaskGroup tg;
   tg.spawn([f, a]() { f(a); });
   g(b);
   tg.taskWait();
+}
+static void metisSerialCallback(void (*f)(void*), void* a, void (*g)(void*),
+                                void* b) {
+  f(a);
+  g(b);
 }
 
 Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
@@ -207,13 +215,16 @@ Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
     // no2hop improves the quality of ordering in general
     options[METIS_OPTION_NO2HOP] = 1;
 
+    // Both callbacks give the same ordering. Without one, the subgraphs are
+    // ordered with a single sequence of random numbers, as in METIS 5.
+    const bool parallel =
+        options_.parallel_metis && highs::parallel::num_threads() > 1;
     std::vector<Int> core_perm(core_size), core_iperm(core_size);
     const Int status = HighsExtras::metis::nodeND(
         &core_size, reduction.corePtr().data(), reduction.coreRows().data(),
         nullptr, options, core_perm.data(), core_iperm.data(),
         options_.should_stop, options_.stop_data,
-        highs::parallel::num_threads() > 1 ? metisForkCallback : nullptr,
-        nullptr);
+        parallel ? metisForkCallback : metisSerialCallback);
     if (status != METIS_OK) return status;
     for (Int i : core_perm) *next++ = core[i];
   }

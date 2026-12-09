@@ -177,6 +177,8 @@ class FHsolver {
 
   void setParallel(bool tree, bool node);
   void setParallelSolve(bool forward, bool backward, bool diag);
+  void setParallelMetis(bool parallel);
+
   // Pass the Logger object to be used for logging; it is not owned by FHsolver
   // and must outlive it. If logger is nullptr, print user-level messages to
   // console if to_console is true, or switch logging off otherwise.
