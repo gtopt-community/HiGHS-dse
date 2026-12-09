@@ -161,6 +161,16 @@ static Int getFull(Int n, Int nz, const Int* rows, const Int* ptr,
                        full_rows_v);
 }
 
+// Runs f(a) and g(b) in parallel, for METIS to order two subgraphs at once
+void metisForkCallback(void* data, void (*f)(void*), void* a, void (*g)(void*),
+                       void* b) {
+  (void)data;
+  highs::parallel::TaskGroup tg;
+  tg.spawn([f, a]() { f(a); });
+  g(b);
+  tg.taskWait();
+}
+
 Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
                            Int* perm, bool full_matrix_0, Int seed) const {
   HIPO_TIME_SCOPE(data_, kTimeAnalyseMetis);
@@ -201,7 +211,9 @@ Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
     const Int status = HighsExtras::metis::nodeND(
         &core_size, reduction.corePtr().data(), reduction.coreRows().data(),
         nullptr, options, core_perm.data(), core_iperm.data(),
-        options_.should_stop, options_.stop_data);
+        options_.should_stop, options_.stop_data,
+        highs::parallel::num_threads() > 1 ? metisForkCallback : nullptr,
+        nullptr);
     if (status != METIS_OK) return status;
     for (Int i : core_perm) *next++ = core[i];
   }
