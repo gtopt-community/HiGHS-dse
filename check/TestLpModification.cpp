@@ -2729,3 +2729,90 @@ TEST_CASE("issue-3672", "[highs_data]") {
   HighsInt* m = nullptr;
   REQUIRE(h.changeObjectiveSense(ObjSense(42)) == HighsStatus::kError);
 }
+
+// When rows are added to an LP whose slacks are basic, the simplex NLA
+// invert can be extended incrementally (option
+// "extend_invert_when_adding_rows") instead of being discarded and
+// rebuilt (full INVERT) at the next simplex start. The optimal
+// objectives must be identical with the option on and off, and the
+// extended invert must pass the debug NLA invert check.
+TEST_CASE("LP-add-rows-extend-invert", "[highs_test_lp_modification]") {
+  // Base LP: min x + y s.t. x + 2y >= 2, 0 <= x, y <= 10
+  // Optimum: x = 2, y = 0, objective 2
+  //
+  // Three rows are then added, one per re-solve, tightening the LP but
+  // keeping it feasible with known optima:
+  //   1. x + y >= 4        -> optimum x = 4, y = 0, objective 4
+  //   2. y >= 1            -> (x + y >= 4 dominates) objective still 4
+  //   3. x <= 2.5          -> optimum x = 2.5, y = 1.5, objective 4
+  const HighsInt base_num_col = 2;
+  const double base_cost[base_num_col] = {1.0, 1.0};
+  const double base_lower[base_num_col] = {0.0, 0.0};
+  const double base_upper[base_num_col] = {10.0, 10.0};
+  const HighsInt base_num_nz = 2;
+  const HighsInt base_index[base_num_nz] = {0, 1};
+  const double base_value[base_num_nz] = {1.0, 2.0};
+  const double base_row_lower = 2.0;
+  const double base_row_upper = kHighsInf;
+
+  const HighsInt num_add = 3;
+  const double add_lower[num_add] = {4.0, 1.0, -kHighsInf};
+  const double add_upper[num_add] = {kHighsInf, kHighsInf, 2.5};
+  const HighsInt add_num_nz[num_add] = {2, 1, 1};
+  const HighsInt add_index[num_add][2] = {{0, 1}, {1}, {0}};
+  const double add_value[num_add][2] = {{1.0, 1.0}, {1.0}, {1.0}};
+  const double expected_objective[num_add] = {4.0, 4.0, 4.0};
+
+  const double base_objective = 2.0;
+
+  for (HighsInt use_extension = 0; use_extension < 2; use_extension++) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    // Force simplex with no presolve so that the invert exists after
+    // the first solve and the extension path is genuinely exercised
+    REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
+    if (use_extension) {
+      REQUIRE(highs.setOptionValue("extend_invert_when_adding_rows", true) ==
+              HighsStatus::kOk);
+      // Validate the extended invert against the basis matrix whenever
+      // the extension runs
+      REQUIRE(highs.setOptionValue("highs_debug_level", kHighsDebugLevelMax) ==
+              HighsStatus::kOk);
+    }
+
+    REQUIRE(highs.addCols(base_num_col, base_cost, base_lower, base_upper, 0,
+                          nullptr, nullptr, nullptr) == HighsStatus::kOk);
+    REQUIRE(highs.addRow(base_row_lower, base_row_upper, base_num_nz,
+                         base_index,
+                         base_value) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    double objective;
+    REQUIRE(highs.getInfoValue("objective_function_value", objective) ==
+            HighsStatus::kOk);
+    REQUIRE(objective == base_objective);
+
+    for (HighsInt k = 0; k < num_add; k++) {
+      REQUIRE(highs.addRow(add_lower[k], add_upper[k], add_num_nz[k],
+                           add_index[k],
+                           add_value[k]) == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(highs.getInfoValue("objective_function_value", objective) ==
+              HighsStatus::kOk);
+      REQUIRE(objective == expected_objective[k]);
+      // The re-solve leaves a valid basis behind
+      const HighsBasis& basis = highs.getBasis();
+      REQUIRE(basis.valid);
+      HighsInt num_primal_nz;
+      REQUIRE(highs.getInfoValue("num_primal_infeasibilities", num_primal_nz) ==
+              HighsStatus::kOk);
+      REQUIRE(num_primal_nz == 0);
+      HighsInt num_dual_nz;
+      REQUIRE(highs.getInfoValue("num_dual_infeasibilities", num_dual_nz) ==
+              HighsStatus::kOk);
+      REQUIRE(num_dual_nz == 0);
+    }
+  }
+}
