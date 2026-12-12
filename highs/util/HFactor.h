@@ -261,8 +261,16 @@ class HFactor {
   /**
    * @brief Updates instance with respect to new rows in the
    * constraint matrix (assuming slacks are basic)
+   *
+   * Extends the L/U factorization incrementally (bordering scheme: each
+   * new row's slack is basic, so the extended basis is bordered lower
+   * triangular). Returns false — having modified nothing — when the
+   * extension does not apply (the compile-time enable
+   * kExtendInvertWhenAddingRows is off, or a new row's basic variable
+   * is not its slack), in which case the caller must perform a full
+   * INVERT.
    */
-  void addRows(const HighsSparseMatrix* ar_matrix);
+  bool addRows(const HighsSparseMatrix* ar_matrix);
 
   /**
    * @brief Wall clock time for INVERT

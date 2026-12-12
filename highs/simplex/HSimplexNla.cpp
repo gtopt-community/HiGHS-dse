@@ -294,7 +294,7 @@ void HSimplexNla::addCols(const HighsLp* updated_lp) {
   setLpAndScalePointers(updated_lp);
 }
 
-void HSimplexNla::addRows(const HighsLp* updated_lp, HighsInt* basic_index,
+bool HSimplexNla::addRows(const HighsLp* updated_lp, HighsInt* basic_index,
                           const HighsSparseMatrix* scaled_ar_matrix) {
   // Adding rows is not so easy, since their slacks are basic
   //
@@ -303,7 +303,7 @@ void HSimplexNla::addRows(const HighsLp* updated_lp, HighsInt* basic_index,
   setLpAndScalePointers(updated_lp);
   basic_index_ = basic_index;
   factor_.basic_index = basic_index;
-  factor_.addRows(scaled_ar_matrix);
+  return factor_.addRows(scaled_ar_matrix);
 }
 
 bool HSimplexNla::sparseLoopStyle(const HighsInt count, const HighsInt dim,

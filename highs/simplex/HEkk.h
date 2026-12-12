@@ -106,7 +106,12 @@ class HEkk {
   HighsStatus getIterate();
 
   void addCols(const HighsLp& lp, const HighsSparseMatrix& scaled_a_matrix);
-  void addRows(const HighsLp& lp, const HighsSparseMatrix& scaled_ar_matrix);
+  // When extend_invert is true (and kExtendInvertWhenAddingRows is
+  // compiled in, the NLA is present and the new rows' slacks are basic),
+  // the resident invert is extended incrementally instead of being
+  // discarded; returns true when the extension was performed
+  bool addRows(const HighsLp& lp, const HighsSparseMatrix& scaled_ar_matrix,
+               const bool extend_invert = false);
   void deleteCols(const HighsIndexCollection& index_collection);
   void deleteRows(const HighsIndexCollection& index_collection);
   void unscaleSimplex(const HighsLp& incumbent_lp);

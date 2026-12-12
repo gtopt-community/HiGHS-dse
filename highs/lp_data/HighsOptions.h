@@ -484,6 +484,9 @@ struct HighsOptionsStruct {
   bool less_infeasible_DSE_check;
   bool less_infeasible_DSE_choose_row;
   bool use_original_HFactor_logic;
+  // Extend the L/U invert incrementally when rows are added with basic
+  // slacks instead of discarding it (experimental, default off)
+  bool extend_invert_when_adding_rows;
   //  bool allow_pdlp_cleanup;
   bool run_centring;
   HighsInt max_centring_steps;
@@ -666,6 +669,7 @@ struct HighsOptionsStruct {
         less_infeasible_DSE_check(false),
         less_infeasible_DSE_choose_row(false),
         use_original_HFactor_logic(false),
+        extend_invert_when_adding_rows(false),
         //        allow_pdlp_cleanup(false),
         run_centring(false),
         max_centring_steps(0),
@@ -1789,6 +1793,13 @@ class HighsOptions : public HighsOptionsStruct {
         "use_original_HFactor_logic",
         "Use original HFactor logic for sparse vs hyper-sparse TRANs", advanced,
         &use_original_HFactor_logic, true);
+    records.push_back(record_bool);
+
+    record_bool = new OptionRecordBool(
+        "extend_invert_when_adding_rows",
+        "Extend the L/U invert incrementally when rows are added with basic "
+        "slacks instead of discarding it (experimental)",
+        advanced, &extend_invert_when_adding_rows, false);
     records.push_back(record_bool);
 
     record_bool = new OptionRecordBool(

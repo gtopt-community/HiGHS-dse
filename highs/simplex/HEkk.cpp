@@ -1286,8 +1286,9 @@ void HEkk::addCols(const HighsLp& lp,
   this->updateStatus(LpAction::kNewCols);
 }
 
-void HEkk::addRows(const HighsLp& lp,
-                   const HighsSparseMatrix& scaled_ar_matrix) {
+bool HEkk::addRows(const HighsLp& lp,
+                   const HighsSparseMatrix& scaled_ar_matrix,
+                   const bool extend_invert) {
   // Should be extendSimplexLpRandomVectors
   //  if (valid_simplex_basis)
   //    appendBasicRowsToBasis(simplex_lp, simplex_basis, XnumNewRow);
@@ -1298,17 +1299,55 @@ void HEkk::addRows(const HighsLp& lp,
   //  }
   //  if (valid_simplex_lp)
   //    assert(ekk_instance_.lp_.dimensionsOk("addRows - simplex"));
-  if (kExtendInvertWhenAddingRows && this->status_.has_nla) {
-    this->simplex_nla_.addRows(&lp, basis_.basicIndex_.data(),
-                               &scaled_ar_matrix);
-    setNlaPointersForTrans(lp);
-    this->debugNlaCheckInvert("HEkk::addRows - on entry",
-                              kHighsDebugLevelExpensive + 1);
+  HighsInt num_new_row = lp.num_row_ - this->lp_.num_row_;
+  bool extended_invert =
+      extend_invert && num_new_row > 0 && this->status_.has_nla &&
+      this->status_.has_invert &&
+      this->basis_.basicIndex_.size() == this->lp_.num_row_;
+  if (extended_invert) {
+    // The new rows' slacks are basic, so extend the resident simplex
+    // basis before extending the factorization (HFactor::addRows
+    // requires basicIndex_ to cover the new rows)
+    for (HighsInt iRow = 0; iRow < num_new_row; iRow++)
+      this->basis_.basicIndex_.push_back(lp.num_col_ + this->lp_.num_row_ +
+                                         iRow);
+    extended_invert = this->simplex_nla_.addRows(
+        &lp, basis_.basicIndex_.data(), &scaled_ar_matrix);
+    if (extended_invert) {
+      this->setNlaPointersForTrans(lp);
+      this->debugNlaCheckInvert("HEkk::addRows - after extension",
+                                kHighsDebugLevelExpensive + 1);
+      // The extended invert is no longer fresh, but it is valid
+      this->status_.has_fresh_invert = false;
+    } else {
+      // Extension declined before modifying the factorization (only
+      // possible when a new row's basic variable is not its slack).
+      // basicIndex_ now describes a valid basis for the enlarged LP
+      // (old basics + new basic slacks); discard the resident NLA and
+      // let the next INVERT rebuild from this basis
+      this->simplex_nla_.clear();
+      this->clearNlaStatus();
+    }
   }
   // Update the number of rows in the simplex LP so that it's
   // consistent with simplex basis information
   this->lp_.num_row_ = lp.num_row_;
-  this->updateStatus(LpAction::kNewRows);
+  if (extended_invert) {
+    // Keep the LP, simplex basis and (extended) NLA: drop only the
+    // EKK working data and its status (as updateStatus(kNewRows)
+    // does when the invert extension is compiled in)
+    this->clearEkkData();
+    this->clearEkkDataStatus();
+  } else {
+    // No incremental extension performed: discard everything,
+    // exactly as when rows are added with
+    // kExtendInvertWhenAddingRows off (updateStatus(kNewRows) ->
+    // clear()). clear() also clears the simplex basis, so a partially
+    // extended basicIndex_ from a declined extension cannot leak, and
+    // a stale NLA with the old row count does not survive.
+    this->clear();
+  }
+  return extended_invert;
 }
 
 void HEkk::deleteCols(const HighsIndexCollection& index_collection) {

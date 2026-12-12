@@ -635,7 +635,8 @@ HighsStatus Highs::addRowsInterface(HighsInt ext_num_new_row,
   // Deduce the consequences of adding new rows
   invalidateModelStatusSolutionAndInfo();
   // Determine any implications for simplex data
-  ekk_instance_.addRows(lp, local_ar_matrix);
+  ekk_instance_.addRows(lp, local_ar_matrix,
+                        options_.extend_invert_when_adding_rows);
 
   return return_status;
 }

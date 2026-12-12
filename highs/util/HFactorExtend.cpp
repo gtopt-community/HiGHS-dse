@@ -6,7 +6,8 @@
 /*                                                                       */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 /**@file util/HFactorExtend.cpp
- * @brief Types of solution classes
+ * @brief Incremental extension of the L/U factorization when rows are
+ * added to the LP with basic slacks
  */
 #include <cassert>
 
@@ -25,16 +26,28 @@ void HFactor::deleteNonbasicCols(const HighsInt num_deleted_col) {
   num_col -= num_deleted_col;
 }
 
-void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
+bool HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
+  // Adding rows is only valid when the incumbent factorization exists
+  // and the update method is Forrest-Tomlin, since the extension solves
+  // through U (including its FT update vectors, applied inside btranU)
+  // and extends the UR data as buildFinish() does for FT.
+  if (update_method != kUpdateMethodFt) return false;
   invalidAMatrixAction();
-  assert(kExtendInvertWhenAddingRows);
-  HighsInt num_new_row = ar_matrix->num_row_;
-  HighsInt new_num_row = num_row + num_new_row;
-  printf("Adding %" HIGHSINT_FORMAT
-         " new rows to HFactor instance: increasing dimension from "
-         "%" HIGHSINT_FORMAT " to %" HIGHSINT_FORMAT " \n",
-         num_new_row, num_row, new_num_row);
+  const HighsInt num_new_row = ar_matrix->num_row_;
+  const HighsInt new_num_row = num_row + num_new_row;
 
+  // Precondition: the basic variable of every new row must be its
+  // slack, so that the extended basis is
+  //
+  //   B' = [ B    0 ]
+  //        [ a_B^T 1 ]
+  //
+  // and the factorization extension is the bordering scheme below.
+  // Check before modifying anything: on failure the caller performs a
+  // full INVERT instead.
+  for (HighsInt iRow = num_row; iRow < new_num_row; iRow++) {
+    if (basic_index[iRow] < num_col) return false;
+  }
   // Need to know where (if) a column is basic
   vector<HighsInt> in_basis;
   in_basis.assign(num_col, -1);
@@ -42,16 +55,9 @@ void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
     HighsInt iVar = basic_index[iRow];
     if (iVar < num_col) in_basis[iVar] = iRow;
   }
-  for (HighsInt iRow = num_row; iRow < new_num_row; iRow++) {
-    HighsInt iVar = basic_index[iRow];
-    assert(iVar >= num_col);
-  }
-  //  reportLu(kReportLuBoth, true);
-  //  reportLu(kReportLuJustL);
-
-  // Create a row-wise sparse matrix containing the new rows of the L
+  // Create a row-wise sparse matrix containing the new rows of L
   // matrix - so that a column-wise version can be created (after
-  // inserting the rows into the LR matrix) allowing the cew column
+  // inserting the rows into the LR matrix) allowing the new column
   // entries to be inserted efficiently into the L matrix
   HighsSparseMatrix new_lr_rows;
   new_lr_rows.format_ = MatrixFormat::kRowwise;
@@ -61,8 +67,11 @@ void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
   rhs.setup(num_row);
   this->lr_start.reserve(new_num_row + 1);
   for (HighsInt inewRow = 0; inewRow < num_new_row; inewRow++) {
-    //    printf("\nFor new row %" HIGHSINT_FORMAT "\n", inewRow);
-    // Prepare RHS for system U^T.v = r
+    // Prepare RHS for system U^T.v = r, expressed in basis-row space:
+    // the coefficient of each basic column maps to its basis row.
+    // btranU includes the FT update vectors, so pending updates are
+    // handled: with B = L.FT.U this yields v = U^{-T}FT^{-T}.r, the
+    // new row of L satisfying a^T = v^T (FT.U).
     rhs.clear();
     rhs.packFlag = true;
     for (HighsInt iEl = ar_matrix->start_[inewRow];
@@ -78,19 +87,15 @@ void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
     btranU(rhs, expected_density);
     double local_density = (1.0 * rhs.count) / num_row;
     expected_density = kRunningAverageMultiplier * local_density +
-                       (1 - kRunningAverageMultiplier) * expected_density;
-    //    printf("New row btranU density: local = %11.4g; expected =  %11.4g\n",
-    //    local_density, expected_density);
+                       (1.0 - kRunningAverageMultiplier) * expected_density;
     rhs.tight();
     //
     // Append v to the matrix containing the new rows of L
     HighsInt rhs_num_nz = rhs.count;
-    //    printf("New row has entries:\n");
     for (HighsInt iX = 0; iX < rhs_num_nz; iX++) {
       HighsInt iCol = rhs.index[iX];
       new_lr_rows.index_.push_back(iCol);
       new_lr_rows.value_.push_back(rhs.array[iCol]);
-      //      printf("   %4d, %11.4g\n", (int)iCol, rhs.array[iCol]);
     }
     new_lr_rows.start_.push_back(new_lr_rows.index_.size());
     new_lr_rows.num_row_++;
@@ -103,7 +108,6 @@ void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
       lr_value.push_back(rhs.array[iCol]);
     }
     lr_start.push_back(lr_index.size());
-    //    reportLu(kReportLuJustL);
   }
   // Now create a column-wise copy of the new rows
   HighsSparseMatrix new_lr_cols = new_lr_rows.getColwise();
@@ -152,7 +156,6 @@ void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
     l_pivot_lookup[l_pivot_index[iRow]] = iRow;
   // Now update the U matrix with identity rows and columns
   // Allocate space for U factor
-  //  reportLu(kReportLuJustL);
   //
   // Now add pivots corresponding to identity columns in U. The use of
   // most arrays in U is self-evident, except for U(R)lastp, which is
@@ -185,8 +188,6 @@ void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
   // Need to refer to just the new UR vectors
   HighsInt ur_cur_num_vec = ur_start.size();
   HighsInt ur_new_num_vec = ur_cur_num_vec + num_new_row;
-  printf("\nUpdating UR vectors %d - %d\n", (int)ur_cur_num_vec,
-         (int)ur_new_num_vec - 1);
   // UR pointer
   //
   // Allow space to the start of new rows, including the start for the
@@ -213,10 +214,8 @@ void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
     HighsInt gap = ur_temp[iRow - 1] + ur_stuff_size;
     ur_start[iRow] = iStart + gap;
     iStart += gap;
-    printf("ur_start[%d] = %d; gap = %d; iStart = %d\n", (int)iRow,
-           (int)ur_start[iRow], (int)gap, (int)iStart);
   }
-  printf("ur_count_size = %d; iStart%d\n", (int)ur_count_size, (int)iStart);
+  assert(iStart == ur_count_size);
   // Lose the start for the fictitious ur_new_num_vec'th row
   ur_start.resize(ur_new_num_vec);
   // Resize ur_lastp and initialise its new entries to be the ur_start
@@ -228,4 +227,5 @@ void HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
   // Increase the number of rows in HFactor
   num_row += num_new_row;
   //  reportLu(kReportLuBoth, true);
+  return true;
 }
