@@ -2738,7 +2738,7 @@ TEST_CASE("issue-3672", "[highs_data]") {
 // extended invert must pass the debug NLA invert check.
 TEST_CASE("LP-add-rows-extend-invert", "[highs_test_lp_modification]") {
   // Base LP: min x + y s.t. x + 2y >= 2, 0 <= x, y <= 10
-  // Optimum: x = 2, y = 0, objective 2
+  // Optimum: x = 0, y = 1, objective 1
   //
   // Three rows are then added, one per re-solve, tightening the LP but
   // keeping it feasible with known optima:
@@ -2763,7 +2763,7 @@ TEST_CASE("LP-add-rows-extend-invert", "[highs_test_lp_modification]") {
   const double add_value[num_add][2] = {{1.0, 1.0}, {1.0}, {1.0}};
   const double expected_objective[num_add] = {4.0, 4.0, 4.0};
 
-  const double base_objective = 2.0;
+  const double base_objective = 1.0;
 
   for (HighsInt use_extension = 0; use_extension < 2; use_extension++) {
     Highs highs;
