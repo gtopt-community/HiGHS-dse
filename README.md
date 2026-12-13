@@ -1,3 +1,30 @@
+## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.1)
+
+This branch carries ONE experimental patch on top of upstream HiGHS 1.16.1
+(base `ae2dc9ee9`): when rows are added to a solved LP, the dual steepest
+edge (DSE) weights of the basic variables of the original rows remain valid
+(the basis is extended with basic slacks for the new rows), so they can be
+carried over — extended with unit weights for the new rows — instead of
+being recomputed (one BTRAN per row) at the next dual simplex solve.
+Runtime option `carry_over_dse_weights_when_adding_rows` (default **off**).
+
+Measured on SDDP warm re-solves from gtopt: −27..−93 % solve time, identical
+objectives and iteration counts.
+
+**ABI WARNING (intentional break):** the patch adds a member to
+`HighsOptionsStruct`, which changes `sizeof(Highs)`. This fork is NOT a
+drop-in `libhighs.so` for binaries/plugins compiled against upstream HiGHS
+headers (heap corruption reproduced: `free(): invalid pointer`). Consume by
+**rebuilding your project against this fork's headers** (that is the
+supported model — e.g. gtopt resolves HiGHS at build time via
+`FindHiGHS.cmake` and passes its plugin shadowing check because RUNPATH and
+headers coincide).
+
+Maintenance: rebase this single commit onto each upstream tag you adopt;
+watch `HighsInterface.cpp` / `HEkk*`.
+
+---
+
 # HiGHS - Linear optimization software
 
 <!-- ![Build Status](https://github.com/ERGO-Code/HiGHS/actions/workflows/build.yml/badge.svg) -->
