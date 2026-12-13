@@ -484,6 +484,10 @@ struct HighsOptionsStruct {
   bool less_infeasible_DSE_check;
   bool less_infeasible_DSE_choose_row;
   bool use_original_HFactor_logic;
+  // Carry over dual steepest edge weights when rows are added with
+  // basic slacks instead of recomputing them at the next dual simplex
+  // solve (experimental, default off)
+  bool carry_over_dse_weights_when_adding_rows;
   //  bool allow_pdlp_cleanup;
   bool run_centring;
   HighsInt max_centring_steps;
@@ -666,6 +670,7 @@ struct HighsOptionsStruct {
         less_infeasible_DSE_check(false),
         less_infeasible_DSE_choose_row(false),
         use_original_HFactor_logic(false),
+        carry_over_dse_weights_when_adding_rows(false),
         //        allow_pdlp_cleanup(false),
         run_centring(false),
         max_centring_steps(0),
@@ -1789,6 +1794,14 @@ class HighsOptions : public HighsOptionsStruct {
         "use_original_HFactor_logic",
         "Use original HFactor logic for sparse vs hyper-sparse TRANs", advanced,
         &use_original_HFactor_logic, true);
+    records.push_back(record_bool);
+
+    record_bool = new OptionRecordBool(
+        "carry_over_dse_weights_when_adding_rows",
+        "Carry over dual steepest edge weights when rows are added with "
+        "basic slacks instead of recomputing them at the next dual simplex "
+        "solve (experimental)",
+        advanced, &carry_over_dse_weights_when_adding_rows, false);
     records.push_back(record_bool);
 
     record_bool = new OptionRecordBool(
