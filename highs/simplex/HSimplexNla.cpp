@@ -185,7 +185,13 @@ void HSimplexNla::btranInScaledSpace(
     HighsTimerClock* factor_timer_clock_pointer) const {
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
-    gtlu_->btran(rhs.count, rhs.index, rhs.array);
+    // A unit right-hand side is the BTRAN of a leaving row (HEkk's
+    // unitBtran, primal and dual): keep U^-T e_p for the row eta of the
+    // update. Not with scale_ set, where the right-hand side is a scaled
+    // e_p
+    const bool save_row =
+        scale_ == NULL && rhs.count == 1 && rhs.array[rhs.index[0]] == 1.0;
+    gtlu_->btran(rhs.count, rhs.index, rhs.array, save_row);
     // A packed BTRAN result serves HFactor's MPF / APF updates only.
     // Clear the flag: the dual simplex FTRANs row_ep in place for the
     // DSE weights, and that FTRAN must not replace the spike of col_aq
@@ -387,13 +393,15 @@ void HSimplexNla::reportNlaStats() const {
     fprintf(stderr,
             " g_builds=%lld g_repair_builds=%lld g_rank_deficiency=%lld "
             "g_refactor_needed=%lld g_unstable=%lld g_invalid=%lld "
-            "g_respikes=%lld g_copied_solves=%lld g_hot_refactors=%lld "
+            "g_respikes=%lld g_copied_solves=%lld g_saved_rows=%lld "
+            "g_hot_refactors=%lld "
             "g_failures=%lld | %s",
             (long long)c.builds, (long long)c.repair_builds,
             (long long)c.rank_deficiency, (long long)c.refactor_needed,
             (long long)c.unstable, (long long)c.invalid, (long long)c.respikes,
-            (long long)c.copied_solves, (long long)c.hot_refactors,
-            (long long)c.failures, gtlu_->statsString().c_str());
+            (long long)c.copied_solves, (long long)c.saved_rows,
+            (long long)c.hot_refactors, (long long)c.failures,
+            gtlu_->statsString().c_str());
   }
 #endif
   fprintf(stderr, "\n");

@@ -285,11 +285,12 @@ void GtluFactor::ftran(HighsInt& count, std::vector<HighsInt>& index,
 }
 
 void GtluFactor::btran(HighsInt& count, std::vector<HighsInt>& index,
-                       std::vector<double>& array) {
+                       std::vector<double>& array, bool save_row) {
   Impl& d = *impl_;
   ++counters_.btrans;
+  if (save_row) ++counters_.saved_rows;
   gtluSolve(d, counters_, count, index, array,
-            [&](gtlu::SparseVec& v) { d.lu.btran(v); });
+            [&](gtlu::SparseVec& v) { d.lu.btran(v, save_row); });
 }
 
 GtluFactor::UpdateResult GtluFactor::update(HighsInt slot, double alpha,

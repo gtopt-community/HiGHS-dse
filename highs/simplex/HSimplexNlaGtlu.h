@@ -41,6 +41,7 @@ struct GtluFactorCounters {
   int64_t unstable = 0;         // update refused (stability test)
   int64_t invalid = 0;          // update refused (no spike / bad slot)
   int64_t respikes = 0;         // extra FTRAN to rebuild the update spike
+  int64_t saved_rows = 0;       // BTRANs of e_p that kept U^-T e_p
   int64_t hot_refactors = 0;    // INVERTs done by refactor (hot start)
   int64_t ftrans = 0;
   int64_t copied_solves = 0;  // solves that copied (no adopt)
@@ -97,8 +98,12 @@ class GtluFactor {
   void ftran(HighsInt& count, std::vector<HighsInt>& index,
              std::vector<double>& array, bool save_spike, const void* owner);
   /// B^T y = rhs (rhs by position, y by row) in place, as ftran.
+  /// save_row, for rhs = e_p (the BTRAN of the leaving row), keeps
+  /// gtlu's U^-T e_p for the Forrest-Tomlin row eta of the coming update
+  /// of slot p (gtlu checks the slot; valid until the next factor or
+  /// update).
   void btran(HighsInt& count, std::vector<HighsInt>& index,
-             std::vector<double>& array);
+             std::vector<double>& array, bool save_row);
 
   /// Basis change at position (= slot) `slot`: the entering variable
   /// `variable_in` (already in basic_index[slot]) with FTRAN pivot alpha;
