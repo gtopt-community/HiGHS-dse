@@ -55,7 +55,7 @@ GtluFactor& GtluFactor::operator=(const GtluFactor& other) {
 
 void GtluFactor::setup(HighsInt num_col, HighsInt num_row,
                        double pivot_threshold, double pivot_tolerance,
-                       HighsInt update_limit) {
+                       HighsInt update_limit, double roundoff_drop) {
   Impl& d = *impl_;
   d.num_col = num_col;
   d.num_row = num_row;
@@ -67,6 +67,7 @@ void GtluFactor::setup(HighsInt num_col, HighsInt num_row,
   // reports the unpivoted slots and rows, build() replaces them
   opts.replace_singular = false;
   opts.update = gtlu::UpdateMethod::forrest_tomlin;
+  if (roundoff_drop >= 0) opts.roundoff_drop = roundoff_drop;
   d.lu.set_options(opts);
   d.work = gtlu::SparseVec{};
   d.x.resize(num_row);

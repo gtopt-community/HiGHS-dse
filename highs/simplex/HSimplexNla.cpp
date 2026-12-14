@@ -63,7 +63,8 @@ void HSimplexNla::setup(const HighsLp* lp, HighsInt* basic_index,
     this->gtlu_->setup(this->lp_->num_col_, this->lp_->num_row_,
                        factor_pivot_threshold,
                        this->options_->factor_pivot_tolerance,
-                       this->options_->simplex_gtlu_update_limit);
+                       this->options_->simplex_gtlu_update_limit,
+                       this->options_->simplex_gtlu_roundoff_drop);
 #else
     static bool warned = false;
     if (!warned)

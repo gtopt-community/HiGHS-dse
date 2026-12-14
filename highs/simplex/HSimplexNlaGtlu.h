@@ -63,8 +63,10 @@ class GtluFactor {
   };
 
   /// Binds the dimensions and the factor options.
+  /// roundoff_drop < 0 keeps gtlu's default relative drop.
   void setup(HighsInt num_col, HighsInt num_row, double pivot_threshold,
-             double pivot_tolerance, HighsInt update_limit);
+             double pivot_tolerance, HighsInt update_limit,
+             double roundoff_drop);
   void setPivotThreshold(double pivot_threshold);
 
   /// INVERT of B = columns basic_index[0..num_row) of [A | I], A given

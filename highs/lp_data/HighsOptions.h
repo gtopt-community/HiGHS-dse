@@ -385,6 +385,7 @@ struct HighsOptionsStruct {
   std::string simplex_factor_backend;
   HighsInt simplex_gtlu_update_limit;
   double simplex_gtlu_clock_weight;
+  double simplex_gtlu_roundoff_drop;
   HighsInt simplex_min_concurrency;
   HighsInt simplex_max_concurrency;
   HighsInt simplex_callback_frequency;
@@ -600,6 +601,7 @@ struct HighsOptionsStruct {
         simplex_factor_backend("hfactor"),
         simplex_gtlu_update_limit(0),
         simplex_gtlu_clock_weight(0.0),
+        simplex_gtlu_roundoff_drop(-1.0),
         simplex_min_concurrency(0),
         simplex_max_concurrency(0),
         simplex_callback_frequency(0),
@@ -1041,6 +1043,13 @@ class HighsOptions : public HighsOptionsStruct {
         "INVERT passes this weight times that of the INVERT (0: off, only "
         "simplex_gtlu_update_limit)",
         advanced, &simplex_gtlu_clock_weight, 0, 0, kHighsInf);
+    records.push_back(record_double);
+
+    record_double = new OptionRecordDouble(
+        "simplex_gtlu_roundoff_drop",
+        "gtlu solve results drop |x_i| <= c * eps * max |x| for this c (0: "
+        "only the absolute drop tolerance; negative: gtlu's default)",
+        advanced, &simplex_gtlu_roundoff_drop, -1, -1, kHighsInf);
     records.push_back(record_double);
 
     record_int = new OptionRecordInt(
