@@ -1,8 +1,23 @@
-# DSE weight carry-over when adding rows (patch/dse-weight-carryover)
+# DSE weight carry-over when modifying the LP or setting a basis
+(patch/dse-weight-carryover)
 
 Base: `v1.16.1` (`ae2dc9ee9`), pure. Companion to gtopt issue #1076
 (profiling: the O(num_row) DSE weight recompute is 57% of the warm
-re-solve after `Highs_addRows`).
+re-solve after `Highs_addRows`, and dominates the re-solves after
+`Highs_addCols` and `Highs_setBasis` as well).
+
+The patch has three parts, each with its own runtime option (advanced,
+default **off** => bit-identical to v1.16.1):
+
+1. `carry_over_dse_weights_when_adding_rows` - carry over when rows
+   are added (gtopt-1.16.1-dse.1);
+2. `carry_over_dse_weights_when_adding_cols` - carry over when columns
+   are added (gtopt-1.16.1-dse.2);
+3. `carry_over_dse_weights_when_setting_identical_basis` - carry over
+   when a basis with the same basic variables as the resident basis is
+   set (gtopt-1.16.1-dse.2).
+
+## Part 1 - carry-over when adding rows
 
 ## What it does
 
@@ -42,6 +57,101 @@ of the dual steepest edge weights at the next dual simplex solve:
 Compile-time switch `kCarryOverDseWeightsWhenAddingRows` (HConst.h,
 default true) mirrors the `kExtendInvertWhenAddingRows` pattern; set it
 to false for a bit-identical binary regardless of the runtime option.
+The other two parts have their own compile-time switches,
+`kCarryOverDseWeightsWhenAddingCols` and
+`kCarryOverDseWeightsWhenSettingIdenticalBasis` (HConst.h, default
+true).
+
+## Part 2 - carry-over when adding columns
+
+Runtime option `carry_over_dse_weights_when_adding_cols`. When on,
+adding columns to an LP whose basis is useful and valid no longer
+forces a full recompute of the dual steepest edge weights at the next
+dual simplex solve:
+
+- The new columns are nonbasic - `Highs::addColsInterface` extends the
+  HiGHS basis with nonbasic statuses for them - so the basis of the
+  next solve is exactly the resident basis, and the inverse basis
+  matrix is unchanged: the weights of its basic variables - norms of
+  rows of the inverse basis matrix in the scaled space of the LP -
+  remain valid as they are.
+- As in part 1, the weights are identified with the basic variables -
+  the resident EKK basis order is changed by INVERT and simplex
+  iterations, while the next solve's basis is formed in canonical
+  order - so the caller scatters the resident weights by basic
+  variable and gathers them in canonical order. Appending columns
+  shifts the indices of the basic row slacks, and
+  `appendNonbasicColsToBasisInterface` shifts the resident EKK basis
+  accordingly - dual steepest edge weights are known only when the EKK
+  basis is valid, the basis artifacts being invalidated together - so
+  the order-free basis-set check and the scatter use the new number of
+  columns.
+- Carry-over happens only when all of the following hold (else it
+  falls back to the current recompute):
+  - option on; HiGHS basis useful and valid, with the new columns
+    nonbasic, so the next solve loads the unchanged basis;
+  - `has_dual_steepest_edge_weights` is true and the resident weight
+    vector has one entry per row (adding columns does not change the
+    number of rows);
+  - the set of basic variables of the resident EKK basis equals the
+    set of basic variables of the HiGHS basis (order-free check);
+  - the LP scaling is unchanged: as in part 1, the scaling state is
+    snapshot at addCols time and re-checked at the next dual solve
+    entry, discarding the carried weights on a mismatch.
+- `HEkk::addCols` passes the carried weights through
+  `updateStatus(kNewCols)` - which clears the Ekk data as before - and
+  restores `has_dual_steepest_edge_weights` afterwards; the scattered
+  weight vector is sized for the LP after the addition.
+
+Measured on the gtopt elastic-slack pattern (`Highs_addCols` of penalty
+columns on a resident object, guat_p1_feas.mps): the DSE recompute in
+the next re-solve drops from ~0.85 s to the carried-over path (~0.067 s
+with Devex-like re-solves, identical objectives).
+
+## Part 3 - carry-over when setting an identical basis
+
+Runtime option `carry_over_dse_weights_when_setting_identical_basis`.
+When on, setting a basis that has the same basic variables as the
+resident simplex basis no longer forces a full recompute of the dual
+steepest edge weights at the next dual simplex solve:
+
+- `Highs::setBasis` only invalidates the simplex basis artifacts in EKK
+  (`LpAction::kNewBasis`); the weight *data* in `HEkk::dual_edge_weight_`
+  survives, identified with the basic variables of the resident basis.
+  If the incoming basis has the same set of basic variables - reload of
+  a saved basis in a low-memory run, seeding of clones with the basis
+  that was saved - the weights remain valid and are restored, in the
+  canonical order in which `HEkk::setBasis` forms the basis of the next
+  solve (scatter by basic variable, canonical gather, as in parts 1
+  and 2).
+- If the incoming basis has a different set of basic variables, the
+  weights are invalidated exactly as before, irrespective of the
+  option.
+- A basis set through the C API - or otherwise marked alien - is
+  accommodated before it is used, and the accommodation may modify its
+  basic variables, so the resident basis is snapshotted before the
+  accommodation and the carry-over proceeds only when the basis that
+  results from the accommodation has the same basic variables as the
+  resident basis.
+- Carry-over happens only when all of the following hold (else it
+  falls back to the current invalidation):
+  - option on; the basis being set is not alien;
+  - `has_dual_steepest_edge_weights` is true and the resident weight
+    vector and basis have one entry per row;
+  - the set of basic variables of the resident EKK basis equals the
+    set of basic variables of the basis being set (order-free check);
+  - the LP scaling is unchanged: as in parts 1 and 2, the scaling
+    state of the LP at setBasis time is snapshot and re-checked at the
+    next dual solve entry.
+- Note: a `Highs::run()` right after `Highs::setBasis` without any LP
+  modification may not run the simplex at all (the model status is
+  still optimal, or the useful-basis KKT check passes), so no weights
+  are computed in any arm; the carry-over is observable in the log and
+  in the re-solves that do run after modifying the LP.
+
+Measured on the gtopt resident-object + setBasis-per-solve pattern
+(guat_p1_feas.mps): the DSE weight recompute per solve (~0.83 s) drops
+to the carried-over path (~0.057 s with Devex, identical objectives).
 
 ## Files
 
@@ -55,11 +165,25 @@ to false for a bit-identical binary regardless of the runtime option.
   after `updateStatus(kNewRows)` clears the Ekk data); scaling
   snapshot + `discardCarriedDualEdgeWeightsIfScaleChanged`
 - `highs/simplex/HEkkDual.cpp` - discard carried weights at dual solve
-  entry if the LP scaling changed
+  entry if the LP scaling changed (generic over all three parts)
+- `highs/lp_data/Highs.cpp` - `Highs::setBasis` gate (option && !alien
+  && weights known && basis-set match) + restore after
+  `newHighsBasis()`; `HEkk::gatherCarriedDualEdgeWeights`
+  scatters/gathers the weights identified with the basic variables
 - `check/TestLpModification.cpp` - `LP-add-rows-dse-weight-carryover`:
   add-rows/re-solve with the option off and on; on => one carry-over
   log per added row, no "compute steepest edge weights" logs, identical
-  optimal objectives
+  optimal objectives. `LP-add-cols-dse-weight-carryover`: same pattern
+  for addCols. `LP-set-basis-identical-dse-weight-carryover` and
+  `LP-set-basis-different-dse-weight-invalidation`: identical basis =>
+  carried weights (logged) and no recompute; different basis =>
+  invalidation and recompute as before.
+  `LP-add-cols-dse-weight-carryover-row-slack`: adding a column when
+  the resident basis has a basic row slack, so that the slack index is
+  shifted. `LP-set-basis-alien-identical-dse-weight-carryover`: setting
+  the identical basis marked alien, as the C API does. `LP-dse-weight-carryover-mixed-modifications`:
+  mixed addRows/addCols/setBasis sequence, options on and off, with
+  identical objectives and expected log counts in both arms
 
 ## Build (gcc-15, Release)
 

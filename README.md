@@ -1,12 +1,27 @@
-## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.1)
+## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.2)
 
-This branch carries ONE experimental patch on top of upstream HiGHS 1.16.1
-(base `ae2dc9ee9`): when rows are added to a solved LP, the dual steepest
-edge (DSE) weights of the basic variables of the original rows remain valid
-(the basis is extended with basic slacks for the new rows), so they can be
-carried over — extended with unit weights for the new rows — instead of
-being recomputed (one BTRAN per row) at the next dual simplex solve.
-Runtime option `carry_over_dse_weights_when_adding_rows` (default **off**).
+This branch carries experimental patches on top of upstream HiGHS 1.16.1
+(base `ae2dc9ee9`) so that dual steepest edge (DSE) weights - recomputed
+from scratch (one BTRAN per row) whenever the simplex basis is rebuilt from
+a HiGHS basis after modifying the LP - can be carried over instead:
+
+- when rows are added to a solved LP, the weights of the basic variables of
+  the original rows remain valid (the basis is extended with basic slacks
+  for the new rows), so they are carried over extended with unit weights
+  for the new rows. Runtime option
+  `carry_over_dse_weights_when_adding_rows` (default **off**);
+- when columns are added, the new columns are nonbasic, so the basis - and
+  the weights of its basic variables - is unchanged and the weights are
+  carried over as they are. Runtime option
+  `carry_over_dse_weights_when_adding_cols` (default **off**);
+- when a basis is set that has the same basic variables as the resident
+  simplex basis - reloading a saved basis, seeding clones - setting it only
+  invalidates the basis artifacts, and the weights remain valid, so they
+  are carried over; a basis with different basic variables invalidates them
+  as before. Bases set through the C API (marked alien) are carried over
+  too when the accommodation leaves their basic variables unchanged.
+  Runtime option
+  `carry_over_dse_weights_when_setting_identical_basis` (default **off**).
 
 Measured on SDDP warm re-solves from gtopt: −27..−93 % solve time, identical
 objectives and iteration counts.
@@ -20,8 +35,8 @@ supported model — e.g. gtopt resolves HiGHS at build time via
 `FindHiGHS.cmake` and passes its plugin shadowing check because RUNPATH and
 headers coincide).
 
-Maintenance: rebase this single commit onto each upstream tag you adopt;
-watch `HighsInterface.cpp` / `HEkk*`.
+Maintenance: rebase these commits onto each upstream tag you adopt;
+watch `HighsInterface.cpp` / `Highs.cpp` / `HEkk*`.
 
 ---
 
