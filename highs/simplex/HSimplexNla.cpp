@@ -17,8 +17,26 @@
 #include "../extern/pdqsort/pdqsort.h"
 #include "parallel/HighsParallel.h"
 #include "simplex/HSimplex.h"
+#ifdef HIGHS_GTLU_FACTOR
+#include "simplex/HSimplexNlaGtlu.h"
+#endif
+
+#include <cstdlib>
+#include <string>
 
 using std::vector;
+
+namespace {
+// simplex_factor_backend, unless the environment variable
+// HIGHS_SIMPLEX_FACTOR_BACKEND overrides it (a test-wide hook: it lets
+// the unit tests and benchmarks run every solve on one backend)
+bool wantGtluFactor(const HighsOptions& options) {
+  const char* env = std::getenv("HIGHS_SIMPLEX_FACTOR_BACKEND");
+  const std::string backend =
+      env && *env ? std::string(env) : options.simplex_factor_backend;
+  return backend == "gtlu";
+}
+}  // namespace
 
 void HSimplexNla::setup(const HighsLp* lp, HighsInt* basic_index,
                         const HighsOptions* options, HighsTimer* timer,
@@ -37,6 +55,24 @@ void HSimplexNla::setup(const HighsLp* lp, HighsInt* basic_index,
       factor_a_matrix->value_.data(), this->basic_index_,
       factor_pivot_threshold, this->options_->factor_pivot_tolerance,
       this->options_->highs_debug_level, &(this->options_->log_options));
+  if (!wantGtluFactor(*this->options_)) {
+    this->gtlu_.reset();
+  } else {
+#ifdef HIGHS_GTLU_FACTOR
+    if (!this->gtlu_) this->gtlu_ = std::make_shared<GtluFactor>();
+    this->gtlu_->setup(this->lp_->num_col_, this->lp_->num_row_,
+                       factor_pivot_threshold,
+                       this->options_->factor_pivot_tolerance,
+                       this->options_->simplex_gtlu_update_limit);
+#else
+    static bool warned = false;
+    if (!warned)
+      highsLogUser(this->options_->log_options, HighsLogType::kWarning,
+                   "simplex_factor_backend = \"gtlu\" needs a build with "
+                   "HIGHS_GTLU_FACTOR=ON: using HFactor\n");
+    warned = true;
+#endif
+  }
   assert(debugCheckData("After HSimplexNla::setup") == HighsDebugStatus::kOk);
 }
 
@@ -86,6 +122,30 @@ HighsInt HSimplexNla::invert() {
     factor_timer_clock_pointer =
         analysis_->getThreadFactorTimerClockPtr(thread_id);
   }
+  nla_counters_.inverts++;
+#ifdef HIGHS_GTLU_FACTOR
+  if (gtlu_) {
+    const HighsInt gtlu_rank_deficiency = gtlu_->build(
+        factor_.getAstart(), factor_.getAindex(), factor_.getAvalue(),
+        basic_index_, factor_.row_with_no_pivot, factor_.var_with_no_pivot);
+    if (gtlu_rank_deficiency >= 0) {
+      // The fields of HFactor that HEkk reads after INVERT
+      factor_.rank_deficiency = gtlu_rank_deficiency;
+      factor_.refactor_info_.clear();
+      factor_.basis_matrix_num_el = gtlu_->basisNumEl();
+      factor_.invert_num_el = gtlu_->invertNumEl();
+      factor_.kernel_dim = gtlu_->kernelDim();
+      factor_.kernel_num_el = factor_.kernel_dim;
+      // gtlu asks for reinversion itself (update limit and fill): the
+      // synthetic clock of HFactor never does
+      build_synthetic_tick_ = kHighsInf;
+      return gtlu_rank_deficiency;
+    }
+    highsLogUser(options_->log_options, HighsLogType::kWarning,
+                 "gtlu basis factorisation failed: using HFactor\n");
+    gtlu_.reset();
+  }
+#endif
   HighsInt rank_deficiency = factor_.build(factor_timer_clock_pointer);
   // Must not have timed out
   assert(rank_deficiency >= 0);
@@ -110,12 +170,32 @@ void HSimplexNla::ftran(HVector& rhs, const double expected_density,
 void HSimplexNla::btranInScaledSpace(
     HVector& rhs, const double expected_density,
     HighsTimerClock* factor_timer_clock_pointer) const {
+#ifdef HIGHS_GTLU_FACTOR
+  if (gtlu_) {
+    gtlu_->btran(rhs.count, rhs.index.data(), rhs.array.data());
+    // A packed BTRAN result serves HFactor's MPF / APF updates only.
+    // Clear the flag: the dual simplex FTRANs row_ep in place for the
+    // DSE weights, and that FTRAN must not replace the spike of col_aq
+    rhs.packFlag = false;
+    rhs.packCount = 0;
+    return;
+  }
+#endif
   factor_.btranCall(rhs, expected_density, factor_timer_clock_pointer);
 }
 
 void HSimplexNla::ftranInScaledSpace(
     HVector& rhs, const double expected_density,
     HighsTimerClock* factor_timer_clock_pointer) const {
+#ifdef HIGHS_GTLU_FACTOR
+  if (gtlu_) {
+    // packFlag marks the column of the coming UPDATE: keep its spike
+    gtlu_->ftran(rhs.count, rhs.index.data(), rhs.array.data(), rhs.packFlag,
+                 &rhs);
+    rhs.packCount = 0;
+    return;
+  }
+#endif
   factor_.ftranCall(rhs, expected_density, factor_timer_clock_pointer);
 }
 
@@ -124,6 +204,25 @@ void HSimplexNla::update(HVector* aq, HVector* ep, HighsInt* iRow,
   reportPackValue("  pack: aq Bf ", aq);
   reportPackValue("  pack: ep Bf ", ep);
   factor_.refactor_info_.clear();
+  nla_counters_.updates++;
+#ifdef HIGHS_GTLU_FACTOR
+  if (gtlu_ && !update_.valid_) {
+    // HEkk::updatePivots has already put the entering variable in
+    // basic_index_[*iRow]. With an unscaled LP (scale_ set) aq is not
+    // the scaled column whose spike the update needs: solve it again.
+    const HighsInt row_out = *iRow;
+    const GtluFactor::UpdateResult result = gtlu_->update(
+        row_out, aq->array[row_out], aq, scale_ != NULL, basic_index_[row_out],
+        factor_.getAstart(), factor_.getAindex(), factor_.getAvalue());
+    if (result == GtluFactor::kUpdateRefactorNeeded) {
+      *hint = kRebuildReasonUpdateLimitReached;
+    } else if (result != GtluFactor::kUpdateOk) {
+      // Not applied: the factors are those of the old basis, so INVERT
+      *hint = kRebuildReasonPossiblySingularBasis;
+    }
+    return;
+  }
+#endif
   if (!update_.valid_) {
     factor_.update(aq, ep, iRow, hint);
   } else {
@@ -240,6 +339,42 @@ double HSimplexNla::pivotInScaledSpace(const HVector* aq,
 
 void HSimplexNla::setPivotThreshold(const double new_pivot_threshold) {
   factor_.setPivotThreshold(new_pivot_threshold);
+#ifdef HIGHS_GTLU_FACTOR
+  if (gtlu_) gtlu_->setPivotThreshold(new_pivot_threshold);
+#endif
+}
+
+void HSimplexNla::countUpdateHint(const HighsInt hint) {
+  if (hint >= 0 && hint < HighsInt(nla_counters_.update_hints.size()))
+    nla_counters_.update_hints[hint]++;
+}
+
+void HSimplexNla::reportNlaStats() const {
+  if (nla_counters_.inverts == 0 || !std::getenv("HIGHS_NLA_STATS")) return;
+  const auto& h = nla_counters_.update_hints;
+  fprintf(stderr,
+          "nla_stats backend=%s inverts=%lld updates=%lld "
+          "hint_update_limit=%lld hint_synthetic_clock=%lld "
+          "hint_singular=%lld",
+          gtlu_ ? "gtlu" : "hfactor", (long long)nla_counters_.inverts,
+          (long long)nla_counters_.updates,
+          (long long)h[kRebuildReasonUpdateLimitReached],
+          (long long)h[kRebuildReasonSyntheticClockSaysInvert],
+          (long long)h[kRebuildReasonPossiblySingularBasis]);
+#ifdef HIGHS_GTLU_FACTOR
+  if (gtlu_) {
+    const GtluFactorCounters& c = gtlu_->counters();
+    fprintf(stderr,
+            " g_builds=%lld g_repair_builds=%lld g_rank_deficiency=%lld "
+            "g_refactor_needed=%lld g_unstable=%lld g_invalid=%lld "
+            "g_respikes=%lld g_failures=%lld | %s",
+            (long long)c.builds, (long long)c.repair_builds,
+            (long long)c.rank_deficiency, (long long)c.refactor_needed,
+            (long long)c.unstable, (long long)c.invalid, (long long)c.respikes,
+            (long long)c.failures, gtlu_->statsString().c_str());
+  }
+#endif
+  fprintf(stderr, "\n");
 }
 
 void HSimplexNla::applyBasisMatrixRowScale(HVector& rhs) const {

@@ -1834,6 +1834,16 @@ void HEkk::chooseSimplexStrategyThreads(const HighsOptions& options,
       simplex_strategy = kSimplexStrategyPrimal;
     }
   }
+  // The gtlu basis factorisation belongs to one thread at a time and
+  // has no collective (CFT) update: no SIP / PAMI
+  if (simplex_nla_.usingGtlu() &&
+      (simplex_strategy == kSimplexStrategyDualTasks ||
+       simplex_strategy == kSimplexStrategyDualMulti)) {
+    highsLogUser(options.log_options, HighsLogType::kInfo,
+                 "simplex_factor_backend = \"gtlu\": using serial dual "
+                 "simplex\n");
+    simplex_strategy = kSimplexStrategyDual;
+  }
   // Set min/max_threads to correspond to serial code. They will be
   // set to other values if parallel options are used.
   info.min_concurrency = 1;
@@ -3269,6 +3279,7 @@ void HEkk::updateFactor(HVector* column, HVector* row_ep, HighsInt* iRow,
       info_.update_count >= kSyntheticTickReinversionMinUpdateCount;
   if (reinvert_syntheticClock && performed_min_updates)
     *hint = kRebuildReasonSyntheticClockSaysInvert;
+  simplex_nla_.countUpdateHint(*hint);
   analysis_.simplexTimerStop(UpdateFactorClock);
   // Use the next level down for the debug level, since the cost of
   // checking the INVERT every iteration is an order more expensive

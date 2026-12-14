@@ -13,6 +13,9 @@
 #include <stdio.h>
 
 #include "simplex/HSimplexNla.h"
+#ifdef HIGHS_GTLU_FACTOR
+#include "simplex/HSimplexNlaGtlu.h"
+#endif
 
 void SimplexIterate::clear() {
   this->valid_ = false;
@@ -23,6 +26,17 @@ void SimplexIterate::clear() {
 
 void HSimplexNla::putInvert() {
   simplex_iterate_.valid_ = true;
+#ifdef HIGHS_GTLU_FACTOR
+  if (gtlu_) {
+    gtlu_->putInvert();
+    return;
+  }
+#endif
   simplex_iterate_.invert_ = factor_.getInvert();
 }
-void HSimplexNla::getInvert() { factor_.setInvert(simplex_iterate_.invert_); }
+void HSimplexNla::getInvert() {
+#ifdef HIGHS_GTLU_FACTOR
+  if (gtlu_ && gtlu_->getInvert()) return;
+#endif
+  factor_.setInvert(simplex_iterate_.invert_);
+}

@@ -382,6 +382,8 @@ struct HighsOptionsStruct {
   HighsInt simplex_primal_edge_weight_strategy;
   HighsInt simplex_iteration_limit;
   HighsInt simplex_update_limit;
+  std::string simplex_factor_backend;
+  HighsInt simplex_gtlu_update_limit;
   HighsInt simplex_min_concurrency;
   HighsInt simplex_max_concurrency;
   HighsInt simplex_callback_frequency;
@@ -594,6 +596,8 @@ struct HighsOptionsStruct {
         simplex_primal_edge_weight_strategy(0),
         simplex_iteration_limit(0),
         simplex_update_limit(0),
+        simplex_factor_backend("hfactor"),
+        simplex_gtlu_update_limit(0),
         simplex_min_concurrency(0),
         simplex_max_concurrency(0),
         simplex_callback_frequency(0),
@@ -1012,6 +1016,20 @@ class HighsOptions : public HighsOptionsStruct {
         "simplex_update_limit",
         "Limit on the number of simplex UPDATE operations", advanced,
         &simplex_update_limit, 0, 5000, kHighsIInf);
+    records.push_back(record_int);
+
+    record_string = new OptionRecordString(
+        "simplex_factor_backend",
+        "Simplex basis factorisation: \"hfactor\" or \"gtlu\" (needs a "
+        "build with HIGHS_GTLU_FACTOR=ON)",
+        advanced, &simplex_factor_backend, "hfactor");
+    records.push_back(record_string);
+
+    record_int = new OptionRecordInt(
+        "simplex_gtlu_update_limit",
+        "Forrest-Tomlin updates of the gtlu basis factorisation before it "
+        "asks for reinversion",
+        advanced, &simplex_gtlu_update_limit, 1, 100, kHighsIInf);
     records.push_back(record_int);
 
     record_int = new OptionRecordInt(

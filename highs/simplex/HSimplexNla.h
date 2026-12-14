@@ -13,10 +13,18 @@
 #ifndef HSIMPLEXNLA_H_
 #define HSIMPLEXNLA_H_
 
+#include <array>
+#include <memory>
+
 #include "lp_data/HighsDebug.h"
 #include "simplex/HighsSimplexAnalysis.h"
 #include "simplex/SimplexStruct.h"
 #include "util/HFactor.h"
+
+// The gtlu basis factorisation (simplex/HSimplexNlaGtlu.h), used in
+// place of HFactor when simplex_factor_backend = "gtlu" and HiGHS is
+// built with HIGHS_GTLU_FACTOR=ON
+class GtluFactor;
 
 const HighsInt kReportItemLimit = 25;
 const double kDensityForIndexing = 0.4;
@@ -46,6 +54,12 @@ struct SimplexIterate {
 };
 
 class HSimplexNla {
+ public:
+  ~HSimplexNla() { reportNlaStats(); }
+  HSimplexNla() = default;
+  HSimplexNla(const HSimplexNla&) = default;
+  HSimplexNla& operator=(const HSimplexNla&) = default;
+
  private:
   void setup(const HighsLp* lp, HighsInt* basic_index,
              const HighsOptions* options, HighsTimer* timer,
@@ -76,6 +90,14 @@ class HSimplexNla {
 
   void putInvert();
   void getInvert();
+
+  // simplex_factor_backend = "gtlu" in use
+  bool usingGtlu() const { return gtlu_ != nullptr; }
+  // Counts the rebuild reason HEkk::updateFactor returns
+  void countUpdateHint(const HighsInt hint);
+  // With the environment variable HIGHS_NLA_STATS set: one line of
+  // INVERT / UPDATE counts on stderr when the NLA is destroyed
+  void reportNlaStats() const;
 
   void transformForUpdate(HVector* column, HVector* row_ep,
                           const HighsInt variable_in, const HighsInt row_out);
@@ -141,6 +163,16 @@ class HSimplexNla {
   HighsSimplexAnalysis* analysis_;
 
   HFactor factor_;
+  // Shared only by copies of the NLA, which HiGHS does not make while
+  // solving; null unless simplex_factor_backend = "gtlu"
+  std::shared_ptr<GtluFactor> gtlu_;
+  struct NlaCounters {
+    int64_t inverts = 0;
+    int64_t updates = 0;
+    // by rebuild reason (kRebuildReason*, 0..15)
+    std::array<int64_t, 16> update_hints{};
+  };
+  NlaCounters nla_counters_;
 
   bool report_;
   double build_synthetic_tick_;

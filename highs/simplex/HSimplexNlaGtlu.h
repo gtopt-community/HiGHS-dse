@@ -1,0 +1,123 @@
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+/*                                                                       */
+/*    This file is part of the HiGHS linear optimization suite           */
+/*                                                                       */
+/*    Available as open-source under the MIT License                     */
+/*                                                                       */
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+/**@file simplex/HSimplexNlaGtlu.h
+ *
+ * @brief The gtlu basis factorisation (gtlu::BasisLu, gtopt-lu) as an
+ * alternative to HFactor in HSimplexNla, selected by the option
+ * simplex_factor_backend = "gtlu" in a build with HIGHS_GTLU_FACTOR=ON.
+ *
+ * This header is plain C++11: it names no gtlu type (PIMPL), so the rest
+ * of HiGHS keeps its own language standard. Only HSimplexNlaGtlu.cpp,
+ * compiled in its own object library with the C++26 of gtlu, includes
+ * gtlu.
+ *
+ * Index convention: gtlu factors B with column ("slot") j = basic
+ * variable basic_index[j] and keeps that order through its updates, so
+ * the position j of HiGHS (FTRAN result / BTRAN right-hand side, the row
+ * index of UPDATE) is the slot j: no permutation and no remap. Only a
+ * singular basis changes basic_index (see GtluFactor::build).
+ */
+#ifndef SIMPLEX_HSIMPLEXNLAGTLU_H_
+#define SIMPLEX_HSIMPLEXNLAGTLU_H_
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "util/HighsInt.h"
+
+struct GtluFactorCounters {
+  int64_t builds = 0;           // INVERTs (factor calls, repairs included)
+  int64_t repair_builds = 0;    // extra factors after a singular basis
+  int64_t rank_deficiency = 0;  // slots replaced by logicals
+  int64_t updates = 0;          // update calls
+  int64_t refactor_needed = 0;  // update applied, refactor asked
+  int64_t unstable = 0;         // update refused (stability test)
+  int64_t invalid = 0;          // update refused (no spike / bad slot)
+  int64_t respikes = 0;         // extra FTRAN to rebuild the update spike
+  int64_t ftrans = 0;
+  int64_t btrans = 0;
+  int64_t failures = 0;  // factor errors other than singular
+};
+
+class GtluFactor {
+ public:
+  GtluFactor();
+  ~GtluFactor();
+  GtluFactor(const GtluFactor& other);
+  GtluFactor& operator=(const GtluFactor& other);
+
+  // Result of update()
+  enum UpdateResult : int {
+    kUpdateOk = 0,
+    kUpdateRefactorNeeded = 1,
+    kUpdateUnstable = 2,
+    kUpdateInvalid = 3
+  };
+
+  /// Binds the dimensions and the factor options.
+  void setup(HighsInt num_col, HighsInt num_row, double pivot_threshold,
+             double pivot_tolerance, HighsInt update_limit);
+  void setPivotThreshold(double pivot_threshold);
+
+  /// INVERT of B = columns basic_index[0..num_row) of [A | I], A given
+  /// column-wise. Returns the rank deficiency (0: B factored), or -1 when
+  /// gtlu failed for another reason (the caller then uses HFactor).
+  ///
+  /// When B is singular, slot s_k (variable var_with_no_pivot[k]) is
+  /// replaced by the logical of the unpivoted row r_k =
+  /// row_with_no_pivot[k], which is then moved to position r_k of
+  /// basic_index (the convention of HFactor that HEkk relies on), and the
+  /// repaired basis is factored again.
+  HighsInt build(const HighsInt* a_start, const HighsInt* a_index,
+                 const double* a_value, HighsInt* basic_index,
+                 std::vector<HighsInt>& row_with_no_pivot,
+                 std::vector<HighsInt>& var_with_no_pivot);
+
+  /// B x = rhs (rhs by row, x by position) in place on the HVector
+  /// fields. save_spike keeps the spike for update(); `owner` identifies
+  /// the vector so that update() can check that its column is the one
+  /// whose spike is kept.
+  void ftran(HighsInt& count, HighsInt* index, double* array, bool save_spike,
+             const void* owner);
+  /// B^T y = rhs (rhs by position, y by row) in place.
+  void btran(HighsInt& count, HighsInt* index, double* array);
+
+  /// Basis change at position (= slot) `slot`: the entering variable
+  /// `variable_in` (already in basic_index[slot]) with FTRAN pivot alpha.
+  /// When `owner` is not the vector of the kept spike, or `respike` is
+  /// set (the NLA works on an unscaled LP: the spike of the scaled
+  /// column is needed), the entering column is solved again first.
+  UpdateResult update(HighsInt slot, double alpha, const void* owner,
+                      bool respike, HighsInt variable_in,
+                      const HighsInt* a_start, const HighsInt* a_index,
+                      const double* a_value);
+
+  /// Statistics of the last factor, for HFactor's analysis fields.
+  int64_t basisNumEl() const;
+  int64_t invertNumEl() const;
+  HighsInt kernelDim() const;
+
+  const GtluFactorCounters& counters() const { return counters_; }
+  /// One line with gtlu's own statistics (BasisLuStats).
+  std::string statsString() const;
+
+  /// Keep / restore a copy of the factors (HSimplexNla::putInvert /
+  /// getInvert, i.e. Highs::freezeBasis).
+  void putInvert();
+  bool getInvert();
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+  std::unique_ptr<Impl> frozen_;
+  GtluFactorCounters counters_;
+};
+
+#endif /* SIMPLEX_HSIMPLEXNLAGTLU_H_ */

@@ -149,6 +149,12 @@ endif()
 option(HIPO "Build HIPO" OFF)
 message(STATUS "Build HIPO: ${HIPO}")
 
+option(HIGHS_GTLU_FACTOR
+  "Build the gtlu basis factorisation (simplex_factor_backend = gtlu)" OFF)
+if(HIGHS_GTLU_FACTOR AND NOT FAST_BUILD)
+  message(FATAL_ERROR "HIGHS_GTLU_FACTOR needs FAST_BUILD=ON")
+endif()
+
 option(HIPO_PYTHON OFF)
 if (HIPO_PYTHON)
   set(HIPO ON)

@@ -279,6 +279,10 @@ else()
 
   target_include_directories(highs PRIVATE ${include_dirs})
 
+  if(HIGHS_GTLU_FACTOR)
+    include(${PROJECT_SOURCE_DIR}/cmake/gtlu.cmake)
+  endif()
+
   target_include_directories(highs PRIVATE
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/highs/hipo>
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/highs/hipo/auxiliary>
