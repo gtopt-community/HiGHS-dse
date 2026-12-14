@@ -136,9 +136,13 @@ HighsInt HSimplexNla::invert() {
       factor_.invert_num_el = gtlu_->invertNumEl();
       factor_.kernel_dim = gtlu_->kernelDim();
       factor_.kernel_num_el = factor_.kernel_dim;
-      // gtlu asks for reinversion itself (update limit and fill): the
-      // synthetic clock of HFactor never does
-      build_synthetic_tick_ = kHighsInf;
+      // gtlu asks for reinversion itself (update limit and fill). With
+      // simplex_gtlu_clock_weight > 0 the synthetic clock of HEkk runs on
+      // gtlu's work estimates (the solves add theirs to the HVector's
+      // synthetic_tick); otherwise it never fires
+      const double clock_weight = options_->simplex_gtlu_clock_weight;
+      build_synthetic_tick_ =
+          clock_weight > 0 ? clock_weight * gtlu_->factorWork() : kHighsInf;
       return gtlu_rank_deficiency;
     }
     highsLogUser(options_->log_options, HighsLogType::kWarning,
@@ -176,7 +180,8 @@ void HSimplexNla::btranInScaledSpace(
     HighsTimerClock* factor_timer_clock_pointer) const {
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
-    gtlu_->btran(rhs.count, rhs.index.data(), rhs.array.data());
+    const double work = gtlu_->btran(rhs.count, rhs.index, rhs.array);
+    if (options_->simplex_gtlu_clock_weight > 0) rhs.synthetic_tick += work;
     // A packed BTRAN result serves HFactor's MPF / APF updates only.
     // Clear the flag: the dual simplex FTRANs row_ep in place for the
     // DSE weights, and that FTRAN must not replace the spike of col_aq
@@ -194,8 +199,9 @@ void HSimplexNla::ftranInScaledSpace(
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
     // packFlag marks the column of the coming UPDATE: keep its spike
-    gtlu_->ftran(rhs.count, rhs.index.data(), rhs.array.data(), rhs.packFlag,
-                 &rhs);
+    const double work =
+        gtlu_->ftran(rhs.count, rhs.index, rhs.array, rhs.packFlag, &rhs);
+    if (options_->simplex_gtlu_clock_weight > 0) rhs.synthetic_tick += work;
     rhs.packCount = 0;
     return;
   }
@@ -374,11 +380,12 @@ void HSimplexNla::reportNlaStats() const {
     fprintf(stderr,
             " g_builds=%lld g_repair_builds=%lld g_rank_deficiency=%lld "
             "g_refactor_needed=%lld g_unstable=%lld g_invalid=%lld "
-            "g_respikes=%lld g_failures=%lld | %s",
+            "g_respikes=%lld g_copied_solves=%lld g_failures=%lld | %s",
             (long long)c.builds, (long long)c.repair_builds,
             (long long)c.rank_deficiency, (long long)c.refactor_needed,
             (long long)c.unstable, (long long)c.invalid, (long long)c.respikes,
-            (long long)c.failures, gtlu_->statsString().c_str());
+            (long long)c.copied_solves, (long long)c.failures,
+            gtlu_->statsString().c_str());
   }
 #endif
   fprintf(stderr, "\n");

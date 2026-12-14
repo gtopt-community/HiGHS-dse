@@ -42,6 +42,7 @@ struct GtluFactorCounters {
   int64_t invalid = 0;          // update refused (no spike / bad slot)
   int64_t respikes = 0;         // extra FTRAN to rebuild the update spike
   int64_t ftrans = 0;
+  int64_t copied_solves = 0;  // solves that copied (no adopt)
   int64_t btrans = 0;
   int64_t failures = 0;  // factor errors other than singular
 };
@@ -83,14 +84,21 @@ class GtluFactor {
   /// B x = rhs (rhs by row, x by position) in place on the HVector
   /// fields. save_spike keeps the spike for update(); `owner` identifies
   /// the vector so that update() can check that its column is the one
-  /// whose spike is kept.
-  void ftran(HighsInt& count, HighsInt* index, double* array, bool save_spike,
-             const void* owner);
-  /// B^T y = rhs (rhs by position, y by row) in place.
-  void btran(HighsInt& count, HighsInt* index, double* array);
+  /// whose spike is kept. When array.size() is num_row the solve takes
+  /// index / array over without copying (gtlu::SparseVec::adopt /
+  /// release): the vectors handed back may be gtlu's former workspace,
+  /// with the same sizes and the solved contents. Returns gtlu's work
+  /// estimate of the solve (entries touched), for the synthetic clock.
+  double ftran(HighsInt& count, std::vector<HighsInt>& index,
+               std::vector<double>& array, bool save_spike, const void* owner);
+  /// B^T y = rhs (rhs by position, y by row) in place, as ftran.
+  double btran(HighsInt& count, std::vector<HighsInt>& index,
+               std::vector<double>& array);
 
   /// Basis change at position (= slot) `slot`: the entering variable
-  /// `variable_in` (already in basic_index[slot]) with FTRAN pivot alpha.
+  /// `variable_in` (already in basic_index[slot]) with FTRAN pivot alpha;
+  /// the Forrest-Tomlin update reads the kept spike (gtlu's
+  /// update(slot, alpha)), no second FTRAN.
   /// When `owner` is not the vector of the kept spike, or `respike` is
   /// set (the NLA works on an unscaled LP: the spike of the scaled
   /// column is needed), the entering column is solved again first.
@@ -103,6 +111,8 @@ class GtluFactor {
   int64_t basisNumEl() const;
   int64_t invertNumEl() const;
   HighsInt kernelDim() const;
+  /// gtlu's work estimate of the last factor (entries touched).
+  double factorWork() const;
 
   const GtluFactorCounters& counters() const { return counters_; }
   /// One line with gtlu's own statistics (BasisLuStats).
@@ -113,8 +123,10 @@ class GtluFactor {
   void putInvert();
   bool getInvert();
 
- private:
+  /// gtlu state (HSimplexNlaGtlu.cpp only).
   struct Impl;
+
+ private:
   std::unique_ptr<Impl> impl_;
   std::unique_ptr<Impl> frozen_;
   GtluFactorCounters counters_;

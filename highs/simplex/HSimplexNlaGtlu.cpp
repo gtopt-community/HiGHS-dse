@@ -27,8 +27,10 @@ static_assert(std::is_same_v<HighsInt, gtlu::Index>,
 
 struct GtluFactor::Impl {
   gtlu::BasisLu lu;
-  gtlu::SparseVec work;  // the solve vector (all zero between calls)
-  gtlu::SparseVec x;     // the update's FTRAN pivot (all zero)
+  // the solve vector: empty (size 0) between zero-copy solves, all
+  // zero and num_row long while the copy path uses it
+  gtlu::SparseVec work;
+  gtlu::SparseVec x;  // re-solve of the entering column (all zero)
   HighsInt num_col = 0;
   HighsInt num_row = 0;
   int64_t b_num_el = 0;
@@ -66,7 +68,7 @@ void GtluFactor::setup(HighsInt num_col, HighsInt num_row,
   opts.replace_singular = false;
   opts.update = gtlu::UpdateMethod::forrest_tomlin;
   d.lu.set_options(opts);
-  d.work.resize(num_row);
+  d.work = gtlu::SparseVec{};
   d.x.resize(num_row);
   d.spike_ok = false;
   d.spike_owner = nullptr;
@@ -214,25 +216,68 @@ void storeVec(gtlu::SparseVec& w, HighsInt& count, HighsInt* index,
 
 }  // namespace
 
-void GtluFactor::ftran(HighsInt& count, HighsInt* index, double* array,
-                       bool save_spike, const void* owner) {
+namespace {
+
+// Remove the listed zeros of an HVector (HiGHS can list an entry that
+// cancelled to zero; gtlu::SparseVec lists nonzeros only). O(count).
+void compactZeros(HighsInt& count, std::vector<HighsInt>& index,
+                  const std::vector<double>& array) {
+  if (count < 0) return;
+  HighsInt c = 0;
+  for (HighsInt k = 0; k < count; ++k) {
+    const HighsInt i = index[k];
+    if (array[i] != 0.0) index[c++] = i;
+  }
+  count = c;
+}
+
+}  // namespace
+
+template <class Solve>
+static double gtluSolve(GtluFactor::Impl& d, GtluFactorCounters& counters,
+                        HighsInt& count, std::vector<HighsInt>& index,
+                        std::vector<double>& array, Solve&& solve) {
+  if (static_cast<HighsInt>(array.size()) == d.num_row) {
+    compactZeros(count, index, array);
+    d.work.adopt(
+        {.index = std::move(index), .array = std::move(array), .count = count});
+    solve(d.work);
+    if (d.work.count < 0) d.work.rebuild_index();
+    gtlu::SparseVec::Storage out = d.work.release();
+    index = std::move(out.index);
+    array = std::move(out.array);
+    count = out.count;
+  } else {
+    ++counters.copied_solves;
+    if (d.work.size != d.num_row) d.work.resize(d.num_row);
+    loadVec(d.work, count, index.data(), array.data());
+    solve(d.work);
+    storeVec(d.work, count, index.data(), array.data());
+  }
+  return static_cast<double>(d.lu.stats().last_solve_work);
+}
+
+double GtluFactor::ftran(HighsInt& count, std::vector<HighsInt>& index,
+                         std::vector<double>& array, bool save_spike,
+                         const void* owner) {
   Impl& d = *impl_;
   ++counters_.ftrans;
-  loadVec(d.work, count, index, array);
-  d.lu.ftran(d.work, save_spike);
+  const double work =
+      gtluSolve(d, counters_, count, index, array,
+                [&](gtlu::SparseVec& v) { d.lu.ftran(v, save_spike); });
   if (save_spike) {
     d.spike_ok = true;
     d.spike_owner = owner;
   }
-  storeVec(d.work, count, index, array);
+  return work;
 }
 
-void GtluFactor::btran(HighsInt& count, HighsInt* index, double* array) {
+double GtluFactor::btran(HighsInt& count, std::vector<HighsInt>& index,
+                         std::vector<double>& array) {
   Impl& d = *impl_;
   ++counters_.btrans;
-  loadVec(d.work, count, index, array);
-  d.lu.btran(d.work);
-  storeVec(d.work, count, index, array);
+  return gtluSolve(d, counters_, count, index, array,
+                   [&](gtlu::SparseVec& v) { d.lu.btran(v); });
 }
 
 GtluFactor::UpdateResult GtluFactor::update(HighsInt slot, double alpha,
@@ -246,7 +291,7 @@ GtluFactor::UpdateResult GtluFactor::update(HighsInt slot, double alpha,
   if (!d.spike_ok || owner != d.spike_owner || respike) {
     // solve the entering column of [A | I] again, keeping its spike
     ++counters_.respikes;
-    gtlu::SparseVec& w = d.work;
+    gtlu::SparseVec& w = d.x;
     w.count = 0;
     if (variable_in < d.num_col) {
       for (HighsInt k = a_start[variable_in]; k < a_start[variable_in + 1]; ++k)
@@ -260,12 +305,8 @@ GtluFactor::UpdateResult GtluFactor::update(HighsInt slot, double alpha,
   }
   d.spike_ok = false;
   d.spike_owner = nullptr;
-  d.x.array[slot] = alpha;
-  d.x.index[0] = slot;
-  d.x.count = 1;
-  const gtlu::UpdateStatus status = d.lu.update(d.x, slot);
-  d.x.array[slot] = 0.0;
-  d.x.count = 0;
+  // Forrest-Tomlin from the pivot: the kept spike is the entering column
+  const gtlu::UpdateStatus status = d.lu.update(slot, alpha);
   switch (status) {
     case gtlu::UpdateStatus::ok:
       return kUpdateOk;
@@ -290,17 +331,23 @@ int64_t GtluFactor::invertNumEl() const {
 
 HighsInt GtluFactor::kernelDim() const { return impl_->lu.stats().kernel_dim; }
 
+double GtluFactor::factorWork() const {
+  return static_cast<double>(impl_->lu.stats().factor_work);
+}
+
 std::string GtluFactor::statsString() const {
   const gtlu::BasisLuStats& s = impl_->lu.stats();
   return std::format(
       "gtlu: factors {} refactors {} updates {} unstable {} ftrans {} "
       "btrans {} hyper_stages {} dense_stages {} hyper_bailouts {} "
       "kernel_dim {} rank_deficiency {} pivot_ratio {:.3g} growth {:.3g} "
-      "max_update_error {:.3g} l_nnz {} u_nnz {} update_nnz {}",
+      "max_update_error {:.3g} l_nnz {} u_nnz {} update_nnz {} "
+      "roundoff_drops {} factor_work {} solve_work {}",
       s.factors, s.refactors, s.updates, s.unstable_updates, s.ftrans, s.btrans,
       s.hyper_stages, s.dense_stages, s.hyper_bailouts, s.kernel_dim,
       s.rank_deficiency, s.pivot_ratio, s.growth, s.max_update_error,
-      impl_->lu.l_nnz(), impl_->lu.u_nnz(), impl_->lu.update_nnz());
+      impl_->lu.l_nnz(), impl_->lu.u_nnz(), impl_->lu.update_nnz(),
+      s.roundoff_drops, s.factor_work, s.solve_work);
 }
 
 void GtluFactor::putInvert() { frozen_ = std::make_unique<Impl>(*impl_); }
