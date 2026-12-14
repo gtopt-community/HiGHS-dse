@@ -10,6 +10,8 @@
  */
 #include "simplex/HEkk.h"
 
+#include "util/HighsLuDump.h"
+
 #include "lp_data/HighsLpSolverObject.h"
 #include "lp_data/HighsLpUtils.h"
 #include "lp_data/HighsModelUtils.h"
@@ -1016,6 +1018,15 @@ HighsStatus HEkk::solve(const bool force_phase2) {
   previous_iteration_cycling_detected = -kHighsIInf;
 
   initialiseForSolve();
+  {
+    HighsSparseMatrix a_dump = lp_.a_matrix_;
+    a_dump.ensureColwise();
+    highs_lu_dump::onSimplexSolve(
+        lp_.num_row_, lp_.num_col_, a_dump.start_.data(),
+        a_dump.index_.data(), a_dump.value_.data(), lp_.is_scaled_,
+        lp_.scale_.row.empty() ? nullptr : lp_.scale_.row.data(),
+        lp_.scale_.col.empty() ? nullptr : lp_.scale_.col.data());
+  }
 
   const HighsDebugStatus simplex_nla_status =
       simplex_nla_.debugCheckData("Before HEkk::solve()");
@@ -2137,8 +2148,14 @@ HighsInt HEkk::computeFactor() {
   highsAssert(lpFactorRowCompatible(),
               "HEkk::computeFactor: lpFactorRowCompatible");
   // Perform INVERT
+  highs_lu_dump::onInvert(basis_.basicIndex_.data(), lp_.num_row_);
   analysis_.simplexTimerStart(InvertClock);
   const HighsInt rank_deficiency = simplex_nla_.invert();
+  // the basis in HFactor's pivot order (build permutes basicIndex_), the
+  // positions later row_out values refer to; after a rank fix, also the
+  // replaced columns
+  highs_lu_dump::onRankFix(basis_.basicIndex_.data(), lp_.num_row_,
+                           rank_deficiency);
   analysis_.simplexTimerStop(InvertClock);
   //
   // Set up hot start information
@@ -3287,6 +3304,7 @@ void HEkk::updatePivots(const HighsInt variable_in, const HighsInt row_out,
                         const HighsInt move_out) {
   analysis_.simplexTimerStart(UpdatePivotsClock);
   HighsInt variable_out = basis_.basicIndex_[row_out];
+  highs_lu_dump::onUpdate(variable_in, row_out);
 
   // update hash value of basis
   HighsHashHelpers::sparse_inverse_combine(basis_.hash, variable_out);
