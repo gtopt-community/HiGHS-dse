@@ -94,6 +94,10 @@ if ((NOT FAST_BUILD OR ALL_TESTS) AND NOT (BUILD_EXTRA_UNIT_ONLY))
       list(APPEND TEST_SOURCES TestHipo.cpp)
   endif()
 
+  if (HIGHS_GTLU_FACTOR)
+      list(APPEND TEST_SOURCES TestGtluFactor.cpp)
+  endif()
+
   if (BUILD_EXTRA_UNIT_TESTS)
       list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/check/highs-unit-tests")
       message(STATUS "${PROJECT_SOURCE_DIR}/check/highs-unit-tests")
