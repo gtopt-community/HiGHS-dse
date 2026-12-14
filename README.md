@@ -38,6 +38,15 @@ headers coincide).
 Maintenance: rebase these commits onto each upstream tag you adopt;
 watch `HighsInterface.cpp` / `Highs.cpp` / `HEkk*`.
 
+**License.** HiGHS is distributed under the MIT License
+([LICENSE.txt](LICENSE.txt), copyright HiGHS).  The DSE carry-over
+patches of this fork are contributed under the same MIT License, by the
+gtopt authors, so they can be proposed upstream as they are.  This fork
+is not an official HiGHS release; it is maintained by the
+[gtopt community](https://github.com/gtopt-community) and used by
+[gtopt](https://github.com/gtopt-community/gtopt) (CMake option
+`GTOPT_HIGHS_DSE`).  Releases: tags `gtopt-<HiGHS version>-dse.<n>`.
+
 ---
 
 # HiGHS - Linear optimization software
