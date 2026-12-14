@@ -387,6 +387,7 @@ struct HighsOptionsStruct {
   double simplex_gtlu_clock_weight;
   double simplex_gtlu_roundoff_drop;
   bool simplex_gtlu_hot_refactor;
+  bool simplex_gtlu_save_row;
   HighsInt simplex_min_concurrency;
   HighsInt simplex_max_concurrency;
   HighsInt simplex_callback_frequency;
@@ -604,6 +605,7 @@ struct HighsOptionsStruct {
         simplex_gtlu_clock_weight(0.0),
         simplex_gtlu_roundoff_drop(-1.0),
         simplex_gtlu_hot_refactor(false),
+        simplex_gtlu_save_row(false),
         simplex_min_concurrency(0),
         simplex_max_concurrency(0),
         simplex_callback_frequency(0),
@@ -1060,6 +1062,13 @@ class HighsOptions : public HighsOptionsStruct {
         "gtlu INVERT reuses the previous pivot order (a hot start) when "
         "there is a factor to start from",
         advanced, &simplex_gtlu_hot_refactor, false);
+    records.push_back(record_bool);
+
+    record_bool = new OptionRecordBool(
+        "simplex_gtlu_save_row",
+        "gtlu keeps U^-T e_p of the leaving row's BTRAN for the row eta of "
+        "the Forrest-Tomlin update",
+        advanced, &simplex_gtlu_save_row, false);
     records.push_back(record_bool);
 
     record_int = new OptionRecordInt(

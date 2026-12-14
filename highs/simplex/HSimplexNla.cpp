@@ -185,12 +185,12 @@ void HSimplexNla::btranInScaledSpace(
     HighsTimerClock* factor_timer_clock_pointer) const {
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
-    // A unit right-hand side is the BTRAN of a leaving row (HEkk's
-    // unitBtran, primal and dual): keep U^-T e_p for the row eta of the
-    // update. Not with scale_ set, where the right-hand side is a scaled
-    // e_p
-    const bool save_row =
-        scale_ == NULL && rhs.count == 1 && rhs.array[rhs.index[0]] == 1.0;
+    // With simplex_gtlu_save_row, a unit right-hand side is the BTRAN of
+    // a leaving row (HEkk's unitBtran, primal and dual): keep U^-T e_p
+    // for the row eta of the update. Not with scale_ set, where the
+    // right-hand side is a scaled e_p
+    const bool save_row = options_->simplex_gtlu_save_row && scale_ == NULL &&
+                          rhs.count == 1 && rhs.array[rhs.index[0]] == 1.0;
     gtlu_->btran(rhs.count, rhs.index, rhs.array, save_row);
     // A packed BTRAN result serves HFactor's MPF / APF updates only.
     // Clear the flag: the dual simplex FTRANs row_ep in place for the
