@@ -1041,8 +1041,9 @@ class HighsOptions : public HighsOptionsStruct {
     record_double = new OptionRecordDouble(
         "simplex_gtlu_clock_weight",
         "Synthetic reinversion clock of the gtlu basis factorisation: the "
-        "simplex reinverts when gtlu's work estimate of the solves since "
-        "INVERT passes this weight times that of the INVERT (0: off, only "
+        "simplex reinverts when the growth work of the solves since INVERT "
+        "(the part the updates caused) passes this weight times the work "
+        "of the INVERT; 1 is the classic rule (0: off, only "
         "simplex_gtlu_update_limit)",
         advanced, &simplex_gtlu_clock_weight, 0, 0, kHighsInf);
     records.push_back(record_double);

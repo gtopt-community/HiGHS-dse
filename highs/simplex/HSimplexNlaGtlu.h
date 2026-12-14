@@ -65,8 +65,9 @@ class GtluFactor {
 
   /// Binds the dimensions and the factor options.
   /// roundoff_drop < 0 keeps gtlu's default relative drop. With
-  /// hot_refactor an INVERT reuses the previous pivot order
-  /// (gtlu::BasisLu::refactor) when there is a factor to start from.
+  /// hot_refactor an INVERT is gtlu's hot start (BasisLu::refactor with
+  /// BasisLuOptions::hot_refactor: the previous pivot order, with gtlu's
+  /// guard against a stale order) when there is a factor to start from.
   void setup(HighsInt num_col, HighsInt num_row, double pivot_threshold,
              double pivot_tolerance, HighsInt update_limit,
              double roundoff_drop, bool hot_refactor);
@@ -92,13 +93,12 @@ class GtluFactor {
   /// whose spike is kept. When array.size() is num_row the solve takes
   /// index / array over without copying (gtlu::SparseVec::adopt /
   /// release): the vectors handed back may be gtlu's former workspace,
-  /// with the same sizes and the solved contents. Returns gtlu's work
-  /// estimate of the solve (entries touched), for the synthetic clock.
-  double ftran(HighsInt& count, std::vector<HighsInt>& index,
-               std::vector<double>& array, bool save_spike, const void* owner);
+  /// with the same sizes and the solved contents.
+  void ftran(HighsInt& count, std::vector<HighsInt>& index,
+             std::vector<double>& array, bool save_spike, const void* owner);
   /// B^T y = rhs (rhs by position, y by row) in place, as ftran.
-  double btran(HighsInt& count, std::vector<HighsInt>& index,
-               std::vector<double>& array);
+  void btran(HighsInt& count, std::vector<HighsInt>& index,
+             std::vector<double>& array);
 
   /// Basis change at position (= slot) `slot`: the entering variable
   /// `variable_in` (already in basic_index[slot]) with FTRAN pivot alpha;
@@ -116,8 +116,11 @@ class GtluFactor {
   int64_t basisNumEl() const;
   int64_t invertNumEl() const;
   HighsInt kernelDim() const;
-  /// gtlu's work estimate of the last factor (entries touched).
+  /// gtlu's work estimate of the last factor.
   double factorWork() const;
+  /// The growth work (solve work the updates caused) since the last call
+  /// or the last factor, for the synthetic reinversion clock.
+  double takeGrowthWork();
 
   const GtluFactorCounters& counters() const { return counters_; }
   /// One line with gtlu's own statistics (BasisLuStats).

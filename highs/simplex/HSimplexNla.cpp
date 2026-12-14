@@ -140,8 +140,11 @@ HighsInt HSimplexNla::invert() {
       factor_.kernel_num_el = factor_.kernel_dim;
       // gtlu asks for reinversion itself (update limit and fill). With
       // simplex_gtlu_clock_weight > 0 the synthetic clock of HEkk runs on
-      // gtlu's work estimates (the solves add theirs to the HVector's
-      // synthetic_tick); otherwise it never fires
+      // gtlu's work estimates: the growth work (the part of the solve
+      // work the updates caused) goes into the synthetic_tick of col_aq,
+      // and the INVERT is the weight times the factor work, so weight 1
+      // is the classic rule: reinvert when the growth since INVERT passes
+      // the cost of an INVERT. Otherwise the clock never fires
       const double clock_weight = options_->simplex_gtlu_clock_weight;
       build_synthetic_tick_ =
           clock_weight > 0 ? clock_weight * gtlu_->factorWork() : kHighsInf;
@@ -182,8 +185,7 @@ void HSimplexNla::btranInScaledSpace(
     HighsTimerClock* factor_timer_clock_pointer) const {
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
-    const double work = gtlu_->btran(rhs.count, rhs.index, rhs.array);
-    if (options_->simplex_gtlu_clock_weight > 0) rhs.synthetic_tick += work;
+    gtlu_->btran(rhs.count, rhs.index, rhs.array);
     // A packed BTRAN result serves HFactor's MPF / APF updates only.
     // Clear the flag: the dual simplex FTRANs row_ep in place for the
     // DSE weights, and that FTRAN must not replace the spike of col_aq
@@ -201,9 +203,12 @@ void HSimplexNla::ftranInScaledSpace(
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
     // packFlag marks the column of the coming UPDATE: keep its spike
-    const double work =
-        gtlu_->ftran(rhs.count, rhs.index, rhs.array, rhs.packFlag, &rhs);
-    if (options_->simplex_gtlu_clock_weight > 0) rhs.synthetic_tick += work;
+    gtlu_->ftran(rhs.count, rhs.index, rhs.array, rhs.packFlag, &rhs);
+    // HEkk adds the ticks of col_aq (packFlag: the column of the coming
+    // UPDATE) in both the primal and the dual simplex: it carries all the
+    // growth work since the last report, of every solve and update
+    if (rhs.packFlag && options_->simplex_gtlu_clock_weight > 0)
+      rhs.synthetic_tick += gtlu_->takeGrowthWork();
     rhs.packCount = 0;
     return;
   }

@@ -36,6 +36,8 @@ struct GtluFactor::Impl {
   int64_t b_num_el = 0;
   const void* spike_owner = nullptr;
   bool spike_ok = false;
+  // growth_work_since_factor already reported to the clock
+  int64_t growth_reported = 0;
   bool hot_refactor = false;
 };
 
@@ -70,6 +72,7 @@ void GtluFactor::setup(HighsInt num_col, HighsInt num_row,
   // reports the unpivoted slots and rows, build() replaces them
   opts.replace_singular = false;
   opts.update = gtlu::UpdateMethod::forrest_tomlin;
+  opts.hot_refactor = hot_refactor;
   if (roundoff_drop >= 0) opts.roundoff_drop = roundoff_drop;
   d.lu.set_options(opts);
   d.work = gtlu::SparseVec{};
@@ -121,7 +124,8 @@ HighsInt GtluFactor::build(const HighsInt* a_start, const HighsInt* a_index,
   for (int round = 0;; ++round) {
     ++counters_.builds;
     if (round > 0) ++counters_.repair_builds;
-    // hot start: the previous pivot order (the repair rounds search)
+    // hot start: gtlu's refactor in the previous pivot order (the repair
+    // rounds search afresh)
     const bool hot =
         round == 0 && d.hot_refactor && d.lu.factored() && d.lu.dim() == m;
     auto result = hot ? d.lu.refactor(a, basic) : d.lu.factor(a, basic);
@@ -162,6 +166,7 @@ HighsInt GtluFactor::build(const HighsInt* a_start, const HighsInt* a_index,
     }
     counters_.rank_deficiency += static_cast<int64_t>(nd);
   }
+  d.growth_reported = 0;
   int64_t b_num_el = 0;
   for (HighsInt j = 0; j < m; ++j) {
     const HighsInt v = basic_index[j];
@@ -244,9 +249,9 @@ void compactZeros(HighsInt& count, std::vector<HighsInt>& index,
 }  // namespace
 
 template <class Solve>
-static double gtluSolve(GtluFactor::Impl& d, GtluFactorCounters& counters,
-                        HighsInt& count, std::vector<HighsInt>& index,
-                        std::vector<double>& array, Solve&& solve) {
+static void gtluSolve(GtluFactor::Impl& d, GtluFactorCounters& counters,
+                      HighsInt& count, std::vector<HighsInt>& index,
+                      std::vector<double>& array, Solve&& solve) {
   if (static_cast<HighsInt>(array.size()) == d.num_row) {
     compactZeros(count, index, array);
     d.work.adopt(
@@ -264,30 +269,27 @@ static double gtluSolve(GtluFactor::Impl& d, GtluFactorCounters& counters,
     solve(d.work);
     storeVec(d.work, count, index.data(), array.data());
   }
-  return static_cast<double>(d.lu.stats().last_solve_work);
 }
 
-double GtluFactor::ftran(HighsInt& count, std::vector<HighsInt>& index,
-                         std::vector<double>& array, bool save_spike,
-                         const void* owner) {
+void GtluFactor::ftran(HighsInt& count, std::vector<HighsInt>& index,
+                       std::vector<double>& array, bool save_spike,
+                       const void* owner) {
   Impl& d = *impl_;
   ++counters_.ftrans;
-  const double work =
-      gtluSolve(d, counters_, count, index, array,
-                [&](gtlu::SparseVec& v) { d.lu.ftran(v, save_spike); });
+  gtluSolve(d, counters_, count, index, array,
+            [&](gtlu::SparseVec& v) { d.lu.ftran(v, save_spike); });
   if (save_spike) {
     d.spike_ok = true;
     d.spike_owner = owner;
   }
-  return work;
 }
 
-double GtluFactor::btran(HighsInt& count, std::vector<HighsInt>& index,
-                         std::vector<double>& array) {
+void GtluFactor::btran(HighsInt& count, std::vector<HighsInt>& index,
+                       std::vector<double>& array) {
   Impl& d = *impl_;
   ++counters_.btrans;
-  return gtluSolve(d, counters_, count, index, array,
-                   [&](gtlu::SparseVec& v) { d.lu.btran(v); });
+  gtluSolve(d, counters_, count, index, array,
+            [&](gtlu::SparseVec& v) { d.lu.btran(v); });
 }
 
 GtluFactor::UpdateResult GtluFactor::update(HighsInt slot, double alpha,
@@ -343,6 +345,14 @@ HighsInt GtluFactor::kernelDim() const { return impl_->lu.stats().kernel_dim; }
 
 double GtluFactor::factorWork() const {
   return static_cast<double>(impl_->lu.stats().factor_work);
+}
+
+double GtluFactor::takeGrowthWork() {
+  Impl& d = *impl_;
+  const int64_t growth = d.lu.stats().growth_work_since_factor;
+  const int64_t delta = growth - d.growth_reported;
+  d.growth_reported = growth;
+  return delta > 0 ? static_cast<double>(delta) : 0.0;
 }
 
 std::string GtluFactor::statsString() const {
