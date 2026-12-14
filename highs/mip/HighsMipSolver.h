@@ -81,6 +81,10 @@ class HighsMipSolver {
   const HighsPseudocostInitialization* pscostinit;
   const HighsCliqueTable* clqtableinit;
   const HighsImplications* implicinit;
+  // The MIP that started this sub-MIP (nullptr for the main MIP): a
+  // sub-MIP stops, and stops its inner LPs, when the main MIP is
+  // interrupted
+  const HighsMipSolverData* parent_mipdata_ = nullptr;
 
   std::unique_ptr<HighsMipSolverData> mipdata_;
 

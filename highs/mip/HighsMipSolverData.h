@@ -270,6 +270,17 @@ struct HighsMipSolverData {
     return (parallel_lock && hasMultipleWorkers());
   }
 
+  // Forwarding of the MIP stop (user interrupt, concurrent-instance
+  // terminator) to the LPs the MIP solves on inner Highs objects
+  // (HighsLpRelaxation::lpsolver, the IPM fallback, the analytic
+  // centre). Without it a long inner LP, e.g. the root LP, only stops at
+  // its time limit. The user callback is polled only where checkLimits
+  // would poll it (main MIP, no parallel lock); elsewhere the inner LP
+  // sees the sticky user_interrupt_seen flag.
+  mutable std::atomic<bool> user_interrupt_seen{false};
+  bool innerLpInterruptRequested(const bool may_poll) const;
+  void forwardInterruptToInnerLp(Highs& lp, const bool may_poll) const;
+
   void updateWorkerEarlyTermination(HighsMipWorker& worker) {
     int64_t current = worker_lp_iterations_stop.load(std::memory_order_relaxed);
     const int64_t candidate = worker.search_ptr_->lpiterations;

@@ -580,6 +580,71 @@ TEST_CASE("highs-callback-mip-interrupt", "[highs_callback]") {
   highs.resetThreadScheduler(true);
 }
 
+TEST_CASE("highs-callback-mip-interrupt-inner-lp", "[highs_callback]") {
+  // gtopt fork: the MIP interrupt is forwarded to the LPs that the MIP
+  // solves on inner Highs objects. The callback only interrupts when it
+  // is polled from inside such an LP (message "MIP inner LP"), so
+  // without forwarding the MIP runs to optimality. gesa2 with presolve
+  // off has a root LP of about 450 dual simplex iterations: the inner
+  // LP polls every 100 iterations and stops at the first poll.
+  std::string filename = std::string(HIGHS_DIR) + "/check/instances/gesa2.mps";
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  highs.setOptionValue("presolve", kHighsOffString);
+  highs.setOptionValue("threads", 1);
+  HighsInt num_inner_lp_polls = 0;
+  highs.setCallback(
+      [](int callback_type, const std::string& message,
+         const HighsCallbackOutput*, HighsCallbackInput* data_in,
+         void* user_callback_data) {
+        if (callback_type == kCallbackMipInterrupt &&
+            message == "MIP inner LP") {
+          (*static_cast<HighsInt*>(user_callback_data))++;
+          data_in->user_interrupt = true;
+        }
+      },
+      &num_inner_lp_polls);
+  highs.startCallback(kCallbackMipInterrupt);
+  highs.readModel(filename);
+  HighsStatus status = highs.run();
+  REQUIRE(status == HighsStatus::kWarning);
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kInterrupt);
+  REQUIRE(num_inner_lp_polls == 1);
+  REQUIRE(highs.getInfo().mip_node_count == 0);
+  REQUIRE(highs.getInfo().simplex_iteration_count < 200);
+
+  highs.resetThreadScheduler(true);
+
+  // Without an interrupt the forwarding changes nothing: a fresh solve
+  // with never-interrupting callbacks walks the same path as one without
+  // callbacks
+  Highs plain;
+  plain.setOptionValue("output_flag", dev_run);
+  plain.setOptionValue("presolve", kHighsOffString);
+  plain.setOptionValue("threads", 1);
+  plain.readModel(filename);
+  REQUIRE(plain.run() == HighsStatus::kOk);
+  plain.resetThreadScheduler(true);
+  Highs quiet;
+  quiet.setOptionValue("output_flag", dev_run);
+  quiet.setOptionValue("presolve", kHighsOffString);
+  quiet.setOptionValue("threads", 1);
+  quiet.setCallback([](int, const std::string&, const HighsCallbackOutput*,
+                       HighsCallbackInput*, void*) {});
+  quiet.startCallback(kCallbackMipInterrupt);
+  quiet.startCallback(kCallbackSimplexInterrupt);
+  quiet.readModel(filename);
+  REQUIRE(quiet.run() == HighsStatus::kOk);
+  REQUIRE(quiet.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(quiet.getInfo().objective_function_value ==
+          plain.getInfo().objective_function_value);
+  REQUIRE(quiet.getInfo().mip_node_count == plain.getInfo().mip_node_count);
+  REQUIRE(quiet.getInfo().simplex_iteration_count ==
+          plain.getInfo().simplex_iteration_count);
+
+  quiet.resetThreadScheduler(true);
+}
+
 TEST_CASE("highs-callback-mip-improving", "[highs_callback]") {
   std::string filename = std::string(HIGHS_DIR) + "/check/instances/egout.mps";
   Highs highs;

@@ -439,6 +439,8 @@ void HighsMipSolverData::startAnalyticCenterComputation(
     lpmodel.col_cost_.assign(lpmodel.num_col_, 0.0);
     lpmodel.integrality_.clear();
     ipm.passModel(std::move(lpmodel));
+    // Runs as a task beside the root: never polls the user callback
+    forwardInterruptToInnerLp(ipm, /*may_poll=*/false);
     const bool dump_ipm_lp = false;
     if (dump_ipm_lp && !mipsolver.submip) {
       const std::string file_name = mipsolver.model_->model_name_ + "_ac.mps";
@@ -2749,12 +2751,65 @@ restart:
   clockOff(profiling);
 }
 
+bool HighsMipSolverData::innerLpInterruptRequested(const bool may_poll) const {
+  if (user_interrupt_seen.load(std::memory_order_relaxed)) return true;
+  // A sub-MIP asks the MIP that started it (up to the main MIP)
+  if (mipsolver.submip) {
+    const HighsMipSolverData* parent = mipsolver.parent_mipdata_;
+    return parent != nullptr &&
+           parent->innerLpInterruptRequested(may_poll && !parallelLockActive());
+  }
+  // Poll only from the thread and phase where checkLimits polls: the
+  // user callback and the terminator status are not thread safe.
+  if (!may_poll || mipsolver.submip || parallelLockActive()) return false;
+  if (terminatorActive() && terminatorTerminated()) return true;
+  if (mipsolver.callback_->user_callback &&
+      mipsolver.callback_->callbackActive(kCallbackMipInterrupt)) {
+    mipsolver.callback_->clearHighsCallbackOutput();
+    if (interruptFromCallbackWithData(kCallbackMipInterrupt,
+                                      mipsolver.solution_objective_,
+                                      "MIP inner LP")) {
+      user_interrupt_seen.store(true, std::memory_order_relaxed);
+      return true;
+    }
+  }
+  return false;
+}
+
+void HighsMipSolverData::forwardInterruptToInnerLp(Highs& lp,
+                                                   const bool may_poll) const {
+  const bool user_interrupt =
+      (!mipsolver.submip || mipsolver.parent_mipdata_ != nullptr) &&
+      mipsolver.callback_->user_callback &&
+      mipsolver.callback_->callbackActive(kCallbackMipInterrupt);
+  if (!user_interrupt && !terminatorActive()) return;
+  const HighsMipSolverData* mipdata = this;
+  lp.setCallback([mipdata, may_poll](int callback_type, const std::string&,
+                                     const HighsCallbackOutput*,
+                                     HighsCallbackInput* data_in, void*) {
+    if (data_in == nullptr) return;
+    if (callback_type != kCallbackSimplexInterrupt &&
+        callback_type != kCallbackIpmInterrupt)
+      return;
+    if (mipdata->innerLpInterruptRequested(may_poll))
+      data_in->user_interrupt = true;
+  });
+  lp.startCallback(kCallbackSimplexInterrupt);
+  lp.startCallback(kCallbackIpmInterrupt);
+}
+
 bool HighsMipSolverData::checkLimits(int64_t nodeOffset) const {
   const HighsOptions& options = *mipsolver.options_mip_;
 
   // This MIP instance may have been terminated
   if (terminatorActive())
     if (this->terminatorTerminated()) return true;
+
+  // A sub-MIP ends when the MIP that started it was interrupted
+  if (mipsolver.submip && mipsolver.parent_mipdata_ != nullptr &&
+      mipsolver.parent_mipdata_->innerLpInterruptRequested(
+          !parallelLockActive()))
+    return true;
 
   // Possible user interrupt
   if (!mipsolver.submip && !parallelLockActive() &&
@@ -2763,6 +2818,7 @@ bool HighsMipSolverData::checkLimits(int64_t nodeOffset) const {
     if (interruptFromCallbackWithData(kCallbackMipInterrupt,
                                       mipsolver.solution_objective_,
                                       "MIP check limits")) {
+      user_interrupt_seen.store(true, std::memory_order_relaxed);
       if (mipsolver.modelstatus_ == HighsModelStatus::kNotset) {
         highsLogDev(options.log_options, HighsLogType::kInfo,
                     "User interrupt\n");

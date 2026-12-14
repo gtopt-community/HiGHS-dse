@@ -1139,6 +1139,8 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
                    mipsolver.timer_.read(),
                0.0);
   lpsolver.setOptionValue("time_limit", this_time_limit);
+  // The time limit is not the only stop: forward the MIP interrupt too
+  mipsolver.mipdata_->forwardInterruptToInnerLp(lpsolver, /*may_poll=*/true);
   // lpsolver.setOptionValue("output_flag", true);
   const bool valid_basis = lpsolver.getBasis().valid;
 
@@ -1443,6 +1445,7 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
         ipm.setOptionValue("solver", ipm_solver);
         ipm.setOptionValue("ipm_iteration_limit", kMipIpmIterationLimit);
         ipm.passModel(lpsolver.getLp());
+        mipsolver.mipdata_->forwardInterruptToInnerLp(ipm, /*may_poll=*/true);
         // todo @ Julian : If you remove this you can see the looping on
         // istanbul-no-cutoff
         ipm.setOptionValue("simplex_iteration_limit",
@@ -1482,6 +1485,8 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
       return Status::kError;
     }
     case HighsModelStatus::kTimeLimit:
+    case HighsModelStatus::kInterrupt:
+      // The MIP stop was forwarded to this LP: checkLimits ends the MIP
       return Status::kError;
     default:
       // printf("error: lpsolver stopped with unexpected status %"
