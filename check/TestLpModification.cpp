@@ -2859,3 +2859,255 @@ TEST_CASE("LP-add-rows-dse-weight-carryover", "[highs_test_lp_modification]") {
     std::remove(log_file.c_str());
   }
 }
+// Dual steepest edge weights can be carried over when columns are
+// added even when the resident basis contains basic row slacks: the
+// slack indices are shifted when the columns are appended, and the
+// weights are identified with the shifted variables. Base LP:
+//
+//   min x + 2y s.t. x + y >= 4, x + y <= 10, 0 <= x, y <= 10
+//   Optimum: x = 4, y = 0, objective 4, basis {x, s2} with the slack
+//   of the row x + y <= 10 basic
+//
+// A column z: cost 0.5, entry in the row x + y >= 4, is then added:
+// the optimum is z = 4, objective 2, basis {z, s2}, and the re-solve
+// is dual infeasible in the warm basis so that (with the option off)
+// steepest edge weights are computed. With the option on, the weights
+// must be carried over - logged - and no weights computed, with
+// identical optimal objectives
+TEST_CASE("LP-add-cols-dse-weight-carryover-row-slack",
+          "[highs_test_lp_modification]") {
+  const HighsInt base_num_col = 2;
+  const double base_cost[base_num_col] = {1.0, 2.0};
+  const double base_lower[base_num_col] = {0.0, 0.0};
+  const double base_upper[base_num_col] = {10.0, 10.0};
+  const HighsInt base_num_nz = 4;
+  const HighsInt base_index[base_num_nz] = {0, 1, 0, 1};
+  const double base_value[base_num_nz] = {1.0, 1.0, 1.0, 1.0};
+  const double base_row_lower[2] = {4.0, -kHighsInf};
+  const double base_row_upper[2] = {kHighsInf, 10.0};
+
+  const double col_cost = 0.5;
+  const double col_lower = 0.0;
+  const double col_upper = 10.0;
+  const HighsInt col_num_nz = 1;
+  const HighsInt col_index[col_num_nz] = {0};
+  const double col_value[col_num_nz] = {1.0};
+
+  const double base_objective = 4.0;
+  const double expected_objective = 2.0;
+
+  for (HighsInt use_carry_over = 0; use_carry_over < 2; use_carry_over++) {
+    const std::string log_file =
+        "dse-weight-carryover-cols-slack-" +
+        std::to_string(int(use_carry_over)) + ".log";
+    // The log file is appended to, so remove any file from a previous
+    // run
+    std::remove(log_file.c_str());
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("log_file", log_file);
+    // Log the computation of steepest edge weights at detailed level
+    highs.setOptionValue("log_dev_level", kHighsLogDevLevelDetailed);
+    // Force simplex with no presolve, and force dual steepest edge
+    // weights so that the re-solve doesn't switch to Devex
+    REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_strategy",
+                                 kSimplexStrategyDual) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_dual_edge_weight_strategy",
+                                 kSimplexEdgeWeightStrategySteepestEdge) ==
+            HighsStatus::kOk);
+    if (use_carry_over)
+      REQUIRE(highs.setOptionValue("carry_over_dse_weights_when_adding_cols",
+                                   true) == HighsStatus::kOk);
+
+    REQUIRE(highs.addCols(base_num_col, base_cost, base_lower, base_upper, 0,
+                          nullptr, nullptr, nullptr) == HighsStatus::kOk);
+    const HighsInt base_starts[3] = {0, 2, 4};
+    REQUIRE(highs.addRows(2, base_row_lower, base_row_upper, base_num_nz,
+                          base_starts, base_index,
+                          base_value) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    double objective;
+    REQUIRE(highs.getInfoValue("objective_function_value", objective) ==
+            HighsStatus::kOk);
+    REQUIRE(objective == base_objective);
+    // Check that a row slack is basic
+    {
+      const HighsBasis basis = highs.getBasis();
+      HighsInt num_basic_slack = 0;
+      for (HighsInt iRow = 0; iRow < 2; iRow++)
+        if (basis.row_status[iRow] == HighsBasisStatus::kBasic)
+          num_basic_slack++;
+      REQUIRE(num_basic_slack == 1);
+    }
+
+    REQUIRE(highs.addCol(col_cost, col_lower, col_upper, col_num_nz,
+                         col_index, col_value) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(highs.getInfoValue("objective_function_value", objective) ==
+            HighsStatus::kOk);
+    REQUIRE(objective == expected_objective);
+    HighsInt num_dual_nz;
+    REQUIRE(highs.getInfoValue("num_dual_infeasibilities", num_dual_nz) ==
+            HighsStatus::kOk);
+    REQUIRE(num_dual_nz == 0);
+
+    // Analyse the log file, counting the solves that compute steepest
+    // edge weights and the carry-over messages
+    std::ifstream log_stream(log_file);
+    REQUIRE(log_stream.is_open());
+    HighsInt num_dse_weight_computation = 0;
+    HighsInt num_carry_over = 0;
+    std::string line;
+    while (std::getline(log_stream, line)) {
+      if (line.find("so compute steepest edge weights") != std::string::npos)
+        num_dse_weight_computation++;
+      if (line.find("HEkk::addCols: Carried over") != std::string::npos)
+        num_carry_over++;
+    }
+    log_stream.close();
+    if (use_carry_over) {
+      // The weights are carried over, so no solve computes them
+      REQUIRE(num_dse_weight_computation == 0);
+      REQUIRE(num_carry_over == 1);
+    } else {
+      // The re-solve computes the weights anew
+      REQUIRE(num_dse_weight_computation == 1);
+      REQUIRE(num_carry_over == 0);
+    }
+    std::remove(log_file.c_str());
+  }
+}
+
+// Dual steepest edge weights computed by a dual simplex solve can be
+// carried over when columns are added (option
+// "carry_over_dse_weights_when_adding_cols") instead of being
+// recomputed at the next solve: the new columns are nonbasic, so the
+// basis - and the weights of its basic variables - are unchanged. The
+// optimal objectives must be identical with the option on and off;
+// with the option on, the re-solves must not compute steepest edge
+// weights (logged at detailed log level) and must log the carry-over
+TEST_CASE("LP-add-cols-dse-weight-carryover", "[highs_test_lp_modification]") {
+  // Base LP: min x + 2y s.t. x + y >= 2, 0 <= x, y <= 10
+  // Optimum: x = 2, y = 0, objective 2
+  //
+  // Two columns are then added, one per re-solve, each cheaper than
+  // the activity of the current optimum, so that the current basis is
+  // dual infeasible in the re-solve and (with the option off) steepest
+  // edge weights are computed:
+  //   1. z1: cost 0.5, x + y + z1 >= 2 -> optimum z1 = 2, objective 1
+  //   2. z2: cost 0.25, x + y + z1 + z2 >= 2 -> optimum z2 = 2,
+  //      objective 0.5
+  const HighsInt base_num_col = 2;
+  const double base_cost[base_num_col] = {1.0, 2.0};
+  const double base_lower[base_num_col] = {0.0, 0.0};
+  const double base_upper[base_num_col] = {10.0, 10.0};
+  const HighsInt base_num_nz = 2;
+  const HighsInt base_index[base_num_nz] = {0, 1};
+  const double base_value[base_num_nz] = {1.0, 1.0};
+  const double base_row_lower = 2.0;
+  const double base_row_upper = kHighsInf;
+
+  const HighsInt num_add = 2;
+  const double add_cost[num_add] = {0.5, 0.25};
+  const double add_lower[num_add] = {0.0, 0.0};
+  const double add_upper[num_add] = {10.0, 10.0};
+  const HighsInt add_num_nz[num_add] = {1, 1};
+  const HighsInt add_index[num_add][1] = {{0}, {0}};
+  const double add_value[num_add][1] = {{1.0}, {1.0}};
+  const double expected_objective[num_add] = {1.0, 0.5};
+
+  const double base_objective = 2.0;
+
+  for (HighsInt use_carry_over = 0; use_carry_over < 2; use_carry_over++) {
+    const std::string log_file =
+        "dse-weight-carryover-cols-" + std::to_string(int(use_carry_over)) +
+        ".log";
+    // The log file is appended to, so remove any file from a previous
+    // run
+    std::remove(log_file.c_str());
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("log_file", log_file);
+    // Log the computation of steepest edge weights at detailed level
+    highs.setOptionValue("log_dev_level", kHighsLogDevLevelDetailed);
+    // Force simplex with no presolve so that the dual steepest edge
+    // weights are computed by the re-solves and the carry-over path is
+    // genuinely exercised, and force dual steepest edge weights so
+    // that the re-solves don't switch to Devex
+    REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_strategy",
+                                 kSimplexStrategyDual) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_dual_edge_weight_strategy",
+                                 kSimplexEdgeWeightStrategySteepestEdge) ==
+            HighsStatus::kOk);
+    if (use_carry_over)
+      REQUIRE(highs.setOptionValue("carry_over_dse_weights_when_adding_cols",
+                                   true) == HighsStatus::kOk);
+
+    REQUIRE(highs.addCols(base_num_col, base_cost, base_lower, base_upper, 0,
+                          nullptr, nullptr, nullptr) == HighsStatus::kOk);
+    REQUIRE(highs.addRow(base_row_lower, base_row_upper, base_num_nz,
+                         base_index,
+                         base_value) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    double objective;
+    REQUIRE(highs.getInfoValue("objective_function_value", objective) ==
+            HighsStatus::kOk);
+    REQUIRE(objective == base_objective);
+
+    for (HighsInt k = 0; k < num_add; k++) {
+      REQUIRE(highs.addCol(add_cost[k], add_lower[k], add_upper[k],
+                           add_num_nz[k], add_index[k],
+                           add_value[k]) == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(highs.getInfoValue("objective_function_value", objective) ==
+              HighsStatus::kOk);
+      REQUIRE(objective == expected_objective[k]);
+      HighsInt num_dual_nz;
+      REQUIRE(highs.getInfoValue("num_dual_infeasibilities", num_dual_nz) ==
+              HighsStatus::kOk);
+      REQUIRE(num_dual_nz == 0);
+    }
+
+    // Analyse the log file, counting the solves that compute steepest
+    // edge weights - logged at detailed level when a dual simplex
+    // solve with a non-logical basis computes them - and the
+    // carry-over messages. The first solve starts from a logical basis
+    // so it sets up unit weights without computing steepest edge
+    // weights; with the option off, every re-solve computes them, but
+    // with the option on they are carried over
+    std::ifstream log_stream(log_file);
+    REQUIRE(log_stream.is_open());
+    HighsInt num_dse_weight_computation = 0;
+    HighsInt num_carry_over = 0;
+    std::string line;
+    while (std::getline(log_stream, line)) {
+      if (line.find("so compute steepest edge weights") != std::string::npos)
+        num_dse_weight_computation++;
+      if (line.find("HEkk::addCols: Carried over") != std::string::npos)
+        num_carry_over++;
+    }
+    log_stream.close();
+    if (use_carry_over) {
+      // No re-solve computes the weights
+      REQUIRE(num_dse_weight_computation == 0);
+      // Every added column triggers a carry-over
+      REQUIRE(num_carry_over == num_add);
+    } else {
+      // Every re-solve computes the weights anew
+      REQUIRE(num_dse_weight_computation == num_add);
+      REQUIRE(num_carry_over == 0);
+    }
+    std::remove(log_file.c_str());
+  }
+}
+

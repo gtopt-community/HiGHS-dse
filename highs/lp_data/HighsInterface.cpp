@@ -392,6 +392,31 @@ HighsStatus Highs::basisForSolution() {
   return this->setBasis(basis);
 }
 
+// Returns true if every basic variable of the EKK simplex basis is
+// basic in the HiGHS basis - the converse also holding when both bases
+// are valid, since they then have the same number of basic variables -
+// so that the two bases are the same, irrespective of the order of the
+// basic variables in the EKK basis. The basic variables of the EKK
+// basis must be identified using the number of columns of the LP that
+// they are variables of
+static bool ekkBasisSetIsHighsBasis(const SimplexBasis& ekk_basis,
+                                    const HighsBasis& highs_basis,
+                                    const HighsInt num_col,
+                                    const HighsInt num_row) {
+  if (HighsInt(ekk_basis.basicIndex_.size()) < num_row) return false;
+  for (HighsInt i = 0; i < num_row; i++) {
+    const HighsInt iVar = ekk_basis.basicIndex_[i];
+    if (iVar < num_col) {
+      if (highs_basis.col_status[iVar] != HighsBasisStatus::kBasic)
+        return false;
+    } else {
+      if (highs_basis.row_status[iVar - num_col] != HighsBasisStatus::kBasic)
+        return false;
+    }
+  }
+  return true;
+}
+
 HighsStatus Highs::addColsInterface(
     HighsInt ext_num_new_col, const double* ext_col_cost,
     const double* ext_col_lower, const double* ext_col_upper,
@@ -513,35 +538,61 @@ HighsStatus Highs::addColsInterface(
   invalidateModelStatusSolutionAndInfo();
 
   // Determine any implications for simplex data
-  ekk_instance_.addCols(lp, local_a_matrix);
+  // Possibly carry over the dual steepest edge weights when columns
+  // are added (option "carry_over_dse_weights_when_adding_cols").
+  // Adding columns with a useful and valid HiGHS basis extends that
+  // basis with nonbasic new columns, leaving the basis of the next
+  // solve - and the resident simplex basis in EKK - unchanged, so the
+  // weights can be carried over only when the dual steepest edge
+  // weights resident in EKK were computed for the same basic variables
+  // - the order of the basic variables in the EKK basis being changed
+  // by INVERT and simplex iterations, the weights are identified with
+  // the basic variables, not their positions in the basis. They are
+  // returned to the order in which HEkk::setBasis will form the basis
+  // of the next solve (basic columns in column order, then basic rows
+  // in row order) so that the weights in HEkk::dual_edge_weight_ are
+  // in the order of the basis of the next solve. Dual steepest edge
+  // weights are known only when the EKK basis is valid - the basis
+  // artifacts are invalidated together - so appendNonbasicColsToBasis
+  // Interface has already shifted the row slack indices of the
+  // resident EKK basis by the number of columns being added, and the
+  // basic variables are identified using the new number of columns
+  const bool carry_over_dse_weights =
+      options_.carry_over_dse_weights_when_adding_cols && useful_basis &&
+      basis.valid && ekk_instance_.status_.has_dual_steepest_edge_weights &&
+      HighsInt(ekk_instance_.dual_edge_weight_.size()) == lp.num_row_ &&
+      HighsInt(ekk_instance_.basis_.basicIndex_.size()) == lp.num_row_ &&
+      ekkBasisSetIsHighsBasis(ekk_instance_.basis_, basis, lp.num_col_,
+                              lp.num_row_);
+  std::vector<double> carried_dual_edge_weight;
+  if (carry_over_dse_weights) {
+    // Scatter the weights so that they are identified with the basic
+    // variables, and gather them in the order of the basis of the next
+    // solve. The scattered vector is sized for the LP after the
+    // addition, and the new columns - nonbasic - make no contribution
+    // to the gathered weights
+    const HighsInt num_col = lp.num_col_;
+    const HighsInt num_row = lp.num_row_;
+    std::vector<double> scattered(num_col + num_row);
+    for (HighsInt i = 0; i < num_row; i++)
+      scattered[ekk_instance_.basis_.basicIndex_[i]] =
+          ekk_instance_.dual_edge_weight_[i];
+    carried_dual_edge_weight.resize(num_row);
+    HighsInt num_basic = 0;
+    for (HighsInt iCol = 0; iCol < num_col; iCol++)
+      if (basis.col_status[iCol] == HighsBasisStatus::kBasic)
+        carried_dual_edge_weight[num_basic++] = scattered[iCol];
+    for (HighsInt iRow = 0; iRow < num_row; iRow++)
+      if (basis.row_status[iRow] == HighsBasisStatus::kBasic)
+        carried_dual_edge_weight[num_basic++] = scattered[num_col + iRow];
+  }
+  ekk_instance_.addCols(lp, local_a_matrix, carry_over_dse_weights,
+                        carried_dual_edge_weight);
 
   // Extend any Hessian with zeros on the diagonal
   if (this->model_.hessian_.dim_)
     completeHessian(lp.num_col_, this->model_.hessian_);
   return return_status;
-}
-
-// Returns true if every basic variable of the EKK simplex basis is
-// basic in the HiGHS basis - the converse also holding when both bases
-// are valid, since they then have the same number of basic variables -
-// so that the two bases are the same, irrespective of the order of the
-// basic variables in the EKK basis
-static bool ekkBasisSetIsHighsBasis(const SimplexBasis& ekk_basis,
-                                    const HighsBasis& highs_basis,
-                                    const HighsInt num_col,
-                                    const HighsInt num_row) {
-  if (HighsInt(ekk_basis.basicIndex_.size()) < num_row) return false;
-  for (HighsInt i = 0; i < num_row; i++) {
-    const HighsInt iVar = ekk_basis.basicIndex_[i];
-    if (iVar < num_col) {
-      if (highs_basis.col_status[iVar] != HighsBasisStatus::kBasic)
-        return false;
-    } else {
-      if (highs_basis.row_status[iVar - num_col] != HighsBasisStatus::kBasic)
-        return false;
-    }
-  }
-  return true;
 }
 
 HighsStatus Highs::addRowsInterface(HighsInt ext_num_new_row,
