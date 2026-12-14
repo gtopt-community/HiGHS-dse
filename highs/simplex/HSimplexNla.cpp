@@ -158,6 +158,8 @@ void HSimplexNla::btran(HVector& rhs, const double expected_density,
   applyBasisMatrixColScale(rhs);
   btranInScaledSpace(rhs, expected_density, factor_timer_clock_pointer);
   applyBasisMatrixRowScale(rhs);
+  nla_counters_.btrans++;
+  nla_counters_.btran_nnz += rhs.count >= 0 ? rhs.count : lp_->num_row_;
 }
 
 void HSimplexNla::ftran(HVector& rhs, const double expected_density,
@@ -165,6 +167,8 @@ void HSimplexNla::ftran(HVector& rhs, const double expected_density,
   applyBasisMatrixRowScale(rhs);
   ftranInScaledSpace(rhs, expected_density, factor_timer_clock_pointer);
   applyBasisMatrixColScale(rhs);
+  nla_counters_.ftrans++;
+  nla_counters_.ftran_nnz += rhs.count >= 0 ? rhs.count : lp_->num_row_;
 }
 
 void HSimplexNla::btranInScaledSpace(
@@ -355,12 +359,15 @@ void HSimplexNla::reportNlaStats() const {
   fprintf(stderr,
           "nla_stats backend=%s inverts=%lld updates=%lld "
           "hint_update_limit=%lld hint_synthetic_clock=%lld "
-          "hint_singular=%lld",
+          "hint_singular=%lld ftrans=%lld ftran_nnz=%lld btrans=%lld "
+          "btran_nnz=%lld",
           gtlu_ ? "gtlu" : "hfactor", (long long)nla_counters_.inverts,
           (long long)nla_counters_.updates,
           (long long)h[kRebuildReasonUpdateLimitReached],
           (long long)h[kRebuildReasonSyntheticClockSaysInvert],
-          (long long)h[kRebuildReasonPossiblySingularBasis]);
+          (long long)h[kRebuildReasonPossiblySingularBasis],
+          (long long)nla_counters_.ftrans, (long long)nla_counters_.ftran_nnz,
+          (long long)nla_counters_.btrans, (long long)nla_counters_.btran_nnz);
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
     const GtluFactorCounters& c = gtlu_->counters();

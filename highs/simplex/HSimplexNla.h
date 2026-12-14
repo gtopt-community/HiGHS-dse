@@ -171,8 +171,13 @@ class HSimplexNla {
     int64_t updates = 0;
     // by rebuild reason (kRebuildReason*, 0..15)
     std::array<int64_t, 16> update_hints{};
+    // solves and the entries of their results
+    int64_t ftrans = 0;
+    int64_t ftran_nnz = 0;
+    int64_t btrans = 0;
+    int64_t btran_nnz = 0;
   };
-  NlaCounters nla_counters_;
+  mutable NlaCounters nla_counters_;
 
   bool report_;
   double build_synthetic_tick_;
