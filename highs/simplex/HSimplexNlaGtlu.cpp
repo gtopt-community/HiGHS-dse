@@ -36,6 +36,7 @@ struct GtluFactor::Impl {
   int64_t b_num_el = 0;
   const void* spike_owner = nullptr;
   bool spike_ok = false;
+  bool hot_refactor = false;
 };
 
 GtluFactor::GtluFactor() : impl_(std::make_unique<Impl>()) {}
@@ -55,10 +56,12 @@ GtluFactor& GtluFactor::operator=(const GtluFactor& other) {
 
 void GtluFactor::setup(HighsInt num_col, HighsInt num_row,
                        double pivot_threshold, double pivot_tolerance,
-                       HighsInt update_limit, double roundoff_drop) {
+                       HighsInt update_limit, double roundoff_drop,
+                       bool hot_refactor) {
   Impl& d = *impl_;
   d.num_col = num_col;
   d.num_row = num_row;
+  d.hot_refactor = hot_refactor;
   gtlu::BasisLuOptions opts = d.lu.options();
   opts.pivot_threshold = pivot_threshold;
   opts.pivot_tolerance = pivot_tolerance;
@@ -118,7 +121,13 @@ HighsInt GtluFactor::build(const HighsInt* a_start, const HighsInt* a_index,
   for (int round = 0;; ++round) {
     ++counters_.builds;
     if (round > 0) ++counters_.repair_builds;
-    const auto result = d.lu.factor(a, basic);
+    // hot start: the previous pivot order (the repair rounds search)
+    const bool hot =
+        round == 0 && d.hot_refactor && d.lu.factored() && d.lu.dim() == m;
+    auto result = hot ? d.lu.refactor(a, basic) : d.lu.factor(a, basic);
+    if (hot) ++counters_.hot_refactors;
+    if (hot && !result && result.error().status != gtlu::Status::singular)
+      result = d.lu.factor(a, basic);
     if (result) break;
     if (result.error().status != gtlu::Status::singular ||
         round == kMaxRepairRounds)
@@ -339,16 +348,17 @@ double GtluFactor::factorWork() const {
 std::string GtluFactor::statsString() const {
   const gtlu::BasisLuStats& s = impl_->lu.stats();
   return std::format(
-      "gtlu: factors {} refactors {} updates {} unstable {} ftrans {} "
+      "gtlu: factors {} refactors {} refactor_fallbacks {} updates {} unstable "
+      "{} ftrans {} "
       "btrans {} hyper_stages {} dense_stages {} hyper_bailouts {} "
       "kernel_dim {} rank_deficiency {} pivot_ratio {:.3g} growth {:.3g} "
       "max_update_error {:.3g} l_nnz {} u_nnz {} update_nnz {} "
       "roundoff_drops {} factor_work {} solve_work {}",
-      s.factors, s.refactors, s.updates, s.unstable_updates, s.ftrans, s.btrans,
-      s.hyper_stages, s.dense_stages, s.hyper_bailouts, s.kernel_dim,
-      s.rank_deficiency, s.pivot_ratio, s.growth, s.max_update_error,
-      impl_->lu.l_nnz(), impl_->lu.u_nnz(), impl_->lu.update_nnz(),
-      s.roundoff_drops, s.factor_work, s.solve_work);
+      s.factors, s.refactors, s.refactor_fallbacks, s.updates,
+      s.unstable_updates, s.ftrans, s.btrans, s.hyper_stages, s.dense_stages,
+      s.hyper_bailouts, s.kernel_dim, s.rank_deficiency, s.pivot_ratio,
+      s.growth, s.max_update_error, impl_->lu.l_nnz(), impl_->lu.u_nnz(),
+      impl_->lu.update_nnz(), s.roundoff_drops, s.factor_work, s.solve_work);
 }
 
 void GtluFactor::putInvert() { frozen_ = std::make_unique<Impl>(*impl_); }

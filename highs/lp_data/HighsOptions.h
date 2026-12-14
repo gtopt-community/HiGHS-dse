@@ -386,6 +386,7 @@ struct HighsOptionsStruct {
   HighsInt simplex_gtlu_update_limit;
   double simplex_gtlu_clock_weight;
   double simplex_gtlu_roundoff_drop;
+  bool simplex_gtlu_hot_refactor;
   HighsInt simplex_min_concurrency;
   HighsInt simplex_max_concurrency;
   HighsInt simplex_callback_frequency;
@@ -602,6 +603,7 @@ struct HighsOptionsStruct {
         simplex_gtlu_update_limit(0),
         simplex_gtlu_clock_weight(0.0),
         simplex_gtlu_roundoff_drop(-1.0),
+        simplex_gtlu_hot_refactor(false),
         simplex_min_concurrency(0),
         simplex_max_concurrency(0),
         simplex_callback_frequency(0),
@@ -1051,6 +1053,13 @@ class HighsOptions : public HighsOptionsStruct {
         "only the absolute drop tolerance; negative: gtlu's default)",
         advanced, &simplex_gtlu_roundoff_drop, -1, -1, kHighsInf);
     records.push_back(record_double);
+
+    record_bool = new OptionRecordBool(
+        "simplex_gtlu_hot_refactor",
+        "gtlu INVERT reuses the previous pivot order (a hot start) when "
+        "there is a factor to start from",
+        advanced, &simplex_gtlu_hot_refactor, false);
+    records.push_back(record_bool);
 
     record_int = new OptionRecordInt(
         "simplex_min_concurrency",

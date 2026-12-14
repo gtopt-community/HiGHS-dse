@@ -41,6 +41,7 @@ struct GtluFactorCounters {
   int64_t unstable = 0;         // update refused (stability test)
   int64_t invalid = 0;          // update refused (no spike / bad slot)
   int64_t respikes = 0;         // extra FTRAN to rebuild the update spike
+  int64_t hot_refactors = 0;    // INVERTs done by refactor (hot start)
   int64_t ftrans = 0;
   int64_t copied_solves = 0;  // solves that copied (no adopt)
   int64_t btrans = 0;
@@ -63,10 +64,12 @@ class GtluFactor {
   };
 
   /// Binds the dimensions and the factor options.
-  /// roundoff_drop < 0 keeps gtlu's default relative drop.
+  /// roundoff_drop < 0 keeps gtlu's default relative drop. With
+  /// hot_refactor an INVERT reuses the previous pivot order
+  /// (gtlu::BasisLu::refactor) when there is a factor to start from.
   void setup(HighsInt num_col, HighsInt num_row, double pivot_threshold,
              double pivot_tolerance, HighsInt update_limit,
-             double roundoff_drop);
+             double roundoff_drop, bool hot_refactor);
   void setPivotThreshold(double pivot_threshold);
 
   /// INVERT of B = columns basic_index[0..num_row) of [A | I], A given

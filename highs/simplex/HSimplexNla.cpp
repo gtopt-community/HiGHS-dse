@@ -64,7 +64,8 @@ void HSimplexNla::setup(const HighsLp* lp, HighsInt* basic_index,
                        factor_pivot_threshold,
                        this->options_->factor_pivot_tolerance,
                        this->options_->simplex_gtlu_update_limit,
-                       this->options_->simplex_gtlu_roundoff_drop);
+                       this->options_->simplex_gtlu_roundoff_drop,
+                       this->options_->simplex_gtlu_hot_refactor);
 #else
     static bool warned = false;
     if (!warned)
@@ -381,12 +382,13 @@ void HSimplexNla::reportNlaStats() const {
     fprintf(stderr,
             " g_builds=%lld g_repair_builds=%lld g_rank_deficiency=%lld "
             "g_refactor_needed=%lld g_unstable=%lld g_invalid=%lld "
-            "g_respikes=%lld g_copied_solves=%lld g_failures=%lld | %s",
+            "g_respikes=%lld g_copied_solves=%lld g_hot_refactors=%lld "
+            "g_failures=%lld | %s",
             (long long)c.builds, (long long)c.repair_builds,
             (long long)c.rank_deficiency, (long long)c.refactor_needed,
             (long long)c.unstable, (long long)c.invalid, (long long)c.respikes,
-            (long long)c.copied_solves, (long long)c.failures,
-            gtlu_->statsString().c_str());
+            (long long)c.copied_solves, (long long)c.hot_refactors,
+            (long long)c.failures, gtlu_->statsString().c_str());
   }
 #endif
   fprintf(stderr, "\n");
