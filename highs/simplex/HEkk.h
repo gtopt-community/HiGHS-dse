@@ -105,7 +105,18 @@ class HEkk {
   void putIterate();
   HighsStatus getIterate();
 
-  void addCols(const HighsLp& lp, const HighsSparseMatrix& scaled_a_matrix);
+  // When carry_over_dse_weights is true (and
+  // kCarryOverDseWeightsWhenAddingCols is compiled in, dual steepest
+  // edge weights are known and the new columns are nonbasic, so that
+  // the basis is unchanged), the dual steepest edge weights of the
+  // basic variables, supplied in carried_dse_weights in the order that
+  // HEkk::setBasis forms the basis (basic columns in column order,
+  // then basic rows in row order), are carried over instead of being
+  // recomputed at the next dual simplex solve
+  void addCols(
+      const HighsLp& lp, const HighsSparseMatrix& scaled_a_matrix,
+      const bool carry_over_dse_weights = false,
+      const std::vector<double>& carried_dse_weights = std::vector<double>());
   // When carry_over_dse_weights is true (and
   // kCarryOverDseWeightsWhenAddingRows is compiled in, dual steepest
   // edge weights are known and the basis is extended with basic slacks
@@ -119,6 +130,28 @@ class HEkk {
                const bool carry_over_dse_weights = false,
                const std::vector<double>& carried_dse_weights =
                    std::vector<double>());
+  // If dual steepest edge weights are known for the resident basis -
+  // whose basic variables are listed in resident_basic_index, a
+  // snapshot taken by the caller before the resident basis could be
+  // overwritten - and the basic variables of highs_basis are the same
+  // set, copy the weights to carried_dse_weights in the order that
+  // HEkk::setBasis forms a basis (basic columns in column order, then
+  // basic rows in row order) - the weights are identified with the
+  // basic variables, not their positions in the resident basis, since
+  // the order of the basic variables in the resident basis is changed
+  // by INVERT and simplex iterations - returning true; otherwise
+  // return false
+  bool gatherCarriedDualEdgeWeights(
+      const HighsBasis& highs_basis,
+      const std::vector<HighsInt>& resident_basic_index,
+      std::vector<double>& carried_dse_weights);
+  // Restore dual steepest edge weights gathered by
+  // gatherCarriedDualEdgeWeights after the basis artifacts were
+  // invalidated by setting a basis (see Highs::setBasis), flagging
+  // them as carried over with the scaling state of lp that they are
+  // norms in
+  void setCarriedDualEdgeWeights(const std::vector<double>& carried_dse_weights,
+                                 const HighsLp& lp);
   void deleteCols(const HighsIndexCollection& index_collection);
   void deleteRows(const HighsIndexCollection& index_collection);
   void unscaleSimplex(const HighsLp& incumbent_lp);
@@ -303,10 +336,12 @@ class HEkk {
   bool rebuildRefactor(HighsInt rebuild_reason);
   HighsInt computeFactor();
   void computeDualSteepestEdgeWeights(const bool initial = false);
-  // If the dual steepest edge weights were carried over when rows were
-  // added, but the scaling of the LP has changed since - so that they
-  // are no longer norms in the space of the current LP - discard them
-  // by clearing status_.has_dual_steepest_edge_weights, returning true
+  // If the dual steepest edge weights were carried over - when rows or
+  // columns were added, or when a basis with the same basic variables
+  // as the resident basis was set - but the scaling of the LP has
+  // changed since - so that they are no longer norms in the space of
+  // the current LP - discard them by clearing
+  // status_.has_dual_steepest_edge_weights, returning true
   bool discardCarriedDualEdgeWeightsIfScaleChanged();
   double computeDualSteepestEdgeWeight(const HighsInt iRow, HVector& row_ep);
   void updateDualSteepestEdgeWeights(const HighsInt row_out,

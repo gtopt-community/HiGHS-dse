@@ -488,6 +488,15 @@ struct HighsOptionsStruct {
   // basic slacks instead of recomputing them at the next dual simplex
   // solve (experimental, default off)
   bool carry_over_dse_weights_when_adding_rows;
+  // Carry over dual steepest edge weights when columns are added - the
+  // new columns being nonbasic - instead of recomputing them at the
+  // next dual simplex solve (experimental, default off)
+  bool carry_over_dse_weights_when_adding_cols;
+  // Carry over dual steepest edge weights when a basis is set that has
+  // the same basic variables as the resident basis instead of
+  // recomputing them at the next dual simplex solve (experimental,
+  // default off)
+  bool carry_over_dse_weights_when_setting_identical_basis;
   //  bool allow_pdlp_cleanup;
   bool run_centring;
   HighsInt max_centring_steps;
@@ -671,6 +680,8 @@ struct HighsOptionsStruct {
         less_infeasible_DSE_choose_row(false),
         use_original_HFactor_logic(false),
         carry_over_dse_weights_when_adding_rows(false),
+        carry_over_dse_weights_when_adding_cols(false),
+        carry_over_dse_weights_when_setting_identical_basis(false),
         //        allow_pdlp_cleanup(false),
         run_centring(false),
         max_centring_steps(0),
@@ -1802,6 +1813,22 @@ class HighsOptions : public HighsOptionsStruct {
         "basic slacks instead of recomputing them at the next dual simplex "
         "solve (experimental)",
         advanced, &carry_over_dse_weights_when_adding_rows, false);
+    records.push_back(record_bool);
+
+    record_bool = new OptionRecordBool(
+        "carry_over_dse_weights_when_adding_cols",
+        "Carry over dual steepest edge weights when columns are added - "
+        "the new columns being nonbasic - instead of recomputing them at "
+        "the next dual simplex solve (experimental)",
+        advanced, &carry_over_dse_weights_when_adding_cols, false);
+    records.push_back(record_bool);
+
+    record_bool = new OptionRecordBool(
+        "carry_over_dse_weights_when_setting_identical_basis",
+        "Carry over dual steepest edge weights when a basis is set that "
+        "has the same basic variables as the resident basis instead of "
+        "recomputing them at the next dual simplex solve (experimental)",
+        advanced, &carry_over_dse_weights_when_setting_identical_basis, false);
     records.push_back(record_bool);
 
     record_bool = new OptionRecordBool(

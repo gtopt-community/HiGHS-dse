@@ -3164,6 +3164,30 @@ HighsStatus Highs::setBasis(const HighsBasis& basis,
                             const std::string& origin) {
   this->logHeader();
   HighsLp& lp = this->model_.lp_;
+  // Possibly carry over the dual steepest edge weights when the new
+  // basis has the same basic variables as the resident simplex basis
+  // (option "carry_over_dse_weights_when_setting_identical_basis").
+  // Setting a basis only invalidates the simplex basis artifacts in
+  // EKK - notably the dual steepest edge weights - and the resident
+  // dual steepest edge weights were computed for the same basic
+  // variables that the next solve will use, so they remain valid: the
+  // order of the basic variables in the EKK basis being changed by
+  // INVERT and simplex iterations, the weights are gathered identified
+  // with the basic variables, in the order that HEkk::setBasis forms
+  // the basis. The resident simplex basis is snapshotted now since,
+  // when the new basis is alien, accommodating it below forms a new
+  // simplex basis in EKK - possibly with different basic variables -
+  // and the resident weights are identified with the basic variables
+  // of the resident basis
+  const bool consider_carry_over_dse_weights =
+      kCarryOverDseWeightsWhenSettingIdenticalBasis &&
+      options_.carry_over_dse_weights_when_setting_identical_basis &&
+      lp.num_row_ > 0 && ekk_instance_.status_.has_dual_steepest_edge_weights &&
+      HighsInt(ekk_instance_.dual_edge_weight_.size()) == lp.num_row_ &&
+      HighsInt(ekk_instance_.basis_.basicIndex_.size()) == lp.num_row_;
+  std::vector<HighsInt> resident_basic_index;
+  if (consider_carry_over_dse_weights)
+    resident_basic_index = ekk_instance_.basis_.basicIndex_;
   if (basis.alien) {
     // An alien basis needs to be checked properly, since it may be
     // singular, or even incomplete.
@@ -3231,8 +3255,25 @@ HighsStatus Highs::setBasis(const HighsBasis& basis,
         (int)basis_.debug_update_count, basis_.debug_origin_name.c_str());
   }
 
+  // Possibly carry over the dual steepest edge weights: the new basis
+  // - possibly modified when it was accommodated - has the same basic
+  // variables as the resident basis, so the weights resident in EKK
+  // remain valid for the basis that the next solve will use
+  std::vector<double> carried_dual_edge_weight;
+  const bool carry_over_dse_weights =
+      consider_carry_over_dse_weights &&
+      ekk_instance_.gatherCarriedDualEdgeWeights(basis_, resident_basic_index,
+                                                 carried_dual_edge_weight);
+  if (carry_over_dse_weights)
+    highsLogDev(options_.log_options, HighsLogType::kInfo,
+                "Highs::setBasis: Carry over %" HIGHSINT_FORMAT
+                " dual steepest edge weights for identical basis\n",
+                HighsInt(carried_dual_edge_weight.size()));
+
   // Follow implications of a new HiGHS basis
   newHighsBasis();
+  if (carry_over_dse_weights)
+    ekk_instance_.setCarriedDualEdgeWeights(carried_dual_edge_weight, lp);
   // Can't use returnFromHighs since...
   return HighsStatus::kOk;
 }

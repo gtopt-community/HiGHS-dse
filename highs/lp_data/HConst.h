@@ -53,6 +53,17 @@ const bool kExtendInvertWhenAddingRows = false;
 // solve (experimental, and only active when the runtime option
 // carry_over_dse_weights_when_adding_rows is set)
 const bool kCarryOverDseWeightsWhenAddingRows = true;
+// As kCarryOverDseWeightsWhenAddingRows, but when columns are added:
+// the new columns are nonbasic, so the basis - and the weights of its
+// basic variables - are unchanged (experimental, and only active when
+// the runtime option carry_over_dse_weights_when_adding_cols is set)
+const bool kCarryOverDseWeightsWhenAddingCols = true;
+// As kCarryOverDseWeightsWhenAddingRows, but when a basis is set that
+// has the same basic variables as the resident basis, so that the
+// weights of its basic variables remain valid (experimental, and only
+// active when the runtime option
+// carry_over_dse_weights_when_setting_identical_basis is set)
+const bool kCarryOverDseWeightsWhenSettingIdenticalBasis = true;
 const HighsInt kSimplexCallbackFrequencyDefault = 100;
 
 enum class HighsLogType { kInfo = 1, kDetailed, kVerbose, kWarning, kError };

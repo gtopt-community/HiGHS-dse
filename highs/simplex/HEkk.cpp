@@ -1271,8 +1271,9 @@ HighsStatus HEkk::setBasis(const HighsBasis& highs_basis) {
   return HighsStatus::kOk;
 }
 
-void HEkk::addCols(const HighsLp& lp,
-                   const HighsSparseMatrix& scaled_a_matrix) {
+void HEkk::addCols(const HighsLp& lp, const HighsSparseMatrix& scaled_a_matrix,
+                   const bool carry_over_dse_weights,
+                   const std::vector<double>& carried_dse_weights) {
   // Should be extendSimplexLpRandomVectors
   //  if (valid_simplex_basis)
   //    appendBasicRowsToBasis(simplex_lp, simplex_basis, XnumNewRow);
@@ -1283,8 +1284,51 @@ void HEkk::addCols(const HighsLp& lp,
   //  }
   //  if (valid_simplex_lp)
   //    assert(ekk_instance_.lp_.dimensionsOk("addCols - simplex"));
+  //
+  // Possibly carry over the dual steepest edge weights. Adding
+  // columns leaves the basis unchanged - the new columns are nonbasic
+  // - so the inverse basis matrix is unchanged, and the weights of the
+  // basic variables - norms of rows of the inverse basis matrix in the
+  // scaled space of the LP - remain valid. This requires the incoming
+  // scaling of the LP to be the scaling that the weights are norms in
+  // - checked again at the next dual simplex solve in case the scaling
+  // is changed in between - and the carried weights to be supplied for
+  // the basic variables in the order that HEkk::setBasis forms the
+  // basis: the caller (Highs::addColsInterface) verifies that the
+  // resident dual steepest edge weights were computed for the same
+  // basic variables as the basis that the next solve will use, and
+  // identifies the weights with the basic variables since the order
+  // of the basic variables in the resident basis is changed by INVERT
+  // and simplex iterations
+  std::vector<double> carried_dual_edge_weight;
+  const bool carry_over_dual_edge_weights =
+      kCarryOverDseWeightsWhenAddingCols && carry_over_dse_weights &&
+      this->status_.has_dual_steepest_edge_weights &&
+      !carried_dse_weights.empty() &&
+      HighsInt(carried_dse_weights.size()) == lp.num_row_ &&
+      HighsInt(this->basis_.basicIndex_.size()) == lp.num_row_;
+  if (carry_over_dual_edge_weights) {
+    carried_dual_edge_weight = carried_dse_weights;
+    this->dual_edge_weights_carried_scale_has_scaling_ = lp.scale_.has_scaling;
+    this->dual_edge_weights_carried_scale_strategy_ = lp.scale_.strategy;
+  }
   if (this->status_.has_nla) this->simplex_nla_.addCols(&lp);
+  if (carry_over_dual_edge_weights) {
+    // updateStatus(LpAction::kNewCols) clears the Ekk data - and the
+    // pointers to options, so log first - then the carried weights are
+    // restored
+    highsLogDev(options_->log_options, HighsLogType::kInfo,
+                "HEkk::addCols: Carried over %" HIGHSINT_FORMAT
+                " dual steepest edge weights\n",
+                HighsInt(carried_dual_edge_weight.size()));
+  }
   this->updateStatus(LpAction::kNewCols);
+  if (carry_over_dual_edge_weights) {
+    this->dual_edge_weight_ = std::move(carried_dual_edge_weight);
+    this->scattered_dual_edge_weight_.assign(lp.num_col_ + lp.num_row_, 1.0);
+    this->status_.has_dual_steepest_edge_weights = true;
+    this->dual_edge_weights_carried_ = true;
+  }
 }
 
 void HEkk::addRows(const HighsLp& lp, const HighsSparseMatrix& scaled_ar_matrix,
@@ -2142,10 +2186,62 @@ bool HEkk::discardCarriedDualEdgeWeightsIfScaleChanged() {
            this->lp_.scale_.strategy);
   if (!scale_changed) return false;
   // The scaling of the LP has changed since the weights were carried
-  // over when rows were added, so they are no longer norms in the
-  // space of the current LP and must be discarded
+  // over, so they are no longer norms in the space of the current LP
+  // and must be discarded
   this->status_.has_dual_steepest_edge_weights = false;
   return true;
+}
+
+bool HEkk::gatherCarriedDualEdgeWeights(
+    const HighsBasis& highs_basis,
+    const std::vector<HighsInt>& resident_basic_index,
+    std::vector<double>& carried_dse_weights) {
+  const HighsInt num_col = highs_basis.col_status.size();
+  const HighsInt num_row = highs_basis.row_status.size();
+  if (num_row <= 0 || !this->status_.has_dual_steepest_edge_weights ||
+      HighsInt(this->dual_edge_weight_.size()) != num_row ||
+      HighsInt(resident_basic_index.size()) != num_row)
+    return false;
+  // The basic variables of the resident basis must all be basic in
+  // highs_basis - the converse then holding since highs_basis has the
+  // same number of basic variables - so that the two bases are the
+  // same, irrespective of the order of the basic variables in the
+  // resident basis. The weights are scattered so that they are
+  // identified with the basic variables, and gathered in the order
+  // that HEkk::setBasis forms a basis
+  std::vector<double> scattered(num_col + num_row);
+  for (HighsInt i = 0; i < num_row; i++) {
+    const HighsInt iVar = resident_basic_index[i];
+    if (iVar < num_col) {
+      if (highs_basis.col_status[iVar] != HighsBasisStatus::kBasic)
+        return false;
+    } else {
+      if (iVar >= num_col + num_row ||
+          highs_basis.row_status[iVar - num_col] != HighsBasisStatus::kBasic)
+        return false;
+    }
+    scattered[iVar] = this->dual_edge_weight_[i];
+  }
+  carried_dse_weights.assign(num_row, 1.0);
+  HighsInt num_basic = 0;
+  for (HighsInt iCol = 0; iCol < num_col; iCol++)
+    if (highs_basis.col_status[iCol] == HighsBasisStatus::kBasic)
+      carried_dse_weights[num_basic++] = scattered[iCol];
+  for (HighsInt iRow = 0; iRow < num_row; iRow++)
+    if (highs_basis.row_status[iRow] == HighsBasisStatus::kBasic)
+      carried_dse_weights[num_basic++] = scattered[num_col + iRow];
+  return true;
+}
+
+void HEkk::setCarriedDualEdgeWeights(
+    const std::vector<double>& carried_dse_weights, const HighsLp& lp) {
+  assert(HighsInt(carried_dse_weights.size()) == lp.num_row_);
+  this->dual_edge_weight_ = carried_dse_weights;
+  this->scattered_dual_edge_weight_.assign(lp.num_col_ + lp.num_row_, 1.0);
+  this->status_.has_dual_steepest_edge_weights = true;
+  this->dual_edge_weights_carried_ = true;
+  this->dual_edge_weights_carried_scale_has_scaling_ = lp.scale_.has_scaling;
+  this->dual_edge_weights_carried_scale_strategy_ = lp.scale_.strategy;
 }
 
 void HEkk::computeDualSteepestEdgeWeights(const bool initial) {
