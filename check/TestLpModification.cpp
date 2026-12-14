@@ -2897,9 +2897,8 @@ TEST_CASE("LP-add-cols-dse-weight-carryover-row-slack",
   const double expected_objective = 2.0;
 
   for (HighsInt use_carry_over = 0; use_carry_over < 2; use_carry_over++) {
-    const std::string log_file =
-        "dse-weight-carryover-cols-slack-" +
-        std::to_string(int(use_carry_over)) + ".log";
+    const std::string log_file = "dse-weight-carryover-cols-slack-" +
+                                 std::to_string(int(use_carry_over)) + ".log";
     // The log file is appended to, so remove any file from a previous
     // run
     std::remove(log_file.c_str());
@@ -2913,8 +2912,8 @@ TEST_CASE("LP-add-cols-dse-weight-carryover-row-slack",
     // weights so that the re-solve doesn't switch to Devex
     REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
-    REQUIRE(highs.setOptionValue("simplex_strategy",
-                                 kSimplexStrategyDual) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_strategy", kSimplexStrategyDual) ==
+            HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("simplex_dual_edge_weight_strategy",
                                  kSimplexEdgeWeightStrategySteepestEdge) ==
             HighsStatus::kOk);
@@ -2944,8 +2943,8 @@ TEST_CASE("LP-add-cols-dse-weight-carryover-row-slack",
       REQUIRE(num_basic_slack == 1);
     }
 
-    REQUIRE(highs.addCol(col_cost, col_lower, col_upper, col_num_nz,
-                         col_index, col_value) == HighsStatus::kOk);
+    REQUIRE(highs.addCol(col_cost, col_lower, col_upper, col_num_nz, col_index,
+                         col_value) == HighsStatus::kOk);
     REQUIRE(highs.run() == HighsStatus::kOk);
     REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
     REQUIRE(highs.getInfoValue("objective_function_value", objective) ==
@@ -3024,9 +3023,8 @@ TEST_CASE("LP-add-cols-dse-weight-carryover", "[highs_test_lp_modification]") {
   const double base_objective = 2.0;
 
   for (HighsInt use_carry_over = 0; use_carry_over < 2; use_carry_over++) {
-    const std::string log_file =
-        "dse-weight-carryover-cols-" + std::to_string(int(use_carry_over)) +
-        ".log";
+    const std::string log_file = "dse-weight-carryover-cols-" +
+                                 std::to_string(int(use_carry_over)) + ".log";
     // The log file is appended to, so remove any file from a previous
     // run
     std::remove(log_file.c_str());
@@ -3042,8 +3040,8 @@ TEST_CASE("LP-add-cols-dse-weight-carryover", "[highs_test_lp_modification]") {
     // that the re-solves don't switch to Devex
     REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
-    REQUIRE(highs.setOptionValue("simplex_strategy",
-                                 kSimplexStrategyDual) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_strategy", kSimplexStrategyDual) ==
+            HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("simplex_dual_edge_weight_strategy",
                                  kSimplexEdgeWeightStrategySteepestEdge) ==
             HighsStatus::kOk);
@@ -3054,8 +3052,7 @@ TEST_CASE("LP-add-cols-dse-weight-carryover", "[highs_test_lp_modification]") {
     REQUIRE(highs.addCols(base_num_col, base_cost, base_lower, base_upper, 0,
                           nullptr, nullptr, nullptr) == HighsStatus::kOk);
     REQUIRE(highs.addRow(base_row_lower, base_row_upper, base_num_nz,
-                         base_index,
-                         base_value) == HighsStatus::kOk);
+                         base_index, base_value) == HighsStatus::kOk);
     REQUIRE(highs.run() == HighsStatus::kOk);
     REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
     double objective;
@@ -3308,9 +3305,8 @@ TEST_CASE("LP-set-basis-alien-identical-dse-weight-carryover",
   const double objective_after_cost_change = 2.0;
 
   for (HighsInt use_carry_over = 0; use_carry_over < 2; use_carry_over++) {
-    const std::string log_file =
-        "dse-weight-carryover-basis-alien-" +
-        std::to_string(int(use_carry_over)) + ".log";
+    const std::string log_file = "dse-weight-carryover-basis-alien-" +
+                                 std::to_string(int(use_carry_over)) + ".log";
     // The log file is appended to, so remove any file from a previous
     // run
     std::remove(log_file.c_str());
@@ -3325,8 +3321,8 @@ TEST_CASE("LP-set-basis-alien-identical-dse-weight-carryover",
     // rather than Devex when they are carried over
     REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
-    REQUIRE(highs.setOptionValue("simplex_strategy",
-                                 kSimplexStrategyDual) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_strategy", kSimplexStrategyDual) ==
+            HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("simplex_dual_edge_weight_strategy",
                                  kSimplexEdgeWeightStrategySteepestEdge) ==
             HighsStatus::kOk);
@@ -3338,8 +3334,7 @@ TEST_CASE("LP-set-basis-alien-identical-dse-weight-carryover",
     REQUIRE(highs.addCols(base_num_col, base_cost, base_lower, base_upper, 0,
                           nullptr, nullptr, nullptr) == HighsStatus::kOk);
     REQUIRE(highs.addRow(base_row_lower, base_row_upper, base_num_nz,
-                         base_index,
-                         base_value) == HighsStatus::kOk);
+                         base_index, base_value) == HighsStatus::kOk);
     REQUIRE(highs.run() == HighsStatus::kOk);
     REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
     // Adding the row y >= 1 cuts off the optimum, so the re-solve
@@ -3373,8 +3368,8 @@ TEST_CASE("LP-set-basis-alien-identical-dse-weight-carryover",
     // and re-solve
     const HighsInt change_index[base_num_col] = {0, 1};
     const double change_cost[base_num_col] = {4.0, 1.0};
-    REQUIRE(highs.changeColsCost(base_num_col, change_index,
-                                 change_cost) == HighsStatus::kOk);
+    REQUIRE(highs.changeColsCost(base_num_col, change_index, change_cost) ==
+            HighsStatus::kOk);
     REQUIRE(highs.setBasis(alien_basis) == HighsStatus::kOk);
     REQUIRE(highs.run() == HighsStatus::kOk);
     check_objective(objective_after_cost_change);
