@@ -25,8 +25,15 @@ contabo `~/tmp/gtlu-hi-contabo-w4/highs-gtlu-factor-ae75b0ee2.bundle`).
 ## Validación de la rama (contabo, 2026-12-15)
 - ctest -j8 build-hi: **199/199 pasados** (save_row ON + hint ON). La cifra 566 del
   issue es doctest-cases; ctest agrupa en 199 tests.
-- Pendiente al corte: corpus 132 LP con save_row on (`corr_new_sr`), A/B callgrind
-  del hint (`cg-hint/`), todos lanzados por `~/tmp/agen26/validate.sh` bajo nohup.
+- Corpus 132 LP mirror w=4 (update_limit=1000, clock_weight=4) con save_row+hint:
+  corr_new_w4sr (validate2.sh), en curso. Ojo: el primer corr_new_sr fue inválido
+  (rc=127 — driver/gtlu_ab.cpp no estaba en ~/tmp/agen26/driver/; el dir se creó
+  vacío). Siempre smoke-testear el driver antes de un corr.
+- A/B hint callgrind (maros-r7/fit2p/pilot87 × on/off): relanzado en cg-hint/.
+- ex10: par lanzado directo (corr_ex10).
+- irish adapter: hfactor SIGKILL-ed (OOM host) tras 54 min al 80% CPU; **w4 ~7-8 h al
+  98.7% CPU y sigue** (pid 1147626, RSS ~235 MB) — no colgado, solve larguísimo;
+  coherente con los "stuck" de the build host (lentitud extrema, no loop).
 
 ## #25 irish-electricity (standalone, the GPU host ~/tmp/agen26)
 Builds gtlu (bench, KLU ref de ~/gtlu-data/ss): master 47a3584, origin/master 66b1678,
@@ -50,12 +57,21 @@ feat/simplex-lu 277761d, feat/consumer-lu-fixes b4d6a0b — los 4 rc=0.
   w4 en curso al corte. ex10 encadenado detrás.
 
 ## #20 segundo set w=4 (contabo cg2, completo: 18 .ann)
-Inclusivo Ir (G=1e9): LP | total hf→w4 (ratio) | ftran | btran | update | build
-- maros-r7: 17.06→35.24 (2.07) | 2.48 | 2.43 | 10.8 | 1.38 (iters 4487→5083)
-- pilot87: 41.91→45.65 (1.09) | 1.02 | 1.58 | 2.81 | 0.94 (iters 11056→9839)
-- fit2p: 10.22→9.52 (**0.93**) | 0.88 | 1.15 | 1.07 | 1.26 (iters 4907→4845)
-- (cen14, guatemala p18, pet27 p12, plp2y p1, plp2y p26, min899: .ann listos, pendiente
-  extraer tabla — annsum.py en contabo:~/tmp/agen26).
+Inclusivo Ir (G=1e9): LP | total hf→w4 (ratio) | iters hf→w4
+- maros-r7 17.06→35.24 (2.07) | 4487→5083
+- pilot87 41.91→45.65 (1.09) | 11056→9839
+- fit2p 10.22→9.52 (0.93) | 4907→4845
+- cen14 50.53→44.19 (0.87) | 30764→30681
+- guatemala p18 12.00→11.53 (0.96) | 23633→23541
+- pet27 p12 51.69→42.56 (0.82) | 24258→24446
+- plp2y p1 37.78→33.11 (0.88) | 18207→18555
+- plp2y p26 14.18→11.74 (0.83) | 10359→10441
+- min899 103.09→89.19 (0.86) | 38468→36445
+**Geomean 9 LP: 0.989; ex-maros-r7: 0.902.** maros-r7 y pilot87 los únicos >1.
+Detalle ratios ftran/btran/update/build: maros-r7 2.48/2.43/10.8/1.38; pilot87
+1.02/1.58/2.81/0.94; fit2p 0.88/1.15/1.07/1.26; cen14 0.84/0.72/4.63/0.77;
+guatemala 0.96/1.19/3.63/0.88; pet27 0.72/0.74/5.51/1.04; plp2y p1 0.74/0.86/5.93/1.05;
+plp2y p26 0.71/0.78/5.87/1.06; min899 0.77/0.93/5.07/1.19.
 Perfil maros-r7 (w4): update 2.28G ≈ update_ft 2.20G con ftran_l/ftran_r/btran_l del
 eta (heap stl_heap 235M, build_ur_list 353M) — lo que ataca save_row (f11c5a6+).
 
