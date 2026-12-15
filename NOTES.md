@@ -108,3 +108,54 @@ end-to-end = iters × costo/paso; a w=4 gtlu ya gana o empata en 6/9 LP (Ir tota
   dueño (corr_w4*, cg/, driver/gtlu_ab7e, irish/).
 - Todo proceso largo va bajo nohup en el host remoto; los ssh-launcher mueren a los
   660 s pero los nohup sobreviven.
+
+## Checkpoint 3 (15-dic ~12:30 UTC)
+- corr_new_w4sr: 128/132 pares completos, 0 mismatches (rc=0 todos). Faltan las 4
+  últimas entradas de inst_b3.txt (ex10, hang_q2, min899, vad_atd1_f1 — los LP más
+  largos), en curso. Ojo: "corr rc=0" en logs-corr.status era del intento inválido.
+- Wall new-branch (the GPU host, misma sesión, medianas): maros-r7 2.54s (1.64x hf),
+  fit2p 0.69 (0.93), pilot87 3.99 (1.13), pilot 0.97 (1.06), 25fv47 0.16 (1.12),
+  d2q06c 0.85 (0.98), degen3 0.17 (1.18), greenbeb 0.96 (1.09), perold 0.05 (0.92).
+  Geomean ~1.10. Ojo: las x hay que calcularlas dentro de cada sesión (el hfactor
+  referencia varía entre sesiones: 2.25s vs 1.54s en maros-r7).
+- Iters new vs old branch: greenbeb 6764→8252 y pilot87 9839→11511 empeoran el path
+  (con los 10 commits de 277761d + save_row + hint); maros-r7 estable ~5060-5080.
+- bench7 con maros_r7: simplex step 92.5 µs (upd 8.2) vs master 127.3 (upd 21.8).
+- gdb attach en contabo bloqueado por yama ptrace_scope (sin root): no backtrace
+  posible; el w4 irish se diagnosticó vía /proc (state R, 98.7% CPU, wchan 0).
+- Unit tests doctest: gtlu-factor 96 assertions/3 casos OK; Rays-klein1 17 assertions
+  OK (save_row ON).
+- ex10 (par, driver viejo 7e13d7d): corr_ex10 corriendo (hfactor hace ~2h, LP largo).
+
+## Checkpoint 4 (15-dic ~13:15 UTC)
+- ex10 par CERRADO (driver viejo gtlu_ab7e = 7e13d7d, w=4): hfactor Optimal obj=1e2
+  iters=46395 inv=207; gtlu Optimal obj=1e2 iters=48862 inv=180; 0 mismatch.
+  (wall 590s vs 831s en caja cargada — no comparable).
+- corr_new_w4sr 260/264: ex10 y hang_q2 pares completos (0 mismatches acumulados),
+  min899 hfactor en curso, luego min899-gtlu y vad_atd1 par.
+- Wall-newbranch y bench7-maros_r7 ya en checkpoint 3.
+
+## Checkpoint 5 (15-dic ~14:00 UTC)
+- corr_new_w4sr FINAL: 132/132 pares, 0 mismatches, INVERTs gtlu 2866 vs hf 3427
+  (0.836), update_limit=1000 + clock_weight=4, save_row ON + hint ON, gtlu 277761d.
+- A/B hint (callgrind Ir/iter, new branch): maros-r7 ON 6.24M vs OFF 5.78M (+8%);
+  pilot87 ON 4.48M vs OFF 4.27M (+5%); fit2p 1.906M vs 1.912M (neutro). Iteraciones
+  divergen con el hint (cambia elecciones de modo de solve): maros-r7 5061/5167,
+  pilot87 11511/10369, fit2p 4865/4910.
+  -> simplex_gtlu_density_hint queda default OFF (commit 1b72ae4d7 en la rama; wiring
+  permanece). New branch vs old 7e13d7d por iter: maros-r7 0.83x, fit2p 0.97x,
+  pilot87 0.92x (Ir/iter, hint off ambos lados nuevos).
+- ex10 (driver viejo): par completo, ambos Optimal obj=1e2.
+- irish: w4 7h45m al 98.8% CPU (vivo); hfactor2 reiniciado 10:07 CET, 1h07m al 99%.
+- Pendiente: ctest tras el flip del hint default (rebuild en curso).
+
+## Cierre (15-dic ~15:00 UTC) — estado para retomar
+- irish adapter (contabo ~/tmp/gtlu-hi/irish/): w4 gtlu pid 1147626 vivo ~8h22m al
+  98.8% CPU (sin colgar; w4.out aún vacío); hfactor2 pid 2131023 vivo ~1h44m al 99%.
+  Comando para retomar la comparación: tail w4.out hfactor2.out (RESULT al final);
+  logs: run.log / hfactor2.log.
+- Todo lo demás CERRADO: corpus 132/132 (0 mismatches), A/B hint (default OFF,
+  commit 1b72ae4d7), ex10 par completo, 2do set w=4 completo, wall old+new,
+  bench7 ×2 versiones, ctest 199/199 tras el flip.
+- Evidencia cruda: the build host ~/tmp/agen26-notes/data/ (logs the GPU host + cg-hint +
+  corr jsonl).
