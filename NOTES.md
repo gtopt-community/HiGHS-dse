@@ -1,0 +1,94 @@
+# agente/26 — Sección 2: consumer integration (issues #25, #20, #7)
+
+Estado al 2026-12-15 (~09:00 UTC). Agente de la casa, sección 2 del issue índice #26.
+Repo HiGHS-dse: clone real `<work>/highs-dse-pub` (the build host), worktree del
+dueño `~/tmp/wt-highs-gtlu` (feat/gtlu-factor @ ae75b0ee2, NO empujado, bundle en
+contabo `~/tmp/gtlu-hi-contabo-w4/highs-gtlu-factor-ae75b0ee2.bundle`).
+
+## Rama del agente (HiGHS-dse)
+- `agente/26-20-density-hint` @ **773b42bc1** (worktree `<work>/wt-hi-agen26`,
+  commit local; NO empujado — el fork gtopt-community/HiGHS-dse es público y la
+  compuerta de publicación sigue cerrada).
+  - Wiring de 8be7c1f: `GtluFactor::{ftran,btran}` toman `expected_density` (default -1)
+    y lo pasan a `BasisLu::{ftran,btran}`. `HSimplexNla::{ftran,btran}{,InScaledSpace}`
+    threadean `gtlu_density` (default -1): solo col_aq_density (FTRAN a_q),
+    row_ep_density (BTRAN e_p), row_DSE_density (DSE FTRAN); -1 en el resto
+    (BFRT, dual_col, primal, PSE, cond-est, …). HFactor inalterado.
+  - Nueva opción `simplex_gtlu_density_hint` (default on); `simplex_gtlu_save_row`
+    ahora default **on** (requiere gtlu >= f11c5a6, el fix klein1; la rama apunta a
+    gtlu feat/simplex-lu 277761d).
+  - Build contabo: `~/tmp/agen26/build-hi` (g++-15, FAST_BUILD, GTLU_SOURCE_DIR=
+    gtlu-src@277761d, ALL_TESTS=ON). OJO: en contabo/the GPU host cmake elige clang++
+    si `~/.local/bin` o `/usr/local/bin` están primero en PATH — hay que fijar
+    `-DCMAKE_CXX_COMPILER=/usr/bin/g++-15` o el link de highs-bin falla con refs std.
+
+## Validación de la rama (contabo, 2026-12-15)
+- ctest -j8 build-hi: **199/199 pasados** (save_row ON + hint ON). La cifra 566 del
+  issue es doctest-cases; ctest agrupa en 199 tests.
+- Pendiente al corte: corpus 132 LP con save_row on (`corr_new_sr`), A/B callgrind
+  del hint (`cg-hint/`), todos lanzados por `~/tmp/agen26/validate.sh` bajo nohup.
+
+## #25 irish-electricity (standalone, the GPU host ~/tmp/agen26)
+Builds gtlu (bench, KLU ref de ~/gtlu-data/ss): master 47a3584, origin/master 66b1678,
+feat/simplex-lu 277761d, feat/consumer-lu-fixes b4d6a0b — los 4 rc=0.
+- `gtlu_bench --real data/irish/{simplex,pdlp_crossover}` (master/omaster/consumer;
+  277761d tiene bench viejo sin --real): **static_order FALLA en todas las bases B_i**
+  no triviales ("zero diagonal the static order cannot pivot past", rango estructural
+  completo). threshold/threshold+max/KLU factorean OK.
+- Fill (scaled, threshold vs KLU): B_1 0.75x, B_5 6.9x, B_8 8.3x, B_10 6.8x, B_11 4.7x.
+  consumer (threshold_fallback_growth) = idéntico a master en fill/tiempos (no dispara
+  fallback en estas matrices).
+- `gtlu_simplex_bench --replay` (19 replays = 12 simplex + 7 pdlp_crossover): **los 4
+  rc=0 en las 4 versiones, sin colgues**. "zero pivot (singular basis next)" en
+  pdlp_crossover es artefacto del path grabado (idéntico paso en las 4 versiones).
+- Backward error (--check 50/100): max berrF master=1.6e-13, omaster=1.6e-13,
+  consumer=1.6e-13, simplex=1.4e-13; simplex tiene 1 update inestable extra
+  (refactor, benigno).
+- ADAPTER (contabo, driver gtlu_ab7e = gtlu 7e13d7d, w=4): hfactor de
+  irish-electricity corrió 54 min al 80% CPU y fue **SIGKILL-ed (rc=137, OOM del
+  host, no del solver)** en presión de memoria del build -j8 + callgrind + producción.
+  w4 en curso al corte. ex10 encadenado detrás.
+
+## #20 segundo set w=4 (contabo cg2, completo: 18 .ann)
+Inclusivo Ir (G=1e9): LP | total hf→w4 (ratio) | ftran | btran | update | build
+- maros-r7: 17.06→35.24 (2.07) | 2.48 | 2.43 | 10.8 | 1.38 (iters 4487→5083)
+- pilot87: 41.91→45.65 (1.09) | 1.02 | 1.58 | 2.81 | 0.94 (iters 11056→9839)
+- fit2p: 10.22→9.52 (**0.93**) | 0.88 | 1.15 | 1.07 | 1.26 (iters 4907→4845)
+- (cen14, guatemala p18, pet27 p12, plp2y p1, plp2y p26, min899: .ann listos, pendiente
+  extraer tabla — annsum.py en contabo:~/tmp/agen26).
+Perfil maros-r7 (w4): update 2.28G ≈ update_ft 2.20G con ftran_l/ftran_r/btran_l del
+eta (heap stl_heap 235M, build_ur_list 353M) — lo que ataca save_row (f11c5a6+).
+
+## #20 wall timings (the GPU host, g++-15, taskset -c5, 3 rondas intercaladas)
+Medianas por LP (hf vs gtlu w4, segundos): maros-r7 2.25/3.67 (1.63x);
+fit2p 0.786/0.741 (0.94); pilot87 3.62/3.59 (0.99); pilot 0.91/1.08 (1.18);
+25fv47 0.143/0.157 (1.10); d2q06c 0.872/0.898 (1.03); degen3 0.147/0.151 (1.03);
+greenbeb 0.899/0.688 (**0.77**); perold 0.0507/0.0471 (0.93). Todos Optimal, obj
+coinciden (pilot diff 9.5e-12 rel, dentro de 1e-6).
+
+## #7 (bench simplex, the GPU host, logs/bench7-{simplex,master}.txt — ALLDONE)
+Pendiente: extraer tabla (harvest). Veredicto preliminar con datos de arriba:
+end-to-end = iters × costo/paso; a w=4 gtlu ya gana o empata en 6/9 LP (Ir total
+0.93–1.09 ex-maros-r7); maros-r7 sigue siendo el outlier (update 10x).
+
+## #4 repins (sin ejecutar, solo lectura)
+- gtopt-dynamics (gtopt-dynamics-wt-gtlu @ feat/gtopt-lu-naming, docs renombrando a
+  "gtopt-lu"): usa `gtlu::amd_order(pattern)` (dae_problem.cpp:313) y queda bloqueado
+  en la API pública threshold_fallback/amd_order (commit 05c5322).
+- gtlu::amd_order: público en master 47a3584 (sparse_lu.hpp:948) y en consumer
+  b4d6a0b (:986); **ausente en feat/simplex-lu 277761d** (rama bench-only).
+- `Options::threshold_fallback_growth`: **solo en feat/consumer-lu-fixes b4d6a0b**
+  (sparse_lu.hpp:600); no está en master 47a3584/66b1678.
+- Falta en gtlu para el repin gtopt→gtlu-2: el merge de la tanda gtlu-2 a master
+  (cola #18: consumer-lu-fixes incluido). Hasta que master no lo absorba, gtopt y
+  gtopt-dynamics no pueden repinnear a un master estable.
+
+## Infra
+- the GPU host ~/tmp/agen26: clone gtlu, w/{master,omaster,simplex,consumer}, data/irish,
+  data/bench (9 lp_*), driver/gtlu_ab_{aw,gcc}, logs/*. NO tocar ~/gtopt-lu-dev
+  (agente #21) ni ~/gtlu-data (rsync en curso de otra sesión; ss/ es de Solo lectura).
+- contabo ~/tmp/agen26: highs-src (rama), gtlu-src@277761d, build-hi, validate.sh,
+  cg2.sh (cola callgrind), annsum.py, ex10wait.sh. ~/tmp/gtlu-hi: datos vivos del
+  dueño (corr_w4*, cg/, driver/gtlu_ab7e, irish/).
+- Todo proceso largo va bajo nohup en el host remoto; los ssh-launcher mueren a los
+  660 s pero los nohup sobreviven.
