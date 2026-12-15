@@ -607,7 +607,7 @@ struct HighsOptionsStruct {
         simplex_gtlu_roundoff_drop(-1.0),
         simplex_gtlu_hot_refactor(false),
         simplex_gtlu_save_row(true),
-        simplex_gtlu_density_hint(true),
+        simplex_gtlu_density_hint(false),
         simplex_min_concurrency(0),
         simplex_max_concurrency(0),
         simplex_callback_frequency(0),
@@ -1077,9 +1077,11 @@ class HighsOptions : public HighsOptionsStruct {
     record_bool = new OptionRecordBool(
         "simplex_gtlu_density_hint",
         "gtlu solves take HEkk's running density of their kind (col_aq, "
-        "row_ep, row_DSE) as the expected-density hint; off: gtlu's own "
-        "per-stage prediction",
-        advanced, &simplex_gtlu_density_hint, true);
+        "row_ep, row_DSE) as the expected-density hint; off (the default, "
+        "the w=4 A/B: maros-r7 +8% and pilot87 +5% instructions per "
+        "iteration with it on, fit2p neutral): gtlu's own per-stage "
+        "prediction",
+        advanced, &simplex_gtlu_density_hint, false);
     records.push_back(record_bool);
 
     record_int = new OptionRecordInt(
