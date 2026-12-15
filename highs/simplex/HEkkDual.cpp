@@ -1475,7 +1475,8 @@ void HEkkDual::chooseRow() {
                                       ekk_instance_.info_.row_ep_density);
     // Perform BTRAN
     simplex_nla->btran(row_ep, ekk_instance_.info_.row_ep_density,
-                       analysis->pointer_serial_factor_clocks);
+                       analysis->pointer_serial_factor_clocks,
+                       ekk_instance_.info_.row_ep_density);
     if (analysis->analyse_simplex_summary_data)
       analysis->operationRecordAfter(kSimplexNlaBtranEp, row_ep);
     analysis->simplexTimerStop(BtranClock);
@@ -1989,7 +1990,8 @@ void HEkkDual::updateFtran() {
                                     ekk_instance_.info_.col_aq_density);
   // Perform FTRAN
   simplex_nla->ftran(col_aq, ekk_instance_.info_.col_aq_density,
-                     analysis->pointer_serial_factor_clocks);
+                     analysis->pointer_serial_factor_clocks,
+                     ekk_instance_.info_.col_aq_density);
   if (analysis->analyse_simplex_summary_data)
     analysis->operationRecordAfter(kSimplexNlaFtran, col_aq);
   const double local_col_aq_density = (double)col_aq.count * inv_solver_num_row;
@@ -2070,7 +2072,8 @@ void HEkkDual::updateFtranDSE(HVector* DSE_Vector) {
   // Perform FTRAN DSE
   simplex_nla->ftranInScaledSpace(*DSE_Vector,
                                   ekk_instance_.info_.row_DSE_density,
-                                  analysis->pointer_serial_factor_clocks);
+                                  analysis->pointer_serial_factor_clocks,
+                                  ekk_instance_.info_.row_DSE_density);
   if (analysis->analyse_simplex_summary_data)
     analysis->operationRecordAfter(kSimplexNlaFtranDse, *DSE_Vector);
   analysis->simplexTimerStop(FtranDseClock);

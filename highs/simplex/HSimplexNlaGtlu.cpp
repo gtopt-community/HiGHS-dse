@@ -273,11 +273,11 @@ static void gtluSolve(GtluFactor::Impl& d, GtluFactorCounters& counters,
 
 void GtluFactor::ftran(HighsInt& count, std::vector<HighsInt>& index,
                        std::vector<double>& array, bool save_spike,
-                       const void* owner) {
+                       const void* owner, double expected_density) {
   Impl& d = *impl_;
   ++counters_.ftrans;
   gtluSolve(d, counters_, count, index, array,
-            [&](gtlu::SparseVec& v) { d.lu.ftran(v, save_spike); });
+            [&](gtlu::SparseVec& v) { d.lu.ftran(v, save_spike, expected_density); });
   if (save_spike) {
     d.spike_ok = true;
     d.spike_owner = owner;
@@ -285,12 +285,13 @@ void GtluFactor::ftran(HighsInt& count, std::vector<HighsInt>& index,
 }
 
 void GtluFactor::btran(HighsInt& count, std::vector<HighsInt>& index,
-                       std::vector<double>& array, bool save_row) {
+                       std::vector<double>& array, bool save_row,
+                       double expected_density) {
   Impl& d = *impl_;
   ++counters_.btrans;
   if (save_row) ++counters_.saved_rows;
   gtluSolve(d, counters_, count, index, array,
-            [&](gtlu::SparseVec& v) { d.lu.btran(v, save_row); });
+            [&](gtlu::SparseVec& v) { d.lu.btran(v, save_row, expected_density); });
 }
 
 GtluFactor::UpdateResult GtluFactor::update(HighsInt slot, double alpha,

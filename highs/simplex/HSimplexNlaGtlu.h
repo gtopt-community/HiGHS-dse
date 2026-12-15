@@ -95,15 +95,20 @@ class GtluFactor {
   /// index / array over without copying (gtlu::SparseVec::adopt /
   /// release): the vectors handed back may be gtlu's former workspace,
   /// with the same sizes and the solved contents.
+  /// expected_density (default -1: none) is the caller's prediction of
+  /// the result's density for this kind of solve (gtlu's per-solve
+  /// density hint, its hypersparse / dense choice per stage).
   void ftran(HighsInt& count, std::vector<HighsInt>& index,
-             std::vector<double>& array, bool save_spike, const void* owner);
+             std::vector<double>& array, bool save_spike, const void* owner,
+             double expected_density = -1.0);
   /// B^T y = rhs (rhs by position, y by row) in place, as ftran.
   /// save_row, for rhs = e_p (the BTRAN of the leaving row), keeps
   /// gtlu's U^-T e_p for the Forrest-Tomlin row eta of the coming update
   /// of slot p (gtlu checks the slot; valid until the next factor or
-  /// update).
+  /// update). expected_density as in ftran.
   void btran(HighsInt& count, std::vector<HighsInt>& index,
-             std::vector<double>& array, bool save_row);
+             std::vector<double>& array, bool save_row,
+             double expected_density = -1.0);
 
   /// Basis change at position (= slot) `slot`: the entering variable
   /// `variable_in` (already in basic_index[slot]) with FTRAN pivot alpha;

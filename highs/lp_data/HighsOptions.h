@@ -388,6 +388,7 @@ struct HighsOptionsStruct {
   double simplex_gtlu_roundoff_drop;
   bool simplex_gtlu_hot_refactor;
   bool simplex_gtlu_save_row;
+  bool simplex_gtlu_density_hint;
   HighsInt simplex_min_concurrency;
   HighsInt simplex_max_concurrency;
   HighsInt simplex_callback_frequency;
@@ -605,7 +606,8 @@ struct HighsOptionsStruct {
         simplex_gtlu_clock_weight(0.0),
         simplex_gtlu_roundoff_drop(-1.0),
         simplex_gtlu_hot_refactor(false),
-        simplex_gtlu_save_row(false),
+        simplex_gtlu_save_row(true),
+        simplex_gtlu_density_hint(true),
         simplex_min_concurrency(0),
         simplex_max_concurrency(0),
         simplex_callback_frequency(0),
@@ -1067,8 +1069,17 @@ class HighsOptions : public HighsOptionsStruct {
     record_bool = new OptionRecordBool(
         "simplex_gtlu_save_row",
         "gtlu keeps U^-T e_p of the leaving row's BTRAN for the row eta of "
-        "the Forrest-Tomlin update",
-        advanced, &simplex_gtlu_save_row, false);
+        "the Forrest-Tomlin update (needs gtlu with the saved-row fix of "
+        "the Rays-klein1 failure)",
+        advanced, &simplex_gtlu_save_row, true);
+    records.push_back(record_bool);
+
+    record_bool = new OptionRecordBool(
+        "simplex_gtlu_density_hint",
+        "gtlu solves take HEkk's running density of their kind (col_aq, "
+        "row_ep, row_DSE) as the expected-density hint; off: gtlu's own "
+        "per-stage prediction",
+        advanced, &simplex_gtlu_density_hint, true);
     records.push_back(record_bool);
 
     record_int = new OptionRecordInt(

@@ -163,18 +163,22 @@ HighsInt HSimplexNla::invert() {
 }
 
 void HSimplexNla::btran(HVector& rhs, const double expected_density,
-                        HighsTimerClock* factor_timer_clock_pointer) const {
+                        HighsTimerClock* factor_timer_clock_pointer,
+                        const double gtlu_density) const {
   applyBasisMatrixColScale(rhs);
-  btranInScaledSpace(rhs, expected_density, factor_timer_clock_pointer);
+  btranInScaledSpace(rhs, expected_density, factor_timer_clock_pointer,
+                     gtlu_density);
   applyBasisMatrixRowScale(rhs);
   nla_counters_.btrans++;
   nla_counters_.btran_nnz += rhs.count >= 0 ? rhs.count : lp_->num_row_;
 }
 
 void HSimplexNla::ftran(HVector& rhs, const double expected_density,
-                        HighsTimerClock* factor_timer_clock_pointer) const {
+                        HighsTimerClock* factor_timer_clock_pointer,
+                        const double gtlu_density) const {
   applyBasisMatrixRowScale(rhs);
-  ftranInScaledSpace(rhs, expected_density, factor_timer_clock_pointer);
+  ftranInScaledSpace(rhs, expected_density, factor_timer_clock_pointer,
+                     gtlu_density);
   applyBasisMatrixColScale(rhs);
   nla_counters_.ftrans++;
   nla_counters_.ftran_nnz += rhs.count >= 0 ? rhs.count : lp_->num_row_;
@@ -182,7 +186,8 @@ void HSimplexNla::ftran(HVector& rhs, const double expected_density,
 
 void HSimplexNla::btranInScaledSpace(
     HVector& rhs, const double expected_density,
-    HighsTimerClock* factor_timer_clock_pointer) const {
+    HighsTimerClock* factor_timer_clock_pointer,
+    const double gtlu_density) const {
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
     // With simplex_gtlu_save_row, a unit right-hand side is the BTRAN of
@@ -191,7 +196,13 @@ void HSimplexNla::btranInScaledSpace(
     // right-hand side is a scaled e_p
     const bool save_row = options_->simplex_gtlu_save_row && scale_ == NULL &&
                           rhs.count == 1 && rhs.array[rhs.index[0]] == 1.0;
-    gtlu_->btran(rhs.count, rhs.index, rhs.array, save_row);
+    // gtlu's own density hint: only the running densities HEkk keeps
+    // for the BTRAN of e_p, the FTRAN of a_q and the DSE FTRAN (the
+    // callers pass them as gtlu_density); -1 elsewhere keeps gtlu's
+    // per-stage prediction. simplex_gtlu_density_hint = off disables.
+    const double hint =
+        options_->simplex_gtlu_density_hint ? gtlu_density : -1.0;
+    gtlu_->btran(rhs.count, rhs.index, rhs.array, save_row, hint);
     // A packed BTRAN result serves HFactor's MPF / APF updates only.
     // Clear the flag: the dual simplex FTRANs row_ep in place for the
     // DSE weights, and that FTRAN must not replace the spike of col_aq
@@ -205,11 +216,14 @@ void HSimplexNla::btranInScaledSpace(
 
 void HSimplexNla::ftranInScaledSpace(
     HVector& rhs, const double expected_density,
-    HighsTimerClock* factor_timer_clock_pointer) const {
+    HighsTimerClock* factor_timer_clock_pointer,
+    const double gtlu_density) const {
 #ifdef HIGHS_GTLU_FACTOR
   if (gtlu_) {
     // packFlag marks the column of the coming UPDATE: keep its spike
-    gtlu_->ftran(rhs.count, rhs.index, rhs.array, rhs.packFlag, &rhs);
+    const double hint =
+        options_->simplex_gtlu_density_hint ? gtlu_density : -1.0;
+    gtlu_->ftran(rhs.count, rhs.index, rhs.array, rhs.packFlag, &rhs, hint);
     // HEkk adds the ticks of col_aq (packFlag: the column of the coming
     // UPDATE) in both the primal and the dual simplex: it carries all the
     // growth work since the last report, of every solve and update

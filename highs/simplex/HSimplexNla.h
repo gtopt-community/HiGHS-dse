@@ -77,15 +77,19 @@ class HSimplexNla {
   void clear();
   HighsInt invert();
   void btran(HVector& rhs, const double expected_density,
-             HighsTimerClock* factor_timer_clock_pointer = NULL) const;
+             HighsTimerClock* factor_timer_clock_pointer = NULL,
+             const double gtlu_density = -1.0) const;
   void ftran(HVector& rhs, const double expected_density,
-             HighsTimerClock* factor_timer_clock_pointer = NULL) const;
+             HighsTimerClock* factor_timer_clock_pointer = NULL,
+             const double gtlu_density = -1.0) const;
   void btranInScaledSpace(
       HVector& rhs, const double expected_density,
-      HighsTimerClock* factor_timer_clock_pointer = NULL) const;
+      HighsTimerClock* factor_timer_clock_pointer = NULL,
+      const double gtlu_density = -1.0) const;
   void ftranInScaledSpace(
       HVector& rhs, const double expected_density,
-      HighsTimerClock* factor_timer_clock_pointer = NULL) const;
+      HighsTimerClock* factor_timer_clock_pointer = NULL,
+      const double gtlu_density = -1.0) const;
   void update(HVector* aq, HVector* ep, HighsInt* iRow, HighsInt* hint);
 
   void putInvert();

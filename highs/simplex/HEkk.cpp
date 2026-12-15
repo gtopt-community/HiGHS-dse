@@ -2971,7 +2971,8 @@ void HEkk::pivotColumnFtran(const HighsInt iCol, HVector& col_aq) {
     analysis_.operationRecordBefore(kSimplexNlaFtran, col_aq,
                                     info_.col_aq_density);
   simplex_nla_.ftran(col_aq, info_.col_aq_density,
-                     analysis_.pointer_serial_factor_clocks);
+                     analysis_.pointer_serial_factor_clocks,
+                     info_.col_aq_density);
   if (analysis_.analyse_simplex_summary_data)
     analysis_.operationRecordAfter(kSimplexNlaFtran, col_aq);
   HighsInt num_row = lp_.num_row_;
@@ -2991,7 +2992,8 @@ void HEkk::unitBtran(const HighsInt iRow, HVector& row_ep) {
     analysis_.operationRecordBefore(kSimplexNlaBtranEp, row_ep,
                                     info_.row_ep_density);
   simplex_nla_.btran(row_ep, info_.row_ep_density,
-                     analysis_.pointer_serial_factor_clocks);
+                     analysis_.pointer_serial_factor_clocks,
+                     info_.row_ep_density);
   if (analysis_.analyse_simplex_summary_data)
     analysis_.operationRecordAfter(kSimplexNlaBtranEp, row_ep);
   HighsInt num_row = lp_.num_row_;
