@@ -17,6 +17,10 @@ Patch release v1.16.1 fixes:
 - Solutions passed in the MIP user solution callback are no longer lost: solutions set using the C API are now used, values from repeated sparse setSolution calls in one callback are combined, and values with duplicate indices or outside the column bounds are kept with a warning. A dense solution must have one value per column ([PR #3842](https://github.com/ERGO-Code/HiGHS/pull/3842), [PR #3855](https://github.com/ERGO-Code/HiGHS/pull/3855)).
 - C# HighsLpSolver.initializeExtras, and UTF-8 extras paths on Windows ([PR #3799](https://github.com/ERGO-Code/HiGHS/pull/3799)).
 
+- `HighsCallbackInput::setSolution` now returns an error, rather than writing out of range, when called from a callback in which the user solution is not sized for the model, such as the MIP improving solution callback when the callback was set before the model was passed. Fixes [#3964](https://github.com/ERGO-Code/HiGHS/issues/3964).
+
+- `HighsCallbackInput::setSolution` now returns an error, rather than writing out of range, when called from a callback in which the user solution is not sized for the model, such as the MIP improving solution callback when the callback was set before the model was passed. Fixes [#3964](https://github.com/ERGO-Code/HiGHS/issues/3964).
+
 ## Build changes
 
 - HiPO NuGet package, and linux-arm in Highs.Native ([PR #3763](https://github.com/ERGO-Code/HiGHS/pull/3763), [PR #3638](https://github.com/ERGO-Code/HiGHS/pull/3638)).
