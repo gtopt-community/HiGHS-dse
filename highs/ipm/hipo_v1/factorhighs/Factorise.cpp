@@ -118,6 +118,12 @@ void Factorise::processSupernode(Int sn) {
     return;
   }
 
+  // cancel the tasks not started and wait for the others, before leaving early
+  auto dropTasks = [&]() {
+    tg.cancel();
+    tg.taskWait();
+  };
+
   if (parallel) {
     // spawn children of this supernode in forward order
     Int child_to_spawn = first_child_[sn];
@@ -192,7 +198,7 @@ void Factorise::processSupernode(Int sn) {
       // sync with spawned child, apart from the first one
       if (child_sn != first_child_reverse_[sn]) tg.sync();
 
-      if (flag_stop_.load(std::memory_order_relaxed)) return;
+      if (flag_stop_.load(std::memory_order_relaxed)) return dropTasks();
 
       TSAN_ANNOTATE_HAPPENS_AFTER(&schur_contribution_[child_sn]);
 
@@ -202,7 +208,7 @@ void Factorise::processSupernode(Int sn) {
         if (logger_)
           logger_->printInfo("Missing child supernode contribution\n");
         flag_stop_.store(true, std::memory_order_relaxed);
-        return;
+        return dropTasks();
       }
     } else {
       Int child;
