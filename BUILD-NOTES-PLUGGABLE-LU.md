@@ -420,7 +420,8 @@ then forced elimination of the kernel only).
 
 ## `gtlu_basis` speed-up round 2 (2026-12-17, host `nsv-003`, `g++-15` Release)
 
-gtopt-lu (`perf/hypersparse-solve`):
+gtopt-lu (`perf/hypersparse-solve`, needs `ef98c80` or later; the
+adapter commit message says `d8c24dc`, the same change before a rebase):
 
 1. **Packed dense U sweep.** FTRAN's dense U pass read four arrays per
    pivot (row order, slot of the row, column start, column length) plus
