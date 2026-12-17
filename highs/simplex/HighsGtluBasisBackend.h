@@ -17,9 +17,8 @@
 
 class HighsGtluBasisBackend : public HighsLuBackend {
  public:
-  explicit HighsGtluBasisBackend(
-      const HighsLuConfig& config,
-      const HighsLogOptions* log_options = nullptr);
+  explicit HighsGtluBasisBackend(const HighsLuConfig& config,
+                                 const HighsLogOptions* log_options = nullptr);
   ~HighsGtluBasisBackend() override;
 
   HighsGtluBasisBackend(const HighsGtluBasisBackend&) = delete;
@@ -51,7 +50,8 @@ class HighsGtluBasisBackend : public HighsLuBackend {
       const override;
   void ftran(std::vector<double>& rhs) override;
   void btran(std::vector<double>& rhs) override;
-  void update(HVector* aq, HVector* ep, HighsInt* iRow, HighsInt* hint) override;
+  void update(HVector* aq, HVector* ep, HighsInt* iRow,
+              HighsInt* hint) override;
 
   HighsInt solveOriginal(bool transpose, double* x) override;
   double condest() override;

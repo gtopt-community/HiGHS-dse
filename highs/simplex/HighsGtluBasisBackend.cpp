@@ -214,7 +214,10 @@ struct HighsGtluBasisBackend::Impl {
       }
       b_start_[j + 1] = static_cast<HighsInt>(b_index_.size());
     }
-    col_override_.assign(n, {});
+    if (static_cast<HighsInt>(col_override_.size()) != n) {
+      col_override_.resize(n);
+    }
+    for (auto& ov : col_override_) ov.clear();
   }
 
   gtlu::CscView basisView() const {

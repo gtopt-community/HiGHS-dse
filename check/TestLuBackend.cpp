@@ -406,9 +406,9 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
                    const std::pair<HighsInt, double>& b) {
                   return a.first < b.first;
                 });
-      for (const auto& [r, v] : merged) {
-        if (aq.array[r] == 0.0) aq.index[aq.count++] = r;
-        aq.array[r] += v;
+      for (const std::pair<HighsInt, double>& kv : merged) {
+        if (aq.array[kv.first] == 0.0) aq.index[aq.count++] = kv.first;
+        aq.array[kv.first] += kv.second;
       }
       backend.ftran(aq, 0.0, nullptr);
       HighsInt irow = col;
@@ -430,9 +430,9 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
         }
         summed.emplace_back(r, v);
       }
-      for (const auto& [r, v] : summed) {
-        ni.push_back(r);
-        nv.push_back(v);
+      for (const std::pair<HighsInt, double>& kv : summed) {
+        ni.push_back(kv.first);
+        nv.push_back(kv.second);
       }
       const HighsInt delta = static_cast<HighsInt>(ni.size()) - cur_start[col + 1];
       ni.insert(ni.end(), cur_index.begin() + cur_start[col + 1],
