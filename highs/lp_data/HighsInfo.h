@@ -92,6 +92,21 @@ class InfoRecordDouble : public InfoRecord {
 // are just what has been used to parse info from argv.
 // todo: when creating the new info don't forget underscores for class
 // variables but no underscores for struct
+struct HighsCrossoverDetail {
+  HighsInt primal_pushes = 0;
+  HighsInt dual_pushes = 0;
+  double time_starting_basis = 0.0;
+  double time_dual_push = 0.0;
+  double time_primal_push = 0.0;
+  double time_cleanup = 0.0;
+  double time_lu_invert = 0.0;
+  double time_lu_update = 0.0;
+  double time_ftran = 0.0;
+  double time_btran = 0.0;
+  double mean_fill = 0.0;
+  double max_fill = 0.0;
+};
+
 struct HighsInfoStruct {
   bool valid = false;
   int64_t mip_node_count;
@@ -135,6 +150,7 @@ struct HighsInfoStruct {
   double primal_dual_integral;
   double active_cost_norm;
   double active_bound_norm;
+  HighsCrossoverDetail crossover_detail;
 };
 
 class HighsInfo : public HighsInfoStruct {

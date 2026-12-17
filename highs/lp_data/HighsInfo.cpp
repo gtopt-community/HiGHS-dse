@@ -28,6 +28,7 @@ void HighsInfo::invalidate() {
   mip_dual_bound = 0;
   mip_gap = kHighsInf;
   max_integrality_violation = kHighsIllegalInfeasibilityMeasure;
+  crossover_detail = HighsCrossoverDetail();
   this->invalidateKkt();
   primal_dual_integral = -kHighsInf;
 }

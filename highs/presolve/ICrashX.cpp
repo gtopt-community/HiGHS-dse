@@ -49,6 +49,8 @@ HighsStatus callCrossover(const HighsOptions& options, const HighsLp& lp,
   parameters.highs_logging = true;
   parameters.log_options = &options.log_options;
   parameters.time_limit = options.time_limit;
+  parameters.pfeasibility_tol = options.primal_feasibility_tolerance;
+  parameters.dfeasibility_tol = options.dual_feasibility_tolerance;
 
   ipx::LpSolver lps;
   lps.SetParameters(parameters);
@@ -257,6 +259,19 @@ HighsStatus callCrossover(const HighsOptions& options, const HighsLp& lp,
   }
   ipx::Info ipx_info = lps.GetInfo();
   highs_info.crossover_iteration_count += ipx_info.updates_crossover;
+  highs_info.crossover_detail.primal_pushes += ipx_info.pushes_primal_crossover;
+  highs_info.crossover_detail.dual_pushes += ipx_info.pushes_dual_crossover;
+  highs_info.crossover_detail.time_starting_basis +=
+      ipx_info.time_starting_basis;
+  highs_info.crossover_detail.time_dual_push += ipx_info.time_dual_push;
+  highs_info.crossover_detail.time_primal_push += ipx_info.time_primal_push;
+  highs_info.crossover_detail.time_cleanup += ipx_info.time_crossover_cleanup;
+  highs_info.crossover_detail.time_lu_invert += ipx_info.time_lu_invert;
+  highs_info.crossover_detail.time_lu_update += ipx_info.time_lu_update;
+  highs_info.crossover_detail.time_ftran += ipx_info.time_ftran;
+  highs_info.crossover_detail.time_btran += ipx_info.time_btran;
+  highs_info.crossover_detail.mean_fill = ipx_info.mean_fill;
+  highs_info.crossover_detail.max_fill = ipx_info.max_fill;
   const bool imprecise_solution =
       ipx_info.status_crossover == IPX_STATUS_imprecise;
   if (ipx_info.status_crossover != IPX_STATUS_optimal &&

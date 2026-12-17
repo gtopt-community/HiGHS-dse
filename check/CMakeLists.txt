@@ -34,6 +34,7 @@ if ((NOT FAST_BUILD OR ALL_TESTS) AND NOT (BUILD_EXTRA_UNIT_ONLY))
       TestCallbacks.cpp
       TestCheckSolution.cpp
       TestCrossover.cpp
+      TestCrossoverCApi.cpp
       TestDualize.cpp
       TestEkk.cpp
       TestFactor.cpp

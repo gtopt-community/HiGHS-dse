@@ -94,6 +94,12 @@ std::ostream& operator<<(std::ostream& os, const Info& info) {
     dump(os, "lambdamax", sci2(info.lambdamax));
     dump(os, "volume_increase", sci2(info.volume_increase));
 
+    dump(os, "pushes_primal_crossover", info.pushes_primal_crossover);
+    dump(os, "pushes_dual_crossover", info.pushes_dual_crossover);
+    dump(os, "time_dual_push", fix2(info.time_dual_push));
+    dump(os, "time_primal_push", fix2(info.time_primal_push));
+    dump(os, "time_crossover_cleanup", fix2(info.time_crossover_cleanup));
+
     return os;
 }
 

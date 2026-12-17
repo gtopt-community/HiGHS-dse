@@ -177,6 +177,7 @@ private:
     void RunMainIPM(IPM& ipm);
     void BuildCrossoverStartingPoint();
     void RunCrossover();
+    void RecordBasisStats();
     void PrintSummary();
 
     Control control_;
