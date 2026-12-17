@@ -130,8 +130,8 @@ cmake --build build-test -j8 --target unit_tests capi_unit_tests highs_extras
 | `gtlu_threshold_u` | `0.1` | Threshold partial pivoting $u \in (0, 1]$ |
 | `gtlu_max_updates` | `100` | Max product-form updates before refactorization (for `gtlu_basis` FT, `max(2000, gtlu_max_updates)`) |
 | `gtlu_update_mode` | `"auto"` | `"auto"` (`"ft"` for `gtlu_basis`, `"pf"` for `gtlu`), `"ft"` (Forrest–Tomlin, `gtlu_basis` only), `"pf"` (product form) or `"refactor"` |
-| `gtlu_reinvert_tick_scale` | `4.0` | `gtlu_basis`: multiplies the factorization work before HEkk's synthetic clock compares it with the solve work since the last INVERT (4 reinverts at about HFactor's solve/INVERT time ratio; 1 = raw gtlu work units, about 2x more INVERTs) |
-| `gtlu_reuse_pivots` | `false` | `gtlu_basis`: refactorize with the previous pivot sequence (`BasisLu::refactor`, forced elimination of the whole basis) instead of a fresh Markowitz + BTF factor |
+| `gtlu_reinvert_tick_scale` | `8.0` | `gtlu_basis`: multiplies the factorization work before HEkk's synthetic clock compares it with the solve work since the last INVERT (8 measured fastest, see below; 4 = the earlier default; 1 = raw gtlu work units, about 2x more INVERTs) |
+| `gtlu_reuse_pivots` | `false` | `gtlu_basis`: refactorize with the previous pivot sequence (`BasisLu::refactor`: triangular phase of a fresh factor, then the old pivot order on the kernel only, with a threshold check per pivot) instead of a fresh Markowitz + BTF factor; measured slower on the real LPs (see below) |
 
 Environment overrides (useful for A/B benchmarks without editing `.opts`):
 `HIGHS_SIMPLEX_LU_BACKEND`, `HIGHS_CROSSOVER_LU_BACKEND`,
@@ -417,6 +417,76 @@ On `syn_uc_13k`, crossover takes 0.04 s against 6.89 s before (HFactor
 pivots). There, a fresh gtlu INVERT is still 1.3-1.5x HFactor's: the next
 step is in gtopt-lu (`BasisLu::refactor` with the triangular phase first,
 then forced elimination of the kernel only).
+
+## `gtlu_basis` speed-up round 2 (2026-12-17, host `nsv-003`, `g++-15` Release)
+
+gtopt-lu (`perf/hypersparse-solve`):
+
+1. **Packed dense U sweep.** FTRAN's dense U pass read four arrays per
+   pivot (row order, slot of the row, column start, column length) plus
+   the diagonal, with random access. Each pivot with a U column now has
+   one `{row, slot, start, len, diag}` entry, read in one stream, and the
+   U columns are laid out (and compacted) in pivot order. Same
+   arithmetic, so the simplex path is bit-identical. On the radial
+   distribution LP, where the sweep is memory bound, dense FTRAN time
+   fell about 20 %.
+2. **`BasisLu::refactor` runs the triangular phase first.** The old
+   refactor forced the whole basis through the kernel and cost 3-4x a
+   fresh factor. Now the singleton phase runs as in a fresh factor and
+   the old pivot order guides only the kernel (old row if it passes the
+   threshold test, else the sparsest acceptable row; fallback to a fresh
+   factor on failure). Cost 0.8-1.0x a fresh factor; old behaviour with
+   `BasisLuOptions::refactor_triangular = false`.
+3. **Column-singleton phase writes U rows directly** (-15 % instructions
+   per factor on bases with many logicals).
+4. **Fix: kernel compaction overflow.** Compaction gave every live line
+   its length + 4, which could exceed the old storage end (heap overflow
+   under ASan with `gtlu_reuse_pivots = true` on the SDDP phase LP).
+   Regression test added.
+
+HiGHS adapter (`HighsGtluBasisBackend`): `BasisLu` reads the basis columns
+straight from A (no per-INVERT copy of B), `tight()` is skipped for
+vectors gtlu already returns tight, and an out-of-bounds read of
+`u_pivot_lookup` in `getInvert` is fixed.
+
+**Reinversion clock.** Paired runs (gtlu and HFactor at the same time on
+two cores, then swapped), geometric mean of gtlu/HFactor wall time over
+the UC, SDDP-phase, PCP and distribution LPs:
+
+| `gtlu_reinvert_tick_scale` | 4 | 6 | 8 | 12 |
+|---|---|---|---|---|
+| total time ratio | 1.07 | 1.06 | 1.01 | 1.08 |
+| time per iteration ratio | 1.09 | 1.07 | 1.01 | 1.05 |
+
+Default changed to 8. `gtlu_reuse_pivots = true` with scale 8 was
+1.2-1.7x HFactor on the 100k-row LPs (refactor 30-40 % cheaper per call,
+but the reused order gives slower solves), so it stays off.
+
+`run_bench.py`, min wall of 3 runs, each arm pinned to one core, objective
+identical to HFactor's on every run, 0 repivots, no unstable-update
+messages:
+
+| Model | simplex HFactor | simplex `gtlu_basis` | gtlu INVERTs / max growth | IPM+xover HFactor | IPM+xover `gtlu_basis` |
+|---|---|---|---|---|---|
+| `syn_uc_4k6` | 0.11 | 0.11 | 8 / 1.0 | 0.21 | 0.21 |
+| `syn_uc_5k` | 0.21 | 0.21 | 10 / 3.0 | 0.87 | 0.87 |
+| `syn_uc_13k` | 0.77 | 0.67 | 18 / 6.8 | 2.57 | 2.57 |
+| `syn_uc_18k` | 0.42 | 0.42 | 16 / 2.5 | 1.47 | 1.52 |
+| `syn_uc_19k` | 1.07 | 1.02 | 21 / 32 | 4.98 | 4.88 |
+| `feasible_scene_1_phase_14` | 6.03 | 6.63 | 99 / 3.2 | 10.25 | 12.66 |
+| `hang_q2_lp` (100k) | 7.29 | 6.79 | 91 / 31 | 8.14 | 8.89 |
+| `min899_lp` (100k) | 7.04 | 7.34 | 96 / 30 | 7.24 | 7.64 |
+| distribution radial LP | 10.65 | 10.75 | 61 / 2.7 | 18.87 | 17.97 |
+
+The host was loaded (load average 16-20), so single wall times move by
+5-10 %; the paired ratios above are the steadier measure. gtlu is now at
+parity or ahead on the UC LPs, the PCP root LP and the distribution LP,
+and still 5-10 % behind on the SDDP phase LP and `min899_lp`: there
+gtlu reinverts more often than HFactor (99 vs 77 INVERTs on the SDDP LP)
+and its fresh factor is still about 1.1-1.5x HFactor's on bases with
+many logicals. IPX crossover with `gtlu_basis` is 3.9 s vs 3.6 s on the
+SDDP LP (59 s before the earlier fixes); the remaining IPM gap there is
+the simplex clean-up after the imprecise crossover.
 
 ## Conclusions, limitations and follow-ups
 

@@ -114,6 +114,8 @@ struct HighsGtluBasisBackend::Impl {
   mutable gtlu::BasisLu basis_lu_;
   std::vector<HighsInt> basis_order_;
 
+  // B as factored when it did not come from [A | I] (setInvert); empty
+  // otherwise: build() factors from A and basic_index_ directly
   std::vector<HighsInt> b_start_;
   std::vector<HighsInt> b_index_;
   std::vector<double> b_value_;
@@ -123,6 +125,7 @@ struct HighsGtluBasisBackend::Impl {
 
   mutable std::vector<gtlu::Index> col_buf_;
   mutable std::vector<gtlu::Index> row_buf_;
+  mutable std::vector<gtlu::Index> basic_buf_;
 
   explicit Impl(const HighsLuConfig& config, const HighsLogOptions* log_options)
       : config_(config) {
@@ -191,43 +194,49 @@ struct HighsGtluBasisBackend::Impl {
     return true;
   }
 
-  void gatherBasisCsc() {
+  // Column `var` of [A | I], explicit zeros dropped (as BasisLu::gather).
+  template <typename F>
+  void forBasisColumn(const HighsInt var, F&& f) const {
+    if (var >= num_col_) {
+      f(var - num_col_, 1.0);
+      return;
+    }
+    for (HighsInt k = a_start_[var]; k < a_start_[var + 1]; k++)
+      if (a_value_[k] != 0.0) f(a_index_[k], a_value_[k]);
+  }
+
+  // Starts a new INVERT: no column overrides, the basis entry count.
+  void resetBasisColumns() {
     const HighsInt n = num_row_;
-    b_start_.assign(n + 1, 0);
-    b_index_.clear();
-    b_value_.clear();
-    basis_matrix_num_el_ = 0;
+    HighsInt num_el = 0;
     for (HighsInt j = 0; j < n; j++) {
       const HighsInt var = basic_index_[j];
-      if (var >= num_col_) {
-        b_index_.push_back(var - num_col_);
-        b_value_.push_back(1.0);
-        basis_matrix_num_el_++;
-      } else {
-        for (HighsInt k = a_start_[var]; k < a_start_[var + 1]; k++) {
-          if (a_value_[k] != 0.0) {
-            b_index_.push_back(a_index_[k]);
-            b_value_.push_back(a_value_[k]);
-          }
-        }
-        basis_matrix_num_el_ += a_start_[var + 1] - a_start_[var];
-      }
-      b_start_[j + 1] = static_cast<HighsInt>(b_index_.size());
+      num_el += var >= num_col_ ? 1 : a_start_[var + 1] - a_start_[var];
     }
+    basis_matrix_num_el_ = num_el;
+    b_start_.clear();
+    b_index_.clear();
+    b_value_.clear();
     if (static_cast<HighsInt>(col_override_.size()) != n) {
       col_override_.resize(n);
     }
     for (auto& ov : col_override_) ov.clear();
   }
 
-  gtlu::CscView basisView() const {
+  gtlu::CscView matrixView() const {
+    const size_t nnz = static_cast<size_t>(a_start_[num_col_]);
     return gtlu::CscView{
         num_row_,
-        num_row_,
-        asGtluIndices(b_start_.data(), b_start_.size(), col_buf_),
-        asGtluIndices(b_index_.data(), b_index_.size(), row_buf_),
-        std::span<const double>(b_value_.data(), b_value_.size()),
+        num_col_,
+        asGtluIndices(a_start_, static_cast<size_t>(num_col_) + 1, col_buf_),
+        asGtluIndices(a_index_, nnz, row_buf_),
+        std::span<const double>(a_value_, nnz),
     };
+  }
+
+  std::span<const gtlu::Index> basicView() const {
+    return asGtluIndices(basic_index_, static_cast<size_t>(num_row_),
+                         basic_buf_);
   }
 
   void updateFactorStats() {
@@ -243,8 +252,10 @@ struct HighsGtluBasisBackend::Impl {
     diag_.last_pivot_ratio = st.pivot_ratio;
     // HEkk reinverts once the solve ticks since the INVERT reach the
     // build tick.  gtlu's work units are roughly time-proportional for
-    // both, while HFactor's ticks let about 4x its INVERT time go into
-    // solves before reinverting; the scale keeps that balance.
+    // both; the scale (default 8, gtlu_reinvert_tick_scale) lets that
+    // many times the factor work go into solves, measured fastest on
+    // the UC, SDDP-phase and distribution LPs (4 and 6 reinvert too
+    // often, 12 lets the update file slow the solves).
     build_synthetic_tick_ =
         config_.reinvert_tick_scale * static_cast<double>(st.factor_work);
   }
@@ -281,11 +292,13 @@ struct HighsGtluBasisBackend::Impl {
     bool use_refactor =
         config_.reuse_pivots && !force_repivot_ && basis_lu_.factored();
     for (;;) {
-      gatherBasisCsc();
-      const gtlu::CscView b_view = basisView();
+      resetBasisColumns();
+      // BasisLu gathers B from [A | I] itself: no copy of B here
+      const gtlu::CscView a_view = matrixView();
+      const std::span<const gtlu::Index> basic = basicView();
       const auto t0 = Clock::now();
-      auto res = use_refactor ? basis_lu_.refactor(b_view)
-                              : basis_lu_.factor(b_view);
+      auto res = use_refactor ? basis_lu_.refactor(a_view, basic)
+                              : basis_lu_.factor(a_view, basic);
       const double dt = elapsedSeconds(t0);
       if (use_refactor) {
         diag_.refactor_seconds += dt;
@@ -371,7 +384,9 @@ struct HighsGtluBasisBackend::Impl {
       basis_lu_.ftran(sv, /*save_spike=*/entering);
     }
     releaseHVector(sv, rhs);
-    rhs.tight();
+    // BasisLu lists exactly the entries above its drop tolerance
+    // (kHighsTiny): HVector::tight() would find nothing to drop
+    if (rhs.count < 0) rhs.tight();
     rhs.pack();
     const auto& st = basis_lu_.stats();
     rhs.synthetic_tick += static_cast<double>(st.last_solve_work);
@@ -569,21 +584,30 @@ struct HighsGtluBasisBackend::Impl {
     const HighsInt n = num_row_;
     inv.u_start.assign(n + 1, 0);
     inv.u_pivot_index = basis_order_;
-    inv.u_pivot_lookup.assign(n, 0);
+    // u_pivot_index holds the basic variables (setInvert's convention),
+    // which run over [0, num_col + num_row): the lookup covers them all
+    inv.u_pivot_lookup.assign(num_col_ + num_row_, -1);
     for (HighsInt j = 0; j < n; j++) {
-      inv.u_pivot_lookup[basis_order_[j]] = j;
+      const HighsInt var = basis_order_[j];
+      if (var >= 0 && var < num_col_ + num_row_) inv.u_pivot_lookup[var] = j;
     }
+    const bool from_b = !b_start_.empty();
     for (HighsInt j = 0; j < n; j++) {
       if (!col_override_[j].empty()) {
         for (const auto& [r, v] : col_override_[j]) {
           inv.u_index.push_back(r);
           inv.u_value.push_back(v);
         }
-      } else {
+      } else if (from_b) {
         for (HighsInt k = b_start_[j]; k < b_start_[j + 1]; k++) {
           inv.u_index.push_back(b_index_[k]);
           inv.u_value.push_back(b_value_[k]);
         }
+      } else {
+        forBasisColumn(basis_order_[j], [&](const HighsInt r, const double v) {
+          inv.u_index.push_back(r);
+          inv.u_value.push_back(v);
+        });
       }
       inv.u_start[j + 1] = static_cast<HighsInt>(inv.u_index.size());
     }

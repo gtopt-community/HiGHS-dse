@@ -1111,9 +1111,9 @@ class HighsOptions : public HighsOptionsStruct {
         kGtluReinvertTickScaleString,
         "gtlu_basis: factor applied to the factorization work before the "
         "simplex synthetic clock compares it with the solve work since the "
-        "last INVERT (4 reinverts after about as much solve time per INVERT "
-        "time as HFactor's own clock; 1 = raw gtlu work units)",
-        advanced, &gtlu_reinvert_tick_scale, 0.1, 4.0, 1000.0);
+        "last INVERT (8 measured fastest on UC, SDDP-phase and distribution "
+        "LPs; 4 = the earlier default; 1 = raw gtlu work units)",
+        advanced, &gtlu_reinvert_tick_scale, 0.1, 8.0, 1000.0);
     records.push_back(record_double);
 
     record_bool = new OptionRecordBool(
