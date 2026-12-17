@@ -419,8 +419,11 @@ struct HighsGtluBackend::Impl {
     const auto& p = pattern_;
     const auto& v = absolute ? abs_values_ : values_;
     if (!transpose) {
+      // B_k x = B_0 E_1 ... E_k x: apply E_k first, then E_{k-1}, ..., E_1,
+      // then multiply by B_0.
       for (HighsInt i = 0; i < num_row_; i++) out[i] = x[i];
-      for (const EtaUpdate& e : etas_) {
+      for (size_t j = etas_.size(); j-- > 0;) {
+        const EtaUpdate& e = etas_[j];
         const HighsInt pivot = e.pivot;
         const double xp = out[pivot];
         out[pivot] = e.pivot_value * xp;
