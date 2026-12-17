@@ -266,3 +266,204 @@ TEST_CASE("crossover-c-api-validation", "[highs_crossover_c_api]") {
           HIGHS_XOVER_STATUS_FAILURE);
   REQUIRE(tiny[3] == '\0');
 }
+
+namespace {
+
+struct XoverBuffers {
+  std::vector<double> primal, dual, rc;
+  std::vector<int32_t> col_status, row_status;
+  HighsXoverResult out{};
+  explicit XoverBuffers(const HighsXoverProblem& p)
+      : primal(p.num_col),
+        dual(p.num_row),
+        rc(p.num_col),
+        col_status(p.num_col),
+        row_status(p.num_row) {
+    out.primal = primal.data();
+    out.dual = dual.data();
+    out.reduced_cost = rc.data();
+    out.col_status = col_status.data();
+    out.row_status = row_status.data();
+  }
+  int numBasic() const {
+    int k = 0;
+    for (const int32_t s : col_status) k += s == 1;
+    for (const int32_t s : row_status) k += s == 1;
+    return k;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("crossover-c-api-v2-revision", "[highs_crossover_c_api]") {
+  REQUIRE(highs_xover_abi_revision() == HIGHS_XOVER_ABI_REVISION);
+  REQUIRE(highs_xover_abi_revision() >= 2);
+  REQUIRE(highs_xover_abi_version() == 1);
+}
+
+TEST_CASE("crossover-c-api-v2-simplex-cleanup", "[highs_crossover_c_api]") {
+  for (int32_t sense : {+1, -1}) {
+    XoverFixture f(sense);
+    const double opt_obj = sense > 0 ? -9.5 : 14.5;
+    // Strictly interior, suboptimal point without duals: IPX crossover stops
+    // at a primal-feasible vertex (status 1, the revision-1 result).
+    const std::vector<double> interior = {1.5, 1.0, 0.5, 1.5, 1.0, 0.5};
+    HighsXoverPoint pt{};
+    pt.primal = interior.data();
+    pt.primal_tol = 1e-7;
+    pt.dual_tol = 1e-7;
+    char err[512];
+
+    // opts == NULL and cleanup NONE reproduce highs_xover_compute.
+    {
+      XoverBuffers v1(f.prob), v2(f.prob), v2n(f.prob);
+      const int32_t rc1 =
+          highs_xover_compute(&f.prob, &pt, &v1.out, err, sizeof(err));
+      HighsXoverStats st{};
+      const int32_t rc2 = highs_xover_compute_v2(&f.prob, &pt, nullptr, &v2.out,
+                                                 &st, err, sizeof(err));
+      HighsXoverOptions none{};
+      none.cleanup = HIGHS_XOVER_CLEANUP_NONE;
+      none.simplex_strategy = -1;
+      const int32_t rc3 = highs_xover_compute_v2(&f.prob, &pt, &none, &v2n.out,
+                                                 nullptr, err, sizeof(err));
+      REQUIRE(rc1 == HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL);
+      REQUIRE(rc2 == rc1);
+      REQUIRE(rc3 == rc1);
+      REQUIRE(v2.out.objective == v1.out.objective);
+      REQUIRE(v2n.out.objective == v1.out.objective);
+      REQUIRE(v2.primal == v1.primal);
+      REQUIRE(v2.col_status == v1.col_status);
+      REQUIRE(st.crossover_status == rc1);
+      REQUIRE(st.cleanup_run == 0);
+      REQUIRE(st.cleanup_strategy == -1);
+      REQUIRE(st.cleanup_iterations == 0);
+      REQUIRE(st.crossover_time >= 0.0);
+    }
+
+    // Simplex clean-up from the crossover basis reaches the optimum; the
+    // automatic strategy is primal simplex.
+    for (const int32_t strategy : {-1, 1, 4}) {
+      XoverBuffers b(f.prob);
+      HighsXoverOptions opts{};
+      opts.cleanup = HIGHS_XOVER_CLEANUP_SIMPLEX;
+      opts.simplex_strategy = strategy;
+      HighsXoverStats st{};
+      const int32_t rc = highs_xover_compute_v2(&f.prob, &pt, &opts, &b.out,
+                                                &st, err, sizeof(err));
+      INFO("strategy " << strategy << " err = " << err
+                       << " obj = " << b.out.objective
+                       << " dv = " << b.out.max_dual_violation);
+      REQUIRE(rc == HIGHS_XOVER_STATUS_OPTIMAL);
+      REQUIRE(b.out.status == HIGHS_XOVER_STATUS_OPTIMAL);
+      REQUIRE(std::fabs(b.out.objective - opt_obj) < 1e-7);
+      REQUIRE(b.out.max_primal_violation <= pt.primal_tol);
+      REQUIRE(b.out.max_dual_violation <= pt.dual_tol);
+      REQUIRE(b.numBasic() == f.prob.num_row);
+      REQUIRE(st.crossover_status == HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL);
+      REQUIRE(st.cleanup_run == 1);
+      REQUIRE(st.cleanup_strategy == (strategy < 0 ? 4 : strategy));
+      REQUIRE(st.cleanup_iterations >= 1);
+      REQUIRE(st.crossover_max_dual_violation > pt.dual_tol);
+      // Duals of the optimum: c - A^T y = reduced cost.
+      for (int32_t j = 0; j < f.prob.num_col; ++j) {
+        double aty = 0;
+        for (int32_t p = f.a_start[j]; p < f.a_start[j + 1]; ++p)
+          aty += f.a_value[p] * b.dual[f.a_index[p]];
+        REQUIRE(std::fabs(f.cost[j] - aty - b.rc[j]) < 1e-9);
+      }
+    }
+
+    // An already optimal crossover result skips the clean-up.
+    {
+      Highs ipm;
+      ipm.setOptionValue("output_flag", false);
+      ipm.setOptionValue("solver", kIpxString);
+      ipm.setOptionValue("run_crossover", kHighsOffString);
+      REQUIRE(ipm.passModel(toHighsLp(f.prob)) == HighsStatus::kOk);
+      REQUIRE(ipm.run() == HighsStatus::kOk);
+      const HighsSolution ipm_sol = ipm.getSolution();
+      HighsXoverPoint ipt = pt;
+      ipt.primal = ipm_sol.col_value.data();
+      ipt.dual = ipm_sol.row_dual.data();
+      ipt.reduced_cost = ipm_sol.col_dual.data();
+      XoverBuffers b(f.prob);
+      HighsXoverOptions opts{};
+      opts.cleanup = HIGHS_XOVER_CLEANUP_SIMPLEX;
+      opts.simplex_strategy = -1;
+      HighsXoverStats st{};
+      REQUIRE(highs_xover_compute_v2(&f.prob, &ipt, &opts, &b.out, &st, err,
+                                     sizeof(err)) ==
+              HIGHS_XOVER_STATUS_OPTIMAL);
+      REQUIRE(st.crossover_status == HIGHS_XOVER_STATUS_OPTIMAL);
+      REQUIRE(st.cleanup_run == 0);
+      REQUIRE(std::fabs(b.out.objective - opt_obj) < 1e-7);
+    }
+  }
+}
+
+TEST_CASE("crossover-c-api-v2-cleanup-primal-infeasible",
+          "[highs_crossover_c_api]") {
+  // A point far outside the feasible region (rows 0, 1 and 4 violated):
+  // revision 1 rejects the primal-infeasible crossover vertex (status 2),
+  // the clean-up repairs it from that basis.
+  XoverFixture f(+1);
+  const std::vector<double> outside = {3.0, 4.0, 1.0, 0.0, 0.0, 0.0};
+  HighsXoverPoint pt{};
+  pt.primal = outside.data();
+  pt.primal_tol = 1e-7;
+  pt.dual_tol = 1e-7;
+  char err[512];
+  XoverBuffers v1(f.prob);
+  HighsXoverStats st1{};
+  const int32_t rc1 = highs_xover_compute_v2(&f.prob, &pt, nullptr, &v1.out,
+                                             &st1, err, sizeof(err));
+  INFO("v1 err = " << err << " pv = " << v1.out.max_primal_violation);
+  REQUIRE(st1.cleanup_run == 0);
+  XoverBuffers b(f.prob);
+  HighsXoverOptions opts{};
+  opts.cleanup = HIGHS_XOVER_CLEANUP_SIMPLEX;
+  opts.simplex_strategy = -1;
+  HighsXoverStats st{};
+  const int32_t rc = highs_xover_compute_v2(&f.prob, &pt, &opts, &b.out, &st,
+                                            err, sizeof(err));
+  INFO("v2 err = " << err << " obj = " << b.out.objective
+                   << " xstat = " << st.crossover_status);
+  REQUIRE(rc == HIGHS_XOVER_STATUS_OPTIMAL);
+  REQUIRE(std::fabs(b.out.objective - (-9.5)) < 1e-7);
+  REQUIRE(b.numBasic() == f.prob.num_row);
+  if (rc1 == HIGHS_XOVER_STATUS_FAILURE) {
+    REQUIRE(st.crossover_status == HIGHS_XOVER_STATUS_FAILURE);
+    REQUIRE(st.cleanup_run == 1);
+  }
+}
+
+TEST_CASE("crossover-c-api-v2-validation", "[highs_crossover_c_api]") {
+  XoverFixture f(+1);
+  const std::vector<double> interior = {1.5, 1.0, 0.5, 1.5, 1.0, 0.5};
+  HighsXoverPoint pt{};
+  pt.primal = interior.data();
+  char err[256];
+  XoverBuffers b(f.prob);
+  HighsXoverOptions opts{};
+  opts.cleanup = 7;
+  REQUIRE(highs_xover_compute_v2(&f.prob, &pt, &opts, &b.out, nullptr, err,
+                                 sizeof(err)) == HIGHS_XOVER_STATUS_FAILURE);
+  REQUIRE(std::strlen(err) > 0);
+  opts.cleanup = HIGHS_XOVER_CLEANUP_SIMPLEX;
+  opts.simplex_strategy = 99;
+  REQUIRE(highs_xover_compute_v2(&f.prob, &pt, &opts, &b.out, nullptr, err,
+                                 sizeof(err)) == HIGHS_XOVER_STATUS_FAILURE);
+  // Stats are reset even on failure.
+  HighsXoverStats st{};
+  st.cleanup_run = 5;
+  REQUIRE(highs_xover_compute_v2(nullptr, &pt, &opts, &b.out, &st, err,
+                                 sizeof(err)) == HIGHS_XOVER_STATUS_FAILURE);
+  REQUIRE(st.cleanup_run == 0);
+  REQUIRE(st.crossover_status == HIGHS_XOVER_STATUS_FAILURE);
+  // A time limit is accepted (generous: the LP is tiny).
+  opts.simplex_strategy = -1;
+  opts.time_limit = 60.0;
+  REQUIRE(highs_xover_compute_v2(&f.prob, &pt, &opts, &b.out, nullptr, err,
+                                 sizeof(err)) == HIGHS_XOVER_STATUS_OPTIMAL);
+}

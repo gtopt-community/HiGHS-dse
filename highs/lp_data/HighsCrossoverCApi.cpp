@@ -8,6 +8,7 @@
 #include "lp_data/HighsCrossoverCApi.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +23,7 @@
 #include "lp_data/HighsInfo.h"
 #include "lp_data/HighsLp.h"
 #include "lp_data/HighsSolution.h"
+#include "simplex/SimplexConst.h"
 
 namespace {
 
@@ -51,7 +53,27 @@ double sanitizeTol(double tol) {
   return (std::isfinite(tol) && tol > 0.0) ? tol : kDefaultKktTolerance;
 }
 
+double secondsSince(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+      .count();
+}
+
+int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
+                    const HighsXoverOptions* opts, HighsXoverResult* out,
+                    HighsXoverStats* stats, char* err_buf,
+                    int32_t err_buf_size);
+
 }  // namespace
+
+uint32_t highs_xover_abi_revision(void) { return HIGHS_XOVER_ABI_REVISION; }
+
+int32_t highs_xover_compute_v2(const HighsXoverProblem* prob,
+                               const HighsXoverPoint* pt,
+                               const HighsXoverOptions* opts,
+                               HighsXoverResult* out, HighsXoverStats* stats,
+                               char* err_buf, int32_t err_buf_size) {
+  return computeImpl(prob, pt, opts, out, stats, err_buf, err_buf_size);
+}
 
 uint32_t highs_xover_abi_version(void) { return HIGHS_XOVER_ABI_VERSION; }
 
@@ -68,6 +90,20 @@ const char* highs_xover_build_info(void) {
 int32_t highs_xover_compute(const HighsXoverProblem* prob,
                             const HighsXoverPoint* pt, HighsXoverResult* out,
                             char* err_buf, int32_t err_buf_size) {
+  return computeImpl(prob, pt, nullptr, out, nullptr, err_buf, err_buf_size);
+}
+
+namespace {
+
+int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
+                    const HighsXoverOptions* opts, HighsXoverResult* out,
+                    HighsXoverStats* stats, char* err_buf,
+                    int32_t err_buf_size) {
+  if (stats != nullptr) {
+    *stats = HighsXoverStats{};
+    stats->crossover_status = HIGHS_XOVER_STATUS_FAILURE;
+    stats->cleanup_strategy = -1;
+  }
   if (err_buf != nullptr && err_buf_size > 0) err_buf[0] = '\0';
   if (out == nullptr) {
     setError(err_buf, err_buf_size, "out is null");
@@ -191,6 +227,25 @@ int32_t highs_xover_compute(const HighsXoverProblem* prob,
 
     const double primal_tol = sanitizeTol(pt->primal_tol);
     const double dual_tol = sanitizeTol(pt->dual_tol);
+    const int32_t cleanup =
+        opts != nullptr ? opts->cleanup : HIGHS_XOVER_CLEANUP_NONE;
+    if (cleanup != HIGHS_XOVER_CLEANUP_NONE &&
+        cleanup != HIGHS_XOVER_CLEANUP_SIMPLEX) {
+      return fail(out, err_buf, err_buf_size,
+                  "opts->cleanup must be HIGHS_XOVER_CLEANUP_NONE or "
+                  "HIGHS_XOVER_CLEANUP_SIMPLEX");
+    }
+    const int32_t user_strategy = opts != nullptr ? opts->simplex_strategy : -1;
+    if (cleanup == HIGHS_XOVER_CLEANUP_SIMPLEX &&
+        user_strategy > static_cast<int32_t>(kSimplexStrategyMax)) {
+      return fail(out, err_buf, err_buf_size,
+                  "opts->simplex_strategy out of range");
+    }
+    const double time_limit =
+        (opts != nullptr && std::isfinite(opts->time_limit) &&
+         opts->time_limit > 0.0)
+            ? opts->time_limit
+            : kHighsInf;
 
     HighsLp lp;
     lp.num_col_ = n;
@@ -230,41 +285,110 @@ int32_t highs_xover_compute(const HighsXoverProblem* prob,
                          std::max(primal_tol, kMinimumKktTolerance));
     highs.setOptionValue("dual_feasibility_tolerance",
                          std::max(dual_tol, kMinimumKktTolerance));
+    if (time_limit < kHighsInf) highs.setOptionValue("time_limit", time_limit);
     if (highs.passModel(std::move(lp)) != HighsStatus::kOk) {
       return fail(out, err_buf, err_buf_size,
                   "HiGHS rejected the LP model (check duplicate indices, "
                   "infinite lower bounds or large values)");
     }
 
+    const auto t_xover = std::chrono::steady_clock::now();
     const HighsStatus xover_status = highs.crossover(start);
+    const double xover_time = secondsSince(t_xover);
+    if (stats != nullptr) stats->crossover_time = xover_time;
+
+    auto classify = [&](const HighsModelStatus ms, const HighsInfo& inf) {
+      if (ms == HighsModelStatus::kOptimal &&
+          inf.max_primal_infeasibility <= primal_tol &&
+          inf.max_dual_infeasibility <= dual_tol)
+        return HIGHS_XOVER_STATUS_OPTIMAL;
+      if (inf.max_primal_infeasibility <= primal_tol)
+        return HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL;
+      return HIGHS_XOVER_STATUS_FAILURE;
+    };
+
+    const bool xover_basic =
+        xover_status != HighsStatus::kError &&
+        highs.getSolution().value_valid && highs.getBasis().valid &&
+        static_cast<int32_t>(highs.getSolution().col_value.size()) == n;
+    if (!xover_basic) {
+      return fail(out, err_buf, err_buf_size,
+                  "IPX crossover failed to produce a basic solution "
+                  "(model status " +
+                      std::to_string(static_cast<int>(highs.getModelStatus())) +
+                      ")");
+    }
+    out->num_iterations =
+        static_cast<int32_t>(highs.getInfo().crossover_iteration_count);
+    out->num_pushes =
+        static_cast<int32_t>(highs.getInfo().crossover_detail.primal_pushes +
+                             highs.getInfo().crossover_detail.dual_pushes);
+    const int32_t xover_class =
+        classify(highs.getModelStatus(), highs.getInfo());
+    if (stats != nullptr) {
+      stats->crossover_status = xover_class;
+      stats->crossover_objective = highs.getInfo().objective_function_value;
+      stats->crossover_max_primal_violation =
+          highs.getInfo().max_primal_infeasibility;
+      stats->crossover_max_dual_violation =
+          highs.getInfo().max_dual_infeasibility;
+    }
+
+    // Clean-up: HiGHS simplex warm-started from the crossover basis. A
+    // first-order (PDLP) point is only approximately complementary, so IPX
+    // crossover can end at a vertex whose reduced costs keep the PDLP dual
+    // error; IPX's own solve polishes this way after crossover too.
+    if (cleanup == HIGHS_XOVER_CLEANUP_SIMPLEX &&
+        xover_class != HIGHS_XOVER_STATUS_OPTIMAL) {
+      // Automatic = primal simplex: the crossover basis is close to primal
+      // feasible (IPX keeps x near the input point) but rarely dual feasible,
+      // so dual simplex would need its own phase 1. On the PDLP points we
+      // measured it was faster than dual simplex from the same basis, or on
+      // par, also when the basis is primal infeasible.
+      const int32_t strategy =
+          user_strategy >= 0 ? user_strategy
+                             : static_cast<int32_t>(kSimplexStrategyPrimal);
+      const HighsBasis xover_basis = highs.getBasis();
+      highs.setOptionValue("solver", kSimplexString);
+      highs.setOptionValue("simplex_strategy", static_cast<HighsInt>(strategy));
+      if (time_limit < kHighsInf)
+        highs.setOptionValue("time_limit",
+                             std::max(time_limit - xover_time, 1e-3));
+      if (highs.setBasis(xover_basis) != HighsStatus::kOk) {
+        return fail(out, err_buf, err_buf_size,
+                    "HiGHS rejected the crossover basis for clean-up");
+      }
+      const auto t_clean = std::chrono::steady_clock::now();
+      const HighsStatus run_status = highs.run();
+      const double clean_time = secondsSince(t_clean);
+      if (stats != nullptr) {
+        stats->cleanup_run = 1;
+        stats->cleanup_strategy = strategy;
+        stats->cleanup_time = clean_time;
+        stats->cleanup_iterations =
+            static_cast<int32_t>(highs.getInfo().simplex_iteration_count);
+      }
+      if (run_status == HighsStatus::kError ||
+          !highs.getSolution().value_valid || !highs.getBasis().valid) {
+        return fail(
+            out, err_buf, err_buf_size,
+            "simplex clean-up from the crossover basis failed "
+            "(model status " +
+                std::to_string(static_cast<int>(highs.getModelStatus())) + ")");
+      }
+    }
+
     const HighsModelStatus model_status = highs.getModelStatus();
     const HighsInfo& info = highs.getInfo();
     const HighsSolution& sol = highs.getSolution();
     const HighsBasis& basis = highs.getBasis();
 
-    if (xover_status == HighsStatus::kError || !sol.value_valid ||
-        !basis.valid || static_cast<int32_t>(sol.col_value.size()) != n) {
-      return fail(out, err_buf, err_buf_size,
-                  "IPX crossover failed to produce a basic solution "
-                  "(model status " +
-                      std::to_string(static_cast<int>(model_status)) + ")");
-    }
-
     out->max_primal_violation = info.max_primal_infeasibility;
     out->max_dual_violation = info.max_dual_infeasibility;
     out->objective = info.objective_function_value;
-    out->num_iterations = static_cast<int32_t>(info.crossover_iteration_count);
-    out->num_pushes = static_cast<int32_t>(info.crossover_detail.primal_pushes +
-                                           info.crossover_detail.dual_pushes);
 
-    int32_t status = HIGHS_XOVER_STATUS_FAILURE;
-    if (model_status == HighsModelStatus::kOptimal &&
-        out->max_primal_violation <= primal_tol &&
-        out->max_dual_violation <= dual_tol) {
-      status = HIGHS_XOVER_STATUS_OPTIMAL;
-    } else if (out->max_primal_violation <= primal_tol) {
-      status = HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL;
-    } else {
+    const int32_t status = classify(model_status, info);
+    if (status == HIGHS_XOVER_STATUS_FAILURE) {
       return fail(
           out, err_buf, err_buf_size,
           "crossover result violates primal feasibility (max violation " +
@@ -295,3 +419,5 @@ int32_t highs_xover_compute(const HighsXoverProblem* prob,
                 "unknown exception in highs_xover_compute");
   }
 }
+
+}  // namespace

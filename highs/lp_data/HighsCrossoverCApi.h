@@ -25,11 +25,25 @@
 
 #define HIGHS_XOVER_ABI_VERSION 1
 
+/* Additive revisions of ABI version 1 (no struct or symbol of a lower
+ * revision changes; a caller probes the new symbols with dlsym):
+ *   1: highs_xover_abi_version / highs_xover_build_info /
+ *      highs_xover_compute;
+ *   2: highs_xover_abi_revision / highs_xover_compute_v2 (simplex clean-up
+ *      from the crossover basis, HighsXoverOptions, HighsXoverStats). */
+#define HIGHS_XOVER_ABI_REVISION 2
+
 /* Outcome status (both the return value of highs_xover_compute and
  * HighsXoverResult::status): */
 #define HIGHS_XOVER_STATUS_OPTIMAL 0
 #define HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL 1
 #define HIGHS_XOVER_STATUS_FAILURE 2
+
+/* Clean-up after IPX crossover (HighsXoverOptions::cleanup): */
+#define HIGHS_XOVER_CLEANUP_NONE 0 /* revision-1 behaviour */
+#define HIGHS_XOVER_CLEANUP_SIMPLEX     \
+  1 /* HiGHS simplex from the crossover \
+       basis when it is not optimal */
 
 /* Basis status codes (HiGHS HighsBasisStatus):
  * 0 = lower (at lower bound, including fixed), 1 = basic,
@@ -76,7 +90,36 @@ typedef struct HighsXoverResult {
   int32_t num_iterations; /* basis exchanges (pivots) in crossover */
 } HighsXoverResult;
 
+/* Options of highs_xover_compute_v2. Zero-initialised = revision-1
+ * behaviour except simplex_strategy (set -1 for automatic). */
+typedef struct HighsXoverOptions {
+  int32_t cleanup; /* HIGHS_XOVER_CLEANUP_* */
+  /* HiGHS simplex_strategy of the clean-up; < 0: automatic = primal
+   * simplex (4), the fastest from a crossover basis (near primal feasible,
+   * rarely dual feasible). */
+  int32_t simplex_strategy;
+  double time_limit; /* seconds for crossover + clean-up; <= 0 or
+                        non-finite: none */
+} HighsXoverOptions;
+
+/* Diagnostics of highs_xover_compute_v2 (optional, may be NULL). */
+typedef struct HighsXoverStats {
+  int32_t crossover_status;   /* HIGHS_XOVER_STATUS_* right after IPX
+                                 crossover, before any clean-up */
+  int32_t cleanup_run;        /* 1 when the simplex clean-up ran */
+  int32_t cleanup_strategy;   /* simplex_strategy used, -1 if none */
+  int32_t cleanup_iterations; /* simplex iterations of the clean-up */
+  double crossover_time;      /* seconds in IPX crossover */
+  double cleanup_time;        /* seconds in the simplex clean-up */
+  double crossover_objective; /* objective of the crossover basis */
+  double crossover_max_primal_violation;
+  double crossover_max_dual_violation;
+} HighsXoverStats;
+
 HIGHS_XOVER_API uint32_t highs_xover_abi_version(void);
+
+/* Additive revision of ABI version 1 (HIGHS_XOVER_ABI_REVISION). */
+HIGHS_XOVER_API uint32_t highs_xover_abi_revision(void);
 
 HIGHS_XOVER_API const char* highs_xover_build_info(void);
 
@@ -101,6 +144,21 @@ HIGHS_XOVER_API int32_t highs_xover_compute(const HighsXoverProblem* prob,
                                             HighsXoverResult* out,
                                             char* err_buf,
                                             int32_t err_buf_size);
+
+/**
+ * highs_xover_compute with options (revision 2). With opts == NULL or
+ * opts->cleanup == HIGHS_XOVER_CLEANUP_NONE it is exactly
+ * highs_xover_compute. With HIGHS_XOVER_CLEANUP_SIMPLEX, a crossover basis
+ * that is valid but not optimal (dual infeasible, or primal infeasible beyond
+ * primal_tol) is taken as the starting basis of HiGHS simplex on the same LP
+ * (presolve off), and the result is the basis / solution of that simplex
+ * run: status 0 when it ends optimal, otherwise as highs_xover_compute.
+ * stats (optional) reports both phases.
+ */
+HIGHS_XOVER_API int32_t highs_xover_compute_v2(
+    const HighsXoverProblem* prob, const HighsXoverPoint* pt,
+    const HighsXoverOptions* opts, HighsXoverResult* out,
+    HighsXoverStats* stats, char* err_buf, int32_t err_buf_size);
 
 #ifdef __cplusplus
 } /* extern "C" */
