@@ -410,7 +410,16 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
         if (aq.array[kv.first] == 0.0) aq.index[aq.count++] = kv.first;
         aq.array[kv.first] += kv.second;
       }
+      // HEkk marks the entering column (packFlag) as for HFactor
+      aq.packFlag = true;
       backend.ftran(aq, 0.0, nullptr);
+      // the dual simplex runs the DSE FTRAN after col_aq: it must not
+      // replace the spike or the column the update records
+      HVector dse;
+      dse.setup(n);
+      dse.index[dse.count++] = (col + 5) % n;
+      dse.array[(col + 5) % n] = 1.0;
+      backend.ftran(dse, 0.0, nullptr);
       HighsInt irow = col;
       HighsInt hint = -1;
       backend.update(&aq, nullptr, &irow, &hint);

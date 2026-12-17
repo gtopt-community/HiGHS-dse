@@ -16,7 +16,7 @@
 
 #include "ipm/ipx/control.h"
 #include "ipm/ipx/lu_update.h"
-#include "simplex/HighsGtluBackend.h"
+#include "simplex/HighsLuBackend.h"
 
 namespace ipx {
 
@@ -26,7 +26,7 @@ class GtluLuUpdate : public LuUpdate {
   ~GtluLuUpdate() override = default;
 
   const HighsLuDiagnostics& diagnostics() const {
-    return backend_.diagnostics();
+    return backend_->diagnostics();
   }
 
  private:
@@ -51,7 +51,8 @@ class GtluLuUpdate : public LuUpdate {
   const Control& control_;
   const Int dim_;
   HighsLuConfig config_;
-  HighsGtluBackend backend_;
+  // gtlu (gtlu::Numeric) or gtlu_basis (gtlu::BasisLu), as configured
+  std::unique_ptr<HighsLuBackend> backend_;
   std::vector<HighsInt> begin_;
   std::vector<HighsInt> rowidx_;
   std::vector<double> values_;

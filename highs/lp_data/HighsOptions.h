@@ -352,6 +352,8 @@ const string kGtluOrderingString = "gtlu_ordering";
 const string kGtluThresholdUString = "gtlu_threshold_u";
 const string kGtluMaxUpdatesString = "gtlu_max_updates";
 const string kGtluUpdateModeString = "gtlu_update_mode";
+const string kGtluReinvertTickScaleString = "gtlu_reinvert_tick_scale";
+const string kGtluReusePivotsString = "gtlu_reuse_pivots";
 const string kHighsLuBackendString = "highs";
 const string kGtluLuBackendString = "gtlu";
 const string kGtluBasisLuBackendString = "gtlu_basis";
@@ -408,6 +410,8 @@ struct HighsOptionsStruct {
   double gtlu_threshold_u;
   HighsInt gtlu_max_updates;
   std::string gtlu_update_mode;
+  double gtlu_reinvert_tick_scale;
+  bool gtlu_reuse_pivots;
 
   std::string log_file;
   // Three bools are deprecated: remove in V2.0
@@ -626,6 +630,8 @@ struct HighsOptionsStruct {
         gtlu_threshold_u(0.0),
         gtlu_max_updates(0),
         gtlu_update_mode(""),
+        gtlu_reinvert_tick_scale(0.0),
+        gtlu_reuse_pivots(false),
         log_file(""),
         write_model_to_file(false),
         write_presolved_model_to_file(false),
@@ -1100,6 +1106,23 @@ class HighsOptions : public HighsOptionsStruct {
         "(Forrest-Tomlin, gtlu_basis), \"pf\" (product form) or \"refactor\"",
         advanced, &gtlu_update_mode, "auto");
     records.push_back(record_string);
+
+    record_double = new OptionRecordDouble(
+        kGtluReinvertTickScaleString,
+        "gtlu_basis: factor applied to the factorization work before the "
+        "simplex synthetic clock compares it with the solve work since the "
+        "last INVERT (4 reinverts after about as much solve time per INVERT "
+        "time as HFactor's own clock; 1 = raw gtlu work units)",
+        advanced, &gtlu_reinvert_tick_scale, 0.1, 4.0, 1000.0);
+    records.push_back(record_double);
+
+    record_bool = new OptionRecordBool(
+        kGtluReusePivotsString,
+        "gtlu_basis: refactorize reusing the previous pivot sequence "
+        "(forced elimination of the whole basis) instead of a fresh "
+        "Markowitz + BTF factorization",
+        advanced, &gtlu_reuse_pivots, false);
+    records.push_back(record_bool);
 
     record_bool =
         new OptionRecordBool("output_flag", "Enables or disables solver output",

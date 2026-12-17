@@ -53,9 +53,40 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
     - `"refactor"`: full refactorization on every basis change (used to
       quantify the cost of refactoring where `HFactor` does Forrest–Tomlin
       updates).
+  - When built against a `gtopt-lu` that provides `GTLU_HAS_SPARSE_SOLVE`
+    (branch `perf/hypersparse-solve`), sparse right-hand sides go through
+    `Numeric::solve_sparse` / `solve_sparse_transpose` (hypersparse reach
+    on L and U, finiteness checks on the listed entries only).
   - When NLA-only scaling is active (`HSimplexNla::scale_ != NULL`, i.e.
     `transformForUpdate` rescaled `aq`/`ep` for `HFactor`), updates fall
     back to a clean refactor from the scaled basis.
+- `highs/simplex/HighsGtluBasisBackend.h` / `.cpp`
+  - PIMPL adapter over `gtlu::BasisLu` (Markowitz kernel + singleton/BTF
+    triangular phase, hypersparse Gilbert–Peierls FTRAN/BTRAN with
+    Hall–McKinnon dense fallback, and **Forrest–Tomlin** row-eta updates
+    by default).
+  - Only `HighsGtluBasisBackend.cpp` (besides `HighsGtluBackend.cpp`) is
+    compiled with `-std=c++26`; the public header is C++11-compatible.
+  - `HVector` index/array buffers are handed to `gtlu::SparseVec` via
+    `adopt` / `release` (O(1) move, no per-solve copy).
+  - Updates (`gtlu_update_mode`):
+    - `"ft"` (default for `gtlu_basis`, `"auto"`): Forrest–Tomlin update
+      using the spike saved by `ftran`; `BasisLu` checks every update's
+      new pivot against the FTRAN pivot (`|d − alpha_p d_old| / |d| <=
+      1e-8`) and refuses unstable ones. Refactor requested after
+      `max(2000, gtlu_max_updates)` updates or when the R file exceeds
+      `5 * nnz(L+U)` (HiGHS's own `simplex_update_limit`, default 5000,
+      also applies).
+    - `"pf"`: `BasisLu`'s product-form baseline.
+    - `"refactor"`: full refactorization on every basis change.
+  - Rank-deficient bases: `BasisLu` reports `deficient_slots()` /
+    `deficient_rows()`; the adapter replaces each unpivoted slot by its
+    row's logical (swapping into `basic_index_[row]` as
+    `HEkk::handleRankDeficiency` expects) and refactorizes.
+  - `getInvert()` / `setInvert()` keep the exact current basis CSC
+    (base CSC from the last build plus per-column overrides recorded
+    from the last FTRAN input at each update), so freeze/thaw restores
+    the updated basis exactly.
 - IPX crossover (`highs/ipm/GtluLuUpdate.h` / `.cpp`, `ipx::Parameters::lu_backend`,
   `Basis::UseGtluLu`, `LpSolver::RunCrossover` / `CrossoverFromStartingPoint`):
   - `GtluLuUpdate` adapts `HighsGtluBackend` to `ipx::LuUpdate`, gathering
@@ -93,12 +124,14 @@ cmake --build build-test -j8 --target unit_tests capi_unit_tests highs_extras
 
 | Option | Default | Values / meaning |
 |---|---|---|
-| `simplex_lu_backend` | `"highs"` | `"highs"` (`HFactor`) or `"gtlu"`; also governs crossover unless `crossover_lu_backend` is set |
-| `crossover_lu_backend` | `"choose"` | `"choose"` (follow `simplex_lu_backend`), `"highs"` or `"gtlu"` |
-| `gtlu_ordering` | `"btf_md"` | `"natural"`, `"btf"`, `"btf_md"`, `"btf_amd"` |
+| `simplex_lu_backend` | `"highs"` | `"highs"` (`HFactor`), `"gtlu"` (`gtlu::Numeric`) or `"gtlu_basis"` (`gtlu::BasisLu`); also governs crossover unless `crossover_lu_backend` is set |
+| `crossover_lu_backend` | `"choose"` | `"choose"` (follow `simplex_lu_backend`), `"highs"`, `"gtlu"` or `"gtlu_basis"` |
+| `gtlu_ordering` | `"btf_md"` | `"natural"`, `"btf"`, `"btf_md"`, `"btf_amd"` (`gtlu` only; `gtlu_basis` uses Markowitz + BTF) |
 | `gtlu_threshold_u` | `0.1` | Threshold partial pivoting $u \in (0, 1]$ |
-| `gtlu_max_updates` | `100` | Max product-form updates before refactorization |
-| `gtlu_update_mode` | `"pf"` | `"pf"` (product form) or `"refactor"` |
+| `gtlu_max_updates` | `100` | Max product-form updates before refactorization (for `gtlu_basis` FT, `max(2000, gtlu_max_updates)`) |
+| `gtlu_update_mode` | `"auto"` | `"auto"` (`"ft"` for `gtlu_basis`, `"pf"` for `gtlu`), `"ft"` (Forrest–Tomlin, `gtlu_basis` only), `"pf"` (product form) or `"refactor"` |
+| `gtlu_reinvert_tick_scale` | `4.0` | `gtlu_basis`: multiplies the factorization work before HEkk's synthetic clock compares it with the solve work since the last INVERT (4 reinverts at about HFactor's solve/INVERT time ratio; 1 = raw gtlu work units, about 2x more INVERTs) |
+| `gtlu_reuse_pivots` | `false` | `gtlu_basis`: refactorize with the previous pivot sequence (`BasisLu::refactor`, forced elimination of the whole basis) instead of a fresh Markowitz + BTF factor |
 
 Environment overrides (useful for A/B benchmarks without editing `.opts`):
 `HIGHS_SIMPLEX_LU_BACKEND`, `HIGHS_CROSSOVER_LU_BACKEND`,
@@ -128,9 +161,10 @@ LU backend: gtlu 0.2.0 (btf_md, threshold u=0.1, scaling=max, update=pf)
 LU backend summary [gtlu 0.2.0 simplex]: factors=... refactors=... repivots=... updates=... analyze_s=... factor_s=... refactor_s=... ftran_s=... btran_s=... update_s=... fill_nnz=... max_growth=... last_pivot_ratio=...
 ```
 
-Note: with `simplex_lu_backend="gtlu"`, parallel simplex strategies
-(SIP / PAMI) are downgraded to serial dual simplex because `gtlu::Numeric`
-solves mutate per-instance workspaces/statistics.
+Note: with `simplex_lu_backend="gtlu"` or `"gtlu_basis"`, parallel simplex
+strategies (SIP / PAMI) are downgraded to serial dual simplex because
+`gtlu::Numeric` / `gtlu::BasisLu` solves mutate per-instance
+workspaces/statistics.
 
 ## Standalone C API (`highs/lp_data/HighsLuCApi.h`)
 
@@ -146,8 +180,9 @@ Exports (verified with `nm -D build/lib/libhighs.so | grep highs_lu_`):
 ```
 
 - `uint32_t highs_lu_abi_version(void)` -> `1`
-- `void* highs_lu_create(int32_t n, int32_t backend /*0=highs,1=gtlu*/, double threshold_u, int32_t ordering /*0=natural,1=btf,2=btf_md,3=btf_amd*/)`
-  (returns `NULL` if `backend=1` in a build without `HIGHS_WITH_GTLU`)
+- `void* highs_lu_create(int32_t n, int32_t backend /*0=highs,1=gtlu,2=gtlu_basis*/, double threshold_u, int32_t ordering /*0=natural,1=btf,2=btf_md,3=btf_amd*/)`
+  (returns `NULL` if `backend` is 1 or 2 in a build without `HIGHS_WITH_GTLU`;
+  `HIGHS_LU_BACKEND_GTLU_BASIS = 2` uses `gtlu::BasisLu`)
 - `int32_t highs_lu_factor(void* h, int32_t n, const int32_t* start, const int32_t* index, const double* value)`
   (copies CSC arrays; returns `0` ok, `>0` rank deficiency repaired with
   unit columns, `<0` invalid input / internal error)
@@ -327,6 +362,61 @@ refactor_s`, and `ftran_s + btran_s`); `xover iters` is shown for IPM arms.
 | `min899_lp` (100,002) | `simplex-gtlu-refactor` | TL | (791.97 at 11133) | 11133 | TL (182.3 s) | 80.81 | 39.12 | 49,242 | 308 |
 | `min899_lp` (100,002) | `ipm-highs` | Optimal | 1430.423829 | 25 | 13.5632 | - | - | - | - |
 | `min899_lp` (100,002) | `ipm-gtlu` | Optimal | 1430.423829 | 25 | 26.1788 | 0.0189 | 0.6313 | 101,161 | 27.1 |
+
+## `gtlu_basis` fixes and tuning (2026-12-17, host `nsv-003`, `g++-15` Release, pinned to one core)
+
+Three changes in `HighsGtluBasisBackend`, one in IPX's `GtluLuUpdate`:
+
+1. **Forrest–Tomlin spike from the entering column only.** The adapter saved
+   the FT spike (and the column `getInvert()` records) on every FTRAN. The
+   dual simplex runs `updateFtranBFRT`, `updateFtran` (col_aq) and then
+   `updateFtranDSE`, so `update()` got the DSE spike: a wrong row eta,
+   refused as unstable. The earlier benchmark ran with `update=pf`, so the
+   bug did not show. The spike is now kept only for the FTRAN that HEkk marks
+   with `packFlag` (as HFactor, whose FT update reads the packed partial
+   FTRAN). `TestLuBackend` runs a DSE-like FTRAN between col_aq and the
+   update as a regression test.
+2. **Fresh factor instead of `BasisLu::refactor`.** Pivot-sequence reuse loads
+   the whole basis into the dynamic kernel and skips the cheap triangular
+   phase. On `syn_uc_13k` it cost 9.8 ms per INVERT against 4.7 ms for a
+   fresh factor. The old path stays available with `gtlu_reuse_pivots`.
+3. **Reinversion clock (`gtlu_reinvert_tick_scale = 4`).** With raw gtlu
+   work units, HEkk reinverted 65 times on `syn_uc_13k` against HFactor's 29.
+4. **IPX crossover.** `GtluLuUpdate` always built `gtlu::Numeric`, even with
+   `crossover_lu_backend = gtlu_basis`, and returned every solve as a dense
+   vector with an invalidated pattern, so each crossover push was O(m). It
+   now builds the configured backend, marks the entering column, and passes
+   the sparse pattern to IPX.
+
+`syn_uc_13k`, dual simplex (HiGHS simplex profiling):
+
+| Variant | Time | INVERTs |
+|---|---|---|
+| HFactor | 1.07 s | 29 x 3.3 ms |
+| `gtlu_basis` with the spike bug, `pf` | 2.6-2.75 s | - |
+| + spike fix (FT) | 2.13 s | 69 x 9.8 ms |
+| + fresh factor | 1.40 s | 65 x 4.7 ms |
+| + tick scale 4 | 1.11 s | 29 |
+
+After the fixes, min wall of 3 runs, `nsv-003`:
+
+| Model (rows) | simplex HFactor | simplex `gtlu_basis` | IPM+crossover HFactor | IPM+crossover `gtlu_basis` (before -> after) |
+|---|---|---|---|---|
+| `syn_uc_4k6` | 0.11 | 0.11 | 0.21 | 0.31 -> - |
+| `syn_uc_5k` | 0.21 | 0.21 | 0.82 | 2.37 -> - |
+| `syn_uc_13k` | 0.72 | 0.72 | 2.87 | 9.39 -> 2.97 |
+| `syn_uc_18k` | 0.42 | 0.42 | 1.42 | 4.58 -> - |
+| `syn_uc_19k` | 1.02 | 1.07 | 5.13 | 15.2 -> 5.18 |
+| `feasible_scene_1_phase_14` | 5.43 | 6.03 | 10.8 | 53.0 -> 13.8 |
+| `hang_q2_lp` (100k) | 6.58 | 6.94 | 10.1 | 20.0 -> 11.1 |
+| `min899_lp` (100k) | 6.18 | 7.24 | 6.78 | 16.1 -> 7.39 |
+
+On `syn_uc_13k`, crossover takes 0.04 s against 6.89 s before (HFactor
+0.02 s). The remaining gap is on the large real LPs (5-17 % simplex; about
+2x crossover time on `feasible_scene`, which needs about 15k crossover
+pivots). There, a fresh gtlu INVERT is still 1.3-1.5x HFactor's: the next
+step is in gtopt-lu (`BasisLu::refactor` with the triangular phase first,
+then forced elimination of the kernel only).
 
 ## Conclusions, limitations and follow-ups
 

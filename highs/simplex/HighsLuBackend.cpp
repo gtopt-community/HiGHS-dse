@@ -189,6 +189,8 @@ bool resolveHighsLuConfig(const HighsOptions& options,
     }
     config.max_updates = static_cast<HighsInt>(parsed);
   }
+  config.reinvert_tick_scale = options.gtlu_reinvert_tick_scale;
+  config.reuse_pivots = options.gtlu_reuse_pivots;
   if (config.max_updates < 1) {
     error_message = "gtlu_max_updates must be >= 1";
     return false;

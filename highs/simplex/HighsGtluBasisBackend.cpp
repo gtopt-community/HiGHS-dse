@@ -241,7 +241,12 @@ struct HighsGtluBasisBackend::Impl {
     diag_.last_growth = st.growth;
     if (st.growth >= 0.0) diag_.max_growth = std::max(diag_.max_growth, st.growth);
     diag_.last_pivot_ratio = st.pivot_ratio;
-    build_synthetic_tick_ = static_cast<double>(st.factor_work);
+    // HEkk reinverts once the solve ticks since the INVERT reach the
+    // build tick.  gtlu's work units are roughly time-proportional for
+    // both, while HFactor's ticks let about 4x its INVERT time go into
+    // solves before reinverting; the scale keeps that balance.
+    build_synthetic_tick_ =
+        config_.reinvert_tick_scale * static_cast<double>(st.factor_work);
   }
 
   HighsInt build() {
@@ -269,7 +274,12 @@ struct HighsGtluBasisBackend::Impl {
     }
 
     last_in_valid_ = false;
-    bool use_refactor = !force_repivot_ && basis_lu_.factored();
+    // A fresh Markowitz + BTF factor runs the cheap triangular phase
+    // first; BasisLu::refactor force-eliminates the whole basis in the
+    // old pivot order, which is slower on simplex bases (mostly
+    // triangular) and keeps the fill of the update moves.
+    bool use_refactor =
+        config_.reuse_pivots && !force_repivot_ && basis_lu_.factored();
     for (;;) {
       gatherBasisCsc();
       const gtlu::CscView b_view = basisView();
@@ -332,21 +342,33 @@ struct HighsGtluBasisBackend::Impl {
       return;
     }
     const auto t0 = Clock::now();
-    if (!transpose && rhs.count >= 0) {
-      last_in_.resize(rhs.count);
-      for (HighsInt k = 0; k < rhs.count; k++) {
-        last_in_[k] = {rhs.index[k], rhs.array[rhs.index[k]]};
+    // Only the entering column's FTRAN feeds the next update: HEkk marks
+    // it with packFlag (as HFactor, whose FT update reads the packed
+    // partial FTRAN).  The dual simplex runs the BFRT and DSE FTRANs
+    // after col_aq, so saving on every FTRAN would hand update() the DSE
+    // spike (a wrong Forrest-Tomlin row eta, refused as unstable) and
+    // record row_ep as the new basic column for getInvert().
+    const bool entering = !transpose && rhs.packFlag;
+    if (entering) {
+      if (rhs.count >= 0) {
+        last_in_.resize(rhs.count);
+        for (HighsInt k = 0; k < rhs.count; k++) {
+          last_in_[k] = {rhs.index[k], rhs.array[rhs.index[k]]};
+        }
+      } else {
+        last_in_.clear();
+        for (HighsInt i = 0; i < rhs.size; i++) {
+          if (rhs.array[i] != 0.0) last_in_.push_back({i, rhs.array[i]});
+        }
       }
       last_in_valid_ = true;
-    } else {
-      last_in_valid_ = false;
     }
     gtlu::SparseVec sv;
     adoptHVector(rhs, sv);
     if (transpose) {
       basis_lu_.btran(sv);
     } else {
-      basis_lu_.ftran(sv, /*save_spike=*/true);
+      basis_lu_.ftran(sv, /*save_spike=*/entering);
     }
     releaseHVector(sv, rhs);
     rhs.tight();
@@ -367,7 +389,6 @@ struct HighsGtluBasisBackend::Impl {
       logError("gtlu_basis: dense solve called before factorization", "");
       return;
     }
-    last_in_valid_ = false;
     const auto t0 = Clock::now();
     const std::span<double> x(rhs.data(), static_cast<size_t>(num_row_));
     if (transpose) {
@@ -423,13 +444,17 @@ struct HighsGtluBasisBackend::Impl {
 
     switch (st) {
       case gtlu::UpdateStatus::ok:
-        diag_.num_updates++;
-        if (last_in_valid_) col_override_[p] = last_in_;
-        break;
       case gtlu::UpdateStatus::refactor_needed:
         diag_.num_updates++;
-        if (last_in_valid_) col_override_[p] = last_in_;
-        *hint = kRebuildReasonUpdateLimitReached;
+        if (last_in_valid_) {
+          col_override_[p] = last_in_;
+          if (st == gtlu::UpdateStatus::refactor_needed)
+            *hint = kRebuildReasonUpdateLimitReached;
+        } else {
+          // No entering-column FTRAN recorded: getInvert() could not
+          // reproduce B_k, so rebuild from basic_index_ instead.
+          *hint = kRebuildReasonUpdateLimitReached;
+        }
         break;
       case gtlu::UpdateStatus::unstable:
         diag_.num_repivots++;
@@ -439,6 +464,7 @@ struct HighsGtluBasisBackend::Impl {
         *hint = kRebuildReasonPossiblySingularBasis;
         break;
     }
+    last_in_valid_ = false;
     diag_.update_seconds += elapsedSeconds(t0);
   }
 
@@ -446,7 +472,6 @@ struct HighsGtluBasisBackend::Impl {
     const HighsInt n = num_row_;
     if (n <= 0) return 0;
     if (!basis_lu_.factored()) return -1;
-    last_in_valid_ = false;
     std::vector<double> work(x, x + n);
     const std::span<double> w(work.data(), static_cast<size_t>(n));
     if (transpose) {
@@ -471,7 +496,6 @@ struct HighsGtluBasisBackend::Impl {
   double condest() {
     const HighsInt n = num_row_;
     if (n <= 0 || rank_deficiency_ > 0 || !basis_lu_.factored()) return -1.0;
-    last_in_valid_ = false;
     double norm_a = 0.0;
     for (HighsInt j = 0; j < n; j++) {
       const HighsInt v = basic_index_[j];
