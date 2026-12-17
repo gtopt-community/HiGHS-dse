@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -189,7 +190,9 @@ std::string describeHighsLuBackend(const HighsLuConfig& config) {
   }
   std::string desc = "gtlu 0.2.0 (";
   desc += highsGtluOrderingName(config.ordering);
-  desc += ", threshold u=" + std::to_string(config.threshold_u);
+  char u_buf[32];
+  std::snprintf(u_buf, sizeof(u_buf), "%g", config.threshold_u);
+  desc += ", threshold u=" + std::string(u_buf);
   desc += ", scaling=" + std::string(config.scaling_max ? "max" : "none");
   desc += ", update=" +
           std::string(config.update_mode == HighsGtluUpdateMode::kProductForm
