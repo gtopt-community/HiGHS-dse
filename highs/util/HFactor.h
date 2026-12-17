@@ -607,6 +607,7 @@ class HFactor {
     if (xnext >= 0) row_link_last[xnext] = xlast;
   }
   friend class HSimplexNla;
+  friend class HighsNativeLuBackend;
 };
 
 #endif /* HFACTOR_H_ */

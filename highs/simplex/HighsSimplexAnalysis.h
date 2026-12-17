@@ -249,6 +249,10 @@ class HighsSimplexAnalysis {
   void reportSimplexTimer() const;
   void reportFactorTimer();
   void updateInvertFormData(const HFactor& factor);
+  void updateInvertFormData(const HighsInt basis_matrix_num_el,
+                            const HighsInt invert_num_el,
+                            const HighsInt kernel_dim,
+                            const HighsInt kernel_num_el);
   void reportInvertFormData() const;
   HighsInt numInvert() const { return num_invert; }
 

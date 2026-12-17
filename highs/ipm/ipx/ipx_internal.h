@@ -8,6 +8,7 @@
 #include "ipm/ipx/ipx_info.h"
 #include "ipm/ipx/ipx_parameters.h"
 #include "ipm/ipx/ipx_status.h"
+#include "simplex/HighsLuBackend.h"
 
 namespace ipx {
 
@@ -39,6 +40,7 @@ struct Parameters : public ipx_parameters {
     maxskip_updates = 10;
     lu_kernel = 0;
     lu_pivottol = 0.0625;
+    lu_backend = 0;
     run_crossover = 1;
     start_crossover_tol = 1e-8;
     pfeasibility_tol = 1e-7;
@@ -60,6 +62,8 @@ struct Parameters : public ipx_parameters {
   }
 
   Parameters(const ipx_parameters& p) : ipx_parameters(p) {}
+
+  HighsLuConfig lu_config;
 };
 
 using Vector = std::valarray<double>;

@@ -147,6 +147,12 @@ bool optionHipoOrderingOk(const HighsLogOptions& report_log_options,
                           const string& value);
 bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
                         const string& value);
+bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
+                              const string& name, const string& value);
+bool optionGtluOrderingOk(const HighsLogOptions& report_log_options,
+                          const string& value);
+bool optionGtluUpdateModeOk(const HighsLogOptions& report_log_options,
+                            const string& value);
 
 bool boolFromString(std::string value, bool& bool_value);
 
@@ -339,6 +345,16 @@ const string kHipoFactorString = "hipo_factor";
 const string kHipoFactorMultifrontal = "multifrontal";
 const string kHipoFactorUplooking = "uplooking";
 
+// Strings for pluggable basis LU backend options
+const string kSimplexLuBackendString = "simplex_lu_backend";
+const string kCrossoverLuBackendString = "crossover_lu_backend";
+const string kGtluOrderingString = "gtlu_ordering";
+const string kGtluThresholdUString = "gtlu_threshold_u";
+const string kGtluMaxUpdatesString = "gtlu_max_updates";
+const string kGtluUpdateModeString = "gtlu_update_mode";
+const string kHighsLuBackendString = "highs";
+const string kGtluLuBackendString = "gtlu";
+
 struct HighsOptionsStruct {
   // Run-time options read from the command line
   std::string presolve;
@@ -385,6 +401,12 @@ struct HighsOptionsStruct {
   HighsInt simplex_min_concurrency;
   HighsInt simplex_max_concurrency;
   HighsInt simplex_callback_frequency;
+  std::string simplex_lu_backend;
+  std::string crossover_lu_backend;
+  std::string gtlu_ordering;
+  double gtlu_threshold_u;
+  HighsInt gtlu_max_updates;
+  std::string gtlu_update_mode;
 
   std::string log_file;
   // Three bools are deprecated: remove in V2.0
@@ -597,6 +619,12 @@ struct HighsOptionsStruct {
         simplex_min_concurrency(0),
         simplex_max_concurrency(0),
         simplex_callback_frequency(0),
+        simplex_lu_backend(""),
+        crossover_lu_backend(""),
+        gtlu_ordering(""),
+        gtlu_threshold_u(0.0),
+        gtlu_max_updates(0),
+        gtlu_update_mode(""),
         log_file(""),
         write_model_to_file(false),
         write_presolved_model_to_file(false),
@@ -1033,6 +1061,43 @@ class HighsOptions : public HighsOptionsStruct {
                             advanced, &simplex_callback_frequency, 1,
                             kSimplexCallbackFrequencyDefault, kHighsIInf);
     records.push_back(record_int);
+
+    record_string = new OptionRecordString(
+        kSimplexLuBackendString,
+        "Basis LU backend for simplex (and crossover by default): \"highs\" "
+        "or \"gtlu\" (requires HIGHS_WITH_GTLU=ON)",
+        advanced, &simplex_lu_backend, kHighsLuBackendString);
+    records.push_back(record_string);
+
+    record_string = new OptionRecordString(
+        kCrossoverLuBackendString,
+        "Basis LU backend for IPM crossover: \"choose\" (follow "
+        "simplex_lu_backend), \"highs\" or \"gtlu\"",
+        advanced, &crossover_lu_backend, kHighsChooseString);
+    records.push_back(record_string);
+
+    record_string = new OptionRecordString(
+        kGtluOrderingString,
+        "gtlu column ordering: \"natural\", \"btf\", \"btf_md\" or \"btf_amd\"",
+        advanced, &gtlu_ordering, "btf_md");
+    records.push_back(record_string);
+
+    record_double = new OptionRecordDouble(
+        kGtluThresholdUString, "gtlu threshold partial pivoting tolerance u",
+        advanced, &gtlu_threshold_u, 1e-6, 0.1, 1.0);
+    records.push_back(record_double);
+
+    record_int = new OptionRecordInt(
+        kGtluMaxUpdatesString,
+        "Maximum product-form updates before gtlu refactorization", advanced,
+        &gtlu_max_updates, 1, 100, kHighsIInf);
+    records.push_back(record_int);
+
+    record_string = new OptionRecordString(
+        kGtluUpdateModeString,
+        "gtlu basis update mode: \"pf\" (product form) or \"refactor\"",
+        advanced, &gtlu_update_mode, "pf");
+    records.push_back(record_string);
 
     record_bool =
         new OptionRecordBool("output_flag", "Enables or disables solver output",

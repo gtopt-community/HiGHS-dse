@@ -207,6 +207,41 @@ bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
   return false;
 }
 
+bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
+                              const string& name, const string& value) {
+  if (value == kHighsLuBackendString || value == kGtluLuBackendString)
+    return true;
+  highsLogUser(report_log_options, HighsLogType::kError,
+               "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
+               name.c_str(),
+               joinOptionValues({kHighsLuBackendString, kGtluLuBackendString})
+                   .c_str());
+  return false;
+}
+
+bool optionGtluOrderingOk(const HighsLogOptions& report_log_options,
+                          const string& value) {
+  if (value == "natural" || value == "btf" || value == "btf_md" ||
+      value == "btf_amd")
+    return true;
+  highsLogUser(report_log_options, HighsLogType::kError,
+               "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
+               kGtluOrderingString.c_str(),
+               joinOptionValues({"natural", "btf", "btf_md", "btf_amd"})
+                   .c_str());
+  return false;
+}
+
+bool optionGtluUpdateModeOk(const HighsLogOptions& report_log_options,
+                            const string& value) {
+  if (value == "pf" || value == "refactor") return true;
+  highsLogUser(report_log_options, HighsLogType::kError,
+               "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
+               kGtluUpdateModeString.c_str(),
+               joinOptionValues({"pf", "refactor"}).c_str());
+  return false;
+}
+
 bool boolFromString(std::string value, bool& bool_value) {
   std::transform(value.begin(), value.end(), value.begin(),
                  [](unsigned char c) { return std::tolower(c); });
@@ -455,6 +490,19 @@ OptionStatus checkOptionValue(const HighsLogOptions& report_log_options,
       return OptionStatus::kIllegalValue;
   } else if (option.name == kHipoFactorString) {
     if (!optionHipoFactorOk(report_log_options, value))
+      return OptionStatus::kIllegalValue;
+  } else if (option.name == kSimplexLuBackendString) {
+    if (!optionSimplexLuBackendOk(report_log_options, option.name, value))
+      return OptionStatus::kIllegalValue;
+  } else if (option.name == kCrossoverLuBackendString) {
+    if (value != kHighsChooseString &&
+        !optionSimplexLuBackendOk(report_log_options, option.name, value))
+      return OptionStatus::kIllegalValue;
+  } else if (option.name == kGtluOrderingString) {
+    if (!optionGtluOrderingOk(report_log_options, value))
+      return OptionStatus::kIllegalValue;
+  } else if (option.name == kGtluUpdateModeString) {
+    if (!optionGtluUpdateModeOk(report_log_options, value))
       return OptionStatus::kIllegalValue;
   }
   return OptionStatus::kOk;

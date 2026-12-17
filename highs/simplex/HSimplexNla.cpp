@@ -14,6 +14,8 @@
 
 #include <stdio.h>
 
+#include <stdexcept>
+
 #include "../extern/pdqsort/pdqsort.h"
 #include "parallel/HighsParallel.h"
 #include "simplex/HSimplex.h"
@@ -31,13 +33,53 @@ void HSimplexNla::setup(const HighsLp* lp, HighsInt* basic_index,
   this->timer_ = timer;
   this->analysis_ = analysis;
   this->report_ = false;
-  this->factor_.setupGeneral(
-      this->lp_->num_col_, this->lp_->num_row_, this->lp_->num_row_,
-      factor_a_matrix->start_.data(), factor_a_matrix->index_.data(),
-      factor_a_matrix->value_.data(), this->basic_index_,
-      factor_pivot_threshold, this->options_->factor_pivot_tolerance,
-      this->options_->highs_debug_level, &(this->options_->log_options));
+  this->setupLuBackend();
+  if (this->lu_backend_) {
+    this->lu_backend_->setup(
+        this->lp_->num_col_, this->lp_->num_row_, this->lp_->num_row_,
+        factor_a_matrix->start_.data(), factor_a_matrix->index_.data(),
+        factor_a_matrix->value_.data(), this->basic_index_,
+        factor_pivot_threshold, this->options_->factor_pivot_tolerance,
+        &(this->options_->log_options));
+  } else {
+    this->factor_.setupGeneral(
+        this->lp_->num_col_, this->lp_->num_row_, this->lp_->num_row_,
+        factor_a_matrix->start_.data(), factor_a_matrix->index_.data(),
+        factor_a_matrix->value_.data(), this->basic_index_,
+        factor_pivot_threshold, this->options_->factor_pivot_tolerance,
+        this->options_->highs_debug_level, &(this->options_->log_options));
+  }
   assert(debugCheckData("After HSimplexNla::setup") == HighsDebugStatus::kOk);
+}
+
+void HSimplexNla::setupLuBackend() {
+  if (!options_) return;
+  HighsLuConfig config;
+  std::string error_message;
+  if (!resolveHighsLuConfig(*options_, /*for_crossover=*/false, config,
+                            error_message)) {
+    highsLogUser(options_->log_options, HighsLogType::kError, "%s\n",
+                 error_message.c_str());
+    throw std::runtime_error(error_message);
+  }
+  if (config.backend == HighsLuBackendType::kHighs) {
+    if (lu_backend_) backend_changed_ = true;
+    lu_backend_.reset();
+    return;
+  }
+  if (!lu_backend_ || lu_backend_->type() != config.backend) {
+    if (lu_backend_) backend_changed_ = true;
+    lu_backend_ = createHighsLuBackend(config, &options_->log_options);
+    highsLogUser(options_->log_options, HighsLogType::kInfo,
+                 "LU backend: %s\n", describeHighsLuBackend(config).c_str());
+    if (basic_index_ && lp_ && factor_.num_row == lp_->num_row_) {
+      lu_backend_->setup(
+          lp_->num_col_, lp_->num_row_, lp_->num_row_, factor_.getAstart(),
+          factor_.getAindex(), factor_.getAvalue(), basic_index_,
+          options_->factor_pivot_threshold, options_->factor_pivot_tolerance,
+          &options_->log_options);
+    }
+  }
 }
 
 void HSimplexNla::setLpAndScalePointers(const HighsLp* for_lp) {
@@ -49,7 +91,11 @@ void HSimplexNla::setLpAndScalePointers(const HighsLp* for_lp) {
 
 void HSimplexNla::setBasicIndexPointers(HighsInt* basic_index) {
   this->basic_index_ = basic_index;
-  this->factor_.basic_index = basic_index;
+  if (lu_backend_) {
+    lu_backend_->setBasicIndex(basic_index);
+  } else {
+    this->factor_.basic_index = basic_index;
+  }
 }
 
 void HSimplexNla::setPointers(const HighsLp* for_lp,
@@ -57,10 +103,28 @@ void HSimplexNla::setPointers(const HighsLp* for_lp,
                               HighsInt* basic_index,
                               const HighsOptions* options, HighsTimer* timer,
                               HighsSimplexAnalysis* analysis) {
-  this->setLpAndScalePointers(for_lp);
-  if (factor_a_matrix) factor_.setupMatrix(factor_a_matrix);
-  if (basic_index) basic_index_ = basic_index;
   if (options) options_ = options;
+  this->setLpAndScalePointers(for_lp);
+  this->setupLuBackend();
+  if (basic_index) setBasicIndexPointers(basic_index);
+  if (factor_a_matrix) {
+    if (lu_backend_) {
+      if (backend_changed_) {
+        lu_backend_->setup(
+            for_lp->num_col_, for_lp->num_row_, for_lp->num_row_,
+            factor_a_matrix->start_.data(), factor_a_matrix->index_.data(),
+            factor_a_matrix->value_.data(), basic_index_,
+            options_->factor_pivot_threshold,
+            options_->factor_pivot_tolerance, &options_->log_options);
+      } else {
+        lu_backend_->setupMatrix(factor_a_matrix->start_.data(),
+                                 factor_a_matrix->index_.data(),
+                                 factor_a_matrix->value_.data());
+      }
+    } else {
+      factor_.setupMatrix(factor_a_matrix);
+    }
+  }
   if (timer) timer_ = timer;
   if (analysis) analysis_ = analysis;
 }
@@ -74,6 +138,8 @@ void HSimplexNla::clear() {
   analysis_ = NULL;
   report_ = false;
   build_synthetic_tick_ = 0;
+  lu_backend_.reset();
+  backend_changed_ = false;
 }
 
 HighsInt HSimplexNla::invert() {
@@ -86,10 +152,16 @@ HighsInt HSimplexNla::invert() {
     factor_timer_clock_pointer =
         analysis_->getThreadFactorTimerClockPtr(thread_id);
   }
-  HighsInt rank_deficiency = factor_.build(factor_timer_clock_pointer);
-  // Must not have timed out
-  assert(rank_deficiency >= 0);
-  build_synthetic_tick_ = factor_.build_synthetic_tick;
+  HighsInt rank_deficiency;
+  if (lu_backend_) {
+    rank_deficiency = lu_backend_->build(factor_timer_clock_pointer);
+    build_synthetic_tick_ = lu_backend_->buildSyntheticTick();
+  } else {
+    rank_deficiency = factor_.build(factor_timer_clock_pointer);
+    // Must not have timed out
+    assert(rank_deficiency >= 0);
+    build_synthetic_tick_ = factor_.build_synthetic_tick;
+  }
   return rank_deficiency;
 }
 
@@ -110,19 +182,37 @@ void HSimplexNla::ftran(HVector& rhs, const double expected_density,
 void HSimplexNla::btranInScaledSpace(
     HVector& rhs, const double expected_density,
     HighsTimerClock* factor_timer_clock_pointer) const {
-  factor_.btranCall(rhs, expected_density, factor_timer_clock_pointer);
+  if (lu_backend_) {
+    lu_backend_->btran(rhs, expected_density, factor_timer_clock_pointer);
+  } else {
+    factor_.btranCall(rhs, expected_density, factor_timer_clock_pointer);
+  }
 }
 
 void HSimplexNla::ftranInScaledSpace(
     HVector& rhs, const double expected_density,
     HighsTimerClock* factor_timer_clock_pointer) const {
-  factor_.ftranCall(rhs, expected_density, factor_timer_clock_pointer);
+  if (lu_backend_) {
+    lu_backend_->ftran(rhs, expected_density, factor_timer_clock_pointer);
+  } else {
+    factor_.ftranCall(rhs, expected_density, factor_timer_clock_pointer);
+  }
 }
 
 void HSimplexNla::update(HVector* aq, HVector* ep, HighsInt* iRow,
                          HighsInt* hint) {
   reportPackValue("  pack: aq Bf ", aq);
   reportPackValue("  pack: ep Bf ", ep);
+  if (lu_backend_) {
+    if (scale_ != NULL) {
+      // transformForUpdate rescaled aq/ep for HFactor's FT layout; rebuild
+      // the pluggable backend directly from the scaled basis instead.
+      *hint = kRebuildReasonUpdateLimitReached;
+      return;
+    }
+    lu_backend_->update(aq, ep, iRow, hint);
+    return;
+  }
   factor_.refactor_info_.clear();
   if (!update_.valid_) {
     factor_.update(aq, ep, iRow, hint);
@@ -149,7 +239,7 @@ double HSimplexNla::rowEp2NormInScaledSpace(const HighsInt iRow,
     alt_row_ep.index[0] = iRow;
     alt_row_ep.array[iRow] = 1;
     alt_row_ep.packFlag = false;
-    factor_.btranCall(alt_row_ep, 0);
+    btranInScaledSpace(alt_row_ep, 0);
     alt_row_ep_2norm = alt_row_ep.norm2();
   }
   // Get the 2-norm of row_ep in the scaled space
@@ -239,7 +329,11 @@ double HSimplexNla::pivotInScaledSpace(const HVector* aq,
 }
 
 void HSimplexNla::setPivotThreshold(const double new_pivot_threshold) {
-  factor_.setPivotThreshold(new_pivot_threshold);
+  if (lu_backend_) {
+    lu_backend_->setPivotThreshold(new_pivot_threshold);
+  } else {
+    factor_.setPivotThreshold(new_pivot_threshold);
+  }
 }
 
 void HSimplexNla::applyBasisMatrixRowScale(HVector& rhs) const {
@@ -301,9 +395,12 @@ void HSimplexNla::addRows(const HighsLp* updated_lp, HighsInt* basic_index,
   // Set the pointers for the LP, scaling and basic variables. The
   // HFactor matrix isn't needed until reinversion has to be performed
   setLpAndScalePointers(updated_lp);
-  basic_index_ = basic_index;
-  factor_.basic_index = basic_index;
-  factor_.addRows(scaled_ar_matrix);
+  setBasicIndexPointers(basic_index);
+  if (lu_backend_) {
+    lu_backend_->addRows(scaled_ar_matrix);
+  } else {
+    factor_.addRows(scaled_ar_matrix);
+  }
 }
 
 bool HSimplexNla::sparseLoopStyle(const HighsInt count, const HighsInt dim,

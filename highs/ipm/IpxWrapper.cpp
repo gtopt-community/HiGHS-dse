@@ -16,6 +16,7 @@
 #include "HighsExternalApi.h"
 #include "lp_data/HighsOptions.h"
 #include "lp_data/HighsSolution.h"
+#include "simplex/HighsLuBackend.h"
 #include "util/stringutil.h"
 
 using std::min;
@@ -160,6 +161,20 @@ HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
   parameters.run_centring = options.run_centring ? 1 : 0;
   parameters.max_centring_steps = options.max_centring_steps;
   parameters.centring_ratio_tolerance = options.centring_ratio_tolerance;
+
+  {
+    HighsLuConfig lu_config;
+    std::string lu_error;
+    if (!resolveHighsLuConfig(options, /*for_crossover=*/true, lu_config,
+                              lu_error)) {
+      highsLogUser(options.log_options, HighsLogType::kError, "%s\n",
+                   lu_error.c_str());
+      return HighsStatus::kError;
+    }
+    parameters.lu_config = lu_config;
+    parameters.lu_backend =
+        lu_config.backend == HighsLuBackendType::kGtlu ? 1 : 0;
+  }
 
   // Set the internal IPX parameters
   lps.SetParameters(parameters);

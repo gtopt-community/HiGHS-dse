@@ -4,8 +4,12 @@
 #include <cmath>
 #include <tuple>
 
+#include "HConfig.h"
 #include "ipm/ipx/basiclu_kernel.h"
 #include "ipm/ipx/basiclu_wrapper.h"
+#ifdef HIGHS_WITH_GTLU
+#include "ipm/GtluLuUpdate.h"
+#endif
 #include "ipm/ipx/forrest_tomlin.h"
 #include "ipm/ipx/guess_basis.h"
 #include "ipm/ipx/power_method.h"
@@ -29,6 +33,29 @@ Basis::Basis(const Control& control, const Model& model)
     }
     lu_->pivottol(control_.lu_pivottol());
     SetToSlackBasis();
+}
+
+Int Basis::UseGtluLu(const bool refactor_now) {
+#ifdef HIGHS_WITH_GTLU
+    if (using_gtlu_) return 0;
+    lu_.reset(new GtluLuUpdate(control_, model_.rows()));
+    lu_->pivottol(control_.lu_config().threshold_u);
+    using_gtlu_ = true;
+    factorization_is_fresh_ = false;
+    return refactor_now ? Factorize() : 0;
+#else
+    (void)refactor_now;
+    return IPX_ERROR_not_implemented;
+#endif
+}
+
+const HighsLuDiagnostics& Basis::gtluDiagnostics() const {
+#ifdef HIGHS_WITH_GTLU
+    if (using_gtlu_)
+        return static_cast<const GtluLuUpdate*>(lu_.get())->diagnostics();
+#endif
+    static const HighsLuDiagnostics empty{};
+    return empty;
 }
 
 void Basis::FixNonbasicVariable(Int j) {

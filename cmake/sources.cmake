@@ -189,6 +189,7 @@ set(basiclu_headers
   ipm/basiclu/lu_list.h)
 
 set(ipx_sources
+  ipm/GtluLuUpdate.cpp
   ipm/ipx/basiclu_kernel.cc
   ipm/ipx/basiclu_wrapper.cc
   ipm/ipx/basis.cc
@@ -222,6 +223,7 @@ set(ipx_sources
   ipm/ipx/utils.cc)
 
 set(ipx_headers
+  ipm/GtluLuUpdate.h
   ipm/ipx/basiclu_kernel.h
   ipm/ipx/basiclu_wrapper.h
   ipm/ipx/basis.h
@@ -366,6 +368,7 @@ set(highs_sources
     lp_data/HighsInterface.cpp
     lp_data/HighsLp.cpp
     lp_data/HighsLpUtils.cpp
+    lp_data/HighsLuCApi.cpp
     lp_data/HighsModelUtils.cpp
     lp_data/HighsOptions.cpp
     lp_data/HighsRanging.cpp
@@ -456,6 +459,8 @@ set(highs_sources
     simplex/HEkkDualRow.cpp
     simplex/HEkkInterface.cpp
     simplex/HEkkPrimal.cpp
+    simplex/HighsGtluBackend.cpp
+    simplex/HighsLuBackend.cpp
     simplex/HighsSimplexAnalysis.cpp
     simplex/HSimplex.cpp
     simplex/HSimplexDebug.cpp
@@ -512,6 +517,7 @@ set(highs_headers
     lp_data/HighsLp.h
     lp_data/HighsLpSolverObject.h
     lp_data/HighsLpUtils.h
+    lp_data/HighsLuCApi.h
     lp_data/HighsMipSolverObject.h
     lp_data/HighsModelUtils.h
     lp_data/HighsOptions.h
@@ -619,6 +625,8 @@ set(highs_headers
     simplex/HEkkDualRHS.h
     simplex/HEkkDualRow.h
     simplex/HEkkPrimal.h
+    simplex/HighsGtluBackend.h
+    simplex/HighsLuBackend.h
     simplex/HighsSimplexAnalysis.h
     simplex/HSimplex.h
     simplex/HSimplexDebug.h
