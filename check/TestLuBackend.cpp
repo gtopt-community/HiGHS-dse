@@ -15,8 +15,10 @@ namespace {
 
 const bool kDevRun = false;
 
-// Builds an n x n CSC network/UC-like matrix whose diagonal is structurally
-// zero in natural order (anti-triangular coupling + cyclic links).
+// Builds a guaranteed-nonsingular n x n CSC matrix (cyclic permutation plus a
+// small off-diagonal coupling) whose diagonal is structurally zero in natural
+// order, so natural ordering faces a zero diagonal while BTF recovers the
+// permutation with minimal fill.
 void makeAdverseBasis(const HighsInt n, std::vector<HighsInt>& start,
                       std::vector<HighsInt>& index,
                       std::vector<double>& value) {
@@ -24,14 +26,18 @@ void makeAdverseBasis(const HighsInt n, std::vector<HighsInt>& start,
   index.clear();
   value.clear();
   for (HighsInt j = 0; j < n; j++) {
-    // Column j couples rows (j + 1) % n and (j + n/2) % n: no diagonal entry.
-    index.push_back((j + 1) % n);
-    value.push_back(1.0 + 0.01 * (j % 7));
-    index.push_back((j + n / 2) % n);
-    value.push_back(-0.5 - 0.02 * (j % 5));
-    if (j % 4 == 0) {
-      index.push_back(j);
-      value.push_back(0.25);
+    const HighsInt r1 = (j + 1) % n;
+    const HighsInt r2 = (j + n / 2) % n;
+    if (r1 < r2) {
+      index.push_back(r1);
+      value.push_back(1.0 + 0.01 * (j % 7));
+      index.push_back(r2);
+      value.push_back(-0.02 - 0.001 * (j % 5));
+    } else {
+      index.push_back(r2);
+      value.push_back(-0.02 - 0.001 * (j % 5));
+      index.push_back(r1);
+      value.push_back(1.0 + 0.01 * (j % 7));
     }
     start[j + 1] = static_cast<HighsInt>(index.size());
   }
@@ -71,7 +77,7 @@ HighsLp makeDegenerateMaxLp() {
   //        2 x0 + x1        + x3 <= 12
   //             x1 + 2 x2 + x3 <= 10 (degenerate vertex at optimum)
   //        x0, x1, x2, x3 >= 0
-  // Optimal objective = 32 (x0 = 2, x1 = 8, x2 = 0, x3 = 0).
+  // Optimal objective = 35 (x0 = 5, x1 = 0, x2 = 5, x3 = 0).
   HighsLp lp;
   lp.num_col_ = 4;
   lp.num_row_ = 3;
@@ -106,6 +112,8 @@ void checkKkt(const HighsLp& lp, const HighsSolution& sol,
       activity[lp.a_matrix_.index_[k]] += lp.a_matrix_.value_[k] * x;
     }
   }
+  // HiGHS dual convention (HighsSolution.cpp): reduced cost is
+  // (c_j - sum_i row_dual[i] * A_ij) * sense, >= 0 at LB and <= 0 at UB.
   for (HighsInt i = 0; i < m; i++) {
     REQUIRE(activity[i] >= lp.row_lower_[i] - tol);
     if (lp.row_upper_[i] < kHighsInf) REQUIRE(activity[i] <= lp.row_upper_[i] + tol);
@@ -115,27 +123,40 @@ void checkKkt(const HighsLp& lp, const HighsSolution& sol,
     } else if (activity[i] <= lp.row_lower_[i] + tol &&
                activity[i] >= lp.row_upper_[i] - tol) {
       REQUIRE(std::fabs(y) <= tol);
-    } else if (activity[i] <= lp.row_lower_[i] + tol) {
-      REQUIRE(sense * y >= -tol);
     } else {
-      REQUIRE(sense * y <= tol);
+      // HiGHS checks row_dual[i] * sense like a variable dual on activity Ax:
+      // >= 0 at row lower bound, <= 0 at row upper bound (HighsSolution.cpp).
+      const double yd = y * sense;
+      const bool at_row_lb = activity[i] <= lp.row_lower_[i] + tol;
+      const bool at_row_ub =
+          lp.row_upper_[i] < kHighsInf && activity[i] >= lp.row_upper_[i] - tol;
+      if (at_row_lb && at_row_ub) {
+        // Boxed row at a fixed point: sign unrestricted
+      } else if (at_row_lb) {
+        REQUIRE(yd >= -tol);
+      } else if (at_row_ub) {
+        REQUIRE(yd <= tol);
+      } else {
+        REQUIRE(std::fabs(yd) <= tol);
+      }
     }
   }
   for (HighsInt j = 0; j < n; j++) {
-    double red = sense * lp.col_cost_[j];
+    double red = lp.col_cost_[j];
     for (HighsInt k = lp.a_matrix_.start_[j]; k < lp.a_matrix_.start_[j + 1];
          k++) {
       red -= sol.row_dual[lp.a_matrix_.index_[k]] * lp.a_matrix_.value_[k];
     }
+    red *= sense;
     const double x = sol.col_value[j];
     const bool at_lb = x <= lp.col_lower_[j] + tol;
     const bool at_ub = lp.col_upper_[j] < kHighsInf && x >= lp.col_upper_[j] - tol;
     if (at_lb && at_ub) {
       // Fixed variable: reduced cost sign is unrestricted
     } else if (at_lb) {
-      REQUIRE(red <= tol);
-    } else if (at_ub) {
       REQUIRE(red >= -tol);
+    } else if (at_ub) {
+      REQUIRE(red <= tol);
     } else {
       REQUIRE(std::fabs(red) <= tol);
     }
@@ -207,8 +228,10 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
     HighsLuConfig config;
     config.backend = HighsLuBackendType::kGtlu;
     config.ordering = ordering;
+    INFO(std::string("ordering = ") + highsGtluOrderingName(ordering));
     HighsGtluBackend backend(config, nullptr);
-    std::vector<HighsInt> bi = basic_index;
+    std::vector<HighsInt> bi(n);
+    std::iota(bi.begin(), bi.end(), HighsInt{0});
     backend.setup(n, n, n, start.data(), index.data(), value.data(), bi.data(),
                   0.1, 1e-10, nullptr);
     REQUIRE(backend.build() == 0);
@@ -230,8 +253,26 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
     REQUIRE(rhs.count >= 1);
     std::vector<double> full_b(n, 0.0), full_x(n, 0.0);
     full_b[3] = 1.0;
-    for (HighsInt i = 0; i < n; i++) full_x[i] = rhs.array[i];
-    REQUIRE(solveResidual(n, start, index, value, full_x, full_b, false) < 1e-12);
+    // HVector FTRAN solves in basis-slot coordinates: unpermute by bi.
+    for (HighsInt i = 0; i < n; i++) full_x[bi[i]] = rhs.array[i];
+    // For b = e_3, measure the normwise backward error (componentwise berr
+    // hits the rounding floor on zero-RHS rows with tiny cancelling terms).
+    {
+      std::vector<double> ax(n, 0.0);
+      double norm_a = 0.0, norm_x = 0.0, res_max = 0.0;
+      for (HighsInt j = 0; j < n; j++) {
+        double cn = 0.0;
+        for (HighsInt k = start[j]; k < start[j + 1]; k++) {
+          ax[index[k]] += value[k] * full_x[j];
+          cn += std::fabs(value[k]);
+        }
+        norm_a = std::max(norm_a, cn);
+        norm_x = std::max(norm_x, std::fabs(full_x[j]));
+      }
+      for (HighsInt i = 0; i < n; i++)
+        res_max = std::max(res_max, std::fabs(full_b[i] - ax[i]));
+      REQUIRE(res_max / (norm_a * norm_x + 1.0) < 1e-14);
+    }
 
     // Product-form update: replace column 7 by 2*A[:,7] + 0.25*A[:,9]
     // (det scales by 2, so the new basis stays nonsingular) and verify
@@ -270,7 +311,10 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
     for (size_t k = 0; k < col7_idx.size(); k++)
       merged[k] = {col7_idx[k], col7_val[k]};
     std::sort(merged.begin(), merged.end(),
-              [](const auto& a, const auto& b) { return a.first < b.first; });
+              [](const std::pair<HighsInt, double>& a,
+                 const std::pair<HighsInt, double>& b) {
+                return a.first < b.first;
+              });
     for (size_t k = 0; k < merged.size();) {
       const HighsInt r = merged[k].first;
       double v = 0.0;
@@ -281,8 +325,10 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
       new_index.push_back(r);
       new_value.push_back(v);
     }
-    new_start[8] = static_cast<HighsInt>(new_index.size());
-    for (HighsInt j = 8; j < n; j++) new_start[j + 1] = start[j + 1];
+    const HighsInt delta = static_cast<HighsInt>(new_index.size()) - start[8];
+    new_index.insert(new_index.end(), index.begin() + start[8], index.end());
+    new_value.insert(new_value.end(), value.begin() + start[8], value.end());
+    for (HighsInt j = 7; j < n; j++) new_start[j + 1] = start[j + 1] + delta;
 
     x_gtlu = b;
     REQUIRE(backend.solveOriginal(false, x_gtlu.data()) == 0);
@@ -381,6 +427,7 @@ TEST_CASE("LuBackend-singular-basis-repair", "[highs_lu_backend]") {
   // Basis with duplicate structural columns (rank deficient) must be repaired
   // by both backends to reach the same optimum.
   HighsLp lp = makeDegenerateMaxLp();
+  double ref_obj = 0.0;
   for (const char* backend : {"highs", "gtlu"}) {
     if (std::string(backend) == "gtlu" &&
         !isHighsLuBackendCompiled(HighsLuBackendType::kGtlu)) {
@@ -403,7 +450,9 @@ TEST_CASE("LuBackend-singular-basis-repair", "[highs_lu_backend]") {
     REQUIRE(h.setBasis(singular_basis) == HighsStatus::kOk);
     REQUIRE(h.run() == HighsStatus::kOk);
     REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-    REQUIRE(std::fabs(h.getObjectiveValue() - 32.0) < 1e-9);
+    if (std::string(backend) == "highs") ref_obj = h.getObjectiveValue();
+    REQUIRE(std::fabs(ref_obj - 35.0) < 1e-9);
+    REQUIRE(std::fabs(h.getObjectiveValue() - ref_obj) < 1e-9);
     checkKkt(lp, h.getSolution());
     h.resetThreadScheduler(true);
   }
@@ -438,6 +487,7 @@ TEST_CASE("LuBackend-crossover", "[highs_lu_backend]") {
     }
     Highs h;
     h.setOptionValue("output_flag", kDevRun);
+    INFO(std::string("crossover backend = ") + backend);
     h.setOptionValue(kPresolveString, kHighsOffString);
     h.setOptionValue(kSolverString, kIpxString);
     h.setOptionValue("run_crossover", kHighsOnString);

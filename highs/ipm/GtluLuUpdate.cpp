@@ -37,12 +37,19 @@ Int GtluLuUpdate::_Factorize(const Int* Bbegin, const Int* Bend, const Int* Bi,
   (void)strict_abs_pivottol;
   need_fresh_ = false;
   have_ftran_ = false;
-  const Int nnz = dim_ > 0 ? Bend[dim_ - 1] : 0;
-  begin_.resize(dim_ + 1);
-  for (Int j = 0; j < dim_; j++) begin_[j] = Bbegin[j];
-  begin_[dim_] = nnz;
-  rowidx_.assign(Bi, Bi + nnz);
-  values_.assign(Bx, Bx + nnz);
+  // IPX passes 4-array notation (Bbegin[j], Bend[j]) indexing into the full
+  // model matrix [A | I], so gather the basis columns into a compact CSC.
+  begin_.assign(dim_ + 1, 0);
+  rowidx_.clear();
+  values_.clear();
+  for (Int j = 0; j < dim_; j++) {
+    for (Int k = Bbegin[j]; k < Bend[j]; k++) {
+      rowidx_.push_back(Bi[k]);
+      values_.push_back(Bx[k]);
+    }
+    begin_[j + 1] = static_cast<HighsInt>(rowidx_.size());
+  }
+  const Int nnz = static_cast<Int>(rowidx_.size());
   std::iota(basic_index_.begin(), basic_index_.end(), HighsInt{0});
 
   HighsLuConfig cfg = config_;

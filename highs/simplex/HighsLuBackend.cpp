@@ -10,7 +10,9 @@
  */
 #include "simplex/HighsLuBackend.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -297,7 +299,76 @@ HighsInt HighsNativeLuBackend::solveOriginal(const bool transpose, double* x) {
   return 0;
 }
 
-double HighsNativeLuBackend::condest() { return -1.0; }
+double HighsNativeLuBackend::condest() {
+  const HighsInt n = factor_->num_row;
+  if (n <= 0 || factor_->rank_deficiency > 0) return -1.0;
+  double norm_a = 0.0;
+  for (HighsInt j = 0; j < n; j++) {
+    const HighsInt v = factor_->basic_index[j];
+    double s = 0.0;
+    if (v >= factor_->num_col) {
+      s = 1.0;
+    } else {
+      for (HighsInt k = factor_->a_start[v]; k < factor_->a_start[v + 1]; k++)
+        s += std::fabs(factor_->a_value[k]);
+    }
+    norm_a = std::max(norm_a, s);
+  }
+
+  auto norm1 = [](const std::vector<double>& v) {
+    double s = 0.0;
+    for (const double x : v) s += std::fabs(x);
+    return s;
+  };
+  auto sign_of = [](const double x) { return x < 0.0 ? -1.0 : 1.0; };
+
+  std::vector<double> x(n, 1.0 / static_cast<double>(n));
+  std::vector<double> xi(n, 0.0), z(n, 0.0);
+  double est = 0.0;
+  if (solveOriginal(false, x.data()) == 0) {
+    est = norm1(x);
+    for (HighsInt i = 0; i < n; i++) xi[i] = z[i] = sign_of(x[i]);
+    if (n == 1) {
+      return norm_a * est;
+    }
+    if (solveOriginal(true, z.data()) == 0) {
+      HighsInt j = 0;
+      for (HighsInt i = 1; i < n; i++)
+        if (std::fabs(z[i]) > std::fabs(z[j])) j = i;
+      for (int k = 2; k <= 5; k++) {
+        std::fill(x.begin(), x.end(), 0.0);
+        x[j] = 1.0;
+        if (solveOriginal(false, x.data()) != 0) break;
+        const double e = norm1(x);
+        bool same_signs = true;
+        for (HighsInt i = 0; i < n; i++)
+          same_signs = same_signs && sign_of(x[i]) == xi[i];
+        if (same_signs || !(e > est)) {
+          est = std::max(est, e);
+          break;
+        }
+        est = e;
+        for (HighsInt i = 0; i < n; i++) xi[i] = z[i] = sign_of(x[i]);
+        if (solveOriginal(true, z.data()) != 0) break;
+        const HighsInt jlast = j;
+        j = 0;
+        for (HighsInt i = 1; i < n; i++)
+          if (std::fabs(z[i]) > std::fabs(z[j])) j = i;
+        if (std::fabs(z[jlast]) == std::fabs(z[j])) break;
+      }
+    }
+  }
+  for (HighsInt i = 0; i < n; i++) {
+    const double sgn = (i % 2 == 0) ? 1.0 : -1.0;
+    x[i] = sgn * (1.0 + static_cast<double>(i) /
+                             static_cast<double>(std::max(n - 1, HighsInt{1})));
+  }
+  if (solveOriginal(false, x.data()) == 0) {
+    est = std::max(est, 2.0 * norm1(x) / (3.0 * static_cast<double>(n)));
+  }
+  diagnostics_.last_condest = norm_a * est;
+  return diagnostics_.last_condest;
+}
 
 bool HighsNativeLuBackend::setPivotThreshold(
     const double new_pivot_threshold) {

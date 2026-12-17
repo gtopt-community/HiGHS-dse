@@ -421,27 +421,43 @@ struct HighsGtluBackend::Impl {
     if (!transpose) {
       // B_k x = B_0 E_1 ... E_k x: apply E_k first, then E_{k-1}, ..., E_1,
       // then multiply by B_0.
-      for (HighsInt i = 0; i < num_row_; i++) out[i] = x[i];
+      for (HighsInt i = 0; i < num_row_; i++)
+        out[i] = absolute ? std::fabs(x[i]) : x[i];
       for (size_t j = etas_.size(); j-- > 0;) {
         const EtaUpdate& e = etas_[j];
         const HighsInt pivot = e.pivot;
+        const double pv = absolute ? std::fabs(e.pivot_value) : e.pivot_value;
         const double xp = out[pivot];
-        out[pivot] = e.pivot_value * xp;
+        out[pivot] = pv * xp;
         const size_t m = e.index.size();
-        for (size_t k = 0; k < m; k++) out[e.index[k]] += e.value[k] * xp;
+        for (size_t k = 0; k < m; k++) {
+          const double ev = absolute ? std::fabs(e.value[k]) : e.value[k];
+          out[e.index[k]] += ev * xp;
+        }
       }
       mul_work_.resize(num_row_);
       gtlu::multiply(p, v, std::span<const double>(out, num_row_),
                      std::span<double>(mul_work_.data(), num_row_), false);
       std::copy_n(mul_work_.data(), num_row_, out);
     } else {
-      gtlu::multiply(p, v, std::span<const double>(x, num_row_),
-                     std::span<double>(out, num_row_), true);
+      if (absolute) {
+        mul_work_.resize(num_row_);
+        for (HighsInt i = 0; i < num_row_; i++) mul_work_[i] = std::fabs(x[i]);
+        gtlu::multiply(p, v, std::span<const double>(mul_work_.data(), num_row_),
+                       std::span<double>(out, num_row_), true);
+      } else {
+        gtlu::multiply(p, v, std::span<const double>(x, num_row_),
+                       std::span<double>(out, num_row_), true);
+      }
       for (const EtaUpdate& e : etas_) {
         const HighsInt pivot = e.pivot;
-        double s = e.pivot_value * out[pivot];
+        const double pv = absolute ? std::fabs(e.pivot_value) : e.pivot_value;
+        double s = pv * out[pivot];
         const size_t m = e.index.size();
-        for (size_t k = 0; k < m; k++) s += e.value[k] * out[e.index[k]];
+        for (size_t k = 0; k < m; k++) {
+          const double ev = absolute ? std::fabs(e.value[k]) : e.value[k];
+          s += ev * out[e.index[k]];
+        }
         out[pivot] = s;
       }
     }
@@ -789,7 +805,26 @@ void HighsGtluBackend::update(HVector* aq, HVector* ep, HighsInt* iRow,
 }
 
 HighsInt HighsGtluBackend::solveOriginal(const bool transpose, double* x) {
-  return impl_->solveDenseRefined(transpose, x) ? 0 : -1;
+  const HighsInt n = impl_->num_row_;
+  if (n <= 0) return 0;
+  std::vector<double> work(x, x + n);
+  if (transpose) {
+    for (HighsInt i = 0; i < n; i++) {
+      const HighsInt v = impl_->basic_index_[i];
+      if (v < 0 || v >= n) return -1;
+      work[i] = x[v];
+    }
+    if (!impl_->solveDenseRefined(/*transpose=*/true, work.data())) return -1;
+    for (HighsInt i = 0; i < n; i++) x[i] = work[i];
+  } else {
+    if (!impl_->solveDenseRefined(/*transpose=*/false, work.data())) return -1;
+    for (HighsInt i = 0; i < n; i++) {
+      const HighsInt v = impl_->basic_index_[i];
+      if (v < 0 || v >= n) return -1;
+      x[v] = work[i];
+    }
+  }
+  return 0;
 }
 
 double HighsGtluBackend::condest() {
