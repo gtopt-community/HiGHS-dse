@@ -1629,6 +1629,12 @@ HighsStatus HEkk::initialiseSimplexLpBasisAndFactor(
 
   if (!status_.has_invert) {
     const HighsInt rank_deficiency = computeFactor();
+    if (rank_deficiency < 0) {
+      highsLogUser(options_->log_options, HighsLogType::kError,
+                   "HEkk::initialiseSimplexLpBasisAndFactor: LU backend "
+                   "factorization failed\n");
+      return HighsStatus::kError;
+    }
     if (rank_deficiency) {
       // Basis is rank deficient
       highsLogDev(

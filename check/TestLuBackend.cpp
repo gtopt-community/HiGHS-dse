@@ -96,6 +96,37 @@ HighsLp makeDegenerateMaxLp() {
   return lp;
 }
 
+// LP over the adverse zero-diagonal cyclic matrix: min c^T x s.t. B x = B*1,
+// 0 <= x <= 2, forcing Phase 1 and pivots among columns in adverse order.
+HighsLp makeAdverseNetworkLp(const HighsInt n = 48) {
+  std::vector<HighsInt> start, index;
+  std::vector<double> value;
+  makeAdverseBasis(n, start, index, value);
+  HighsLp lp;
+  lp.num_col_ = n;
+  lp.num_row_ = n;
+  lp.sense_ = ObjSense::kMinimize;
+  lp.col_cost_.resize(n);
+  lp.col_lower_.assign(n, 0.0);
+  lp.col_upper_.assign(n, 2.0);
+  lp.row_lower_.assign(n, 0.0);
+  lp.row_upper_.assign(n, 0.0);
+  for (HighsInt j = 0; j < n; j++) {
+    lp.col_cost_[j] = j < 8 ? -1.0 - 0.1 * j : 0.5 + 0.01 * j;
+    for (HighsInt k = start[j]; k < start[j + 1]; k++) {
+      lp.row_lower_[index[k]] += value[k];
+      lp.row_upper_[index[k]] += value[k];
+    }
+  }
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.num_col_ = n;
+  lp.a_matrix_.num_row_ = n;
+  lp.a_matrix_.start_ = start;
+  lp.a_matrix_.index_ = index;
+  lp.a_matrix_.value_ = value;
+  return lp;
+}
+
 void checkKkt(const HighsLp& lp, const HighsSolution& sol,
               const double tol = 1e-7) {
   const HighsInt n = lp.num_col_;
@@ -179,6 +210,7 @@ void compareBackendsOnLp(const HighsLp& lp, const std::string& presolve,
   const HighsSolution ref_sol = ref.getSolution();
   checkKkt(lp, ref_sol);
 
+#ifdef HIGHS_WITH_GTLU
   for (const char* update_mode : {"pf", "refactor"}) {
     Highs test;
     test.setOptionValue("output_flag", kDevRun);
@@ -197,6 +229,7 @@ void compareBackendsOnLp(const HighsLp& lp, const std::string& presolve,
     REQUIRE(basis.valid);
     test.resetThreadScheduler(true);
   }
+#endif
   ref.resetThreadScheduler(true);
 }
 
@@ -406,6 +439,25 @@ TEST_CASE("LuBackend-lp-equivalence", "[highs_lu_backend]") {
       }
     }
   }
+
+  const HighsLp adv_lp = makeAdverseNetworkLp();
+  compareBackendsOnLp(adv_lp, kHighsOffString, kSimplexStrategyDual, 1);
+  compareBackendsOnLp(adv_lp, kHighsOnString, kSimplexStrategyPrimal, 2);
+#ifdef HIGHS_WITH_GTLU
+  {
+    Highs nat;
+    nat.setOptionValue("output_flag", kDevRun);
+    nat.setOptionValue(kPresolveString, kHighsOffString);
+    nat.setOptionValue("simplex_strategy", kSimplexStrategyDual);
+    nat.setOptionValue("simplex_lu_backend", "gtlu");
+    nat.setOptionValue("gtlu_ordering", "natural");
+    REQUIRE(nat.passModel(adv_lp) == HighsStatus::kOk);
+    REQUIRE(nat.run() == HighsStatus::kOk);
+    REQUIRE(nat.getModelStatus() == HighsModelStatus::kOptimal);
+    checkKkt(adv_lp, nat.getSolution());
+    nat.resetThreadScheduler(true);
+  }
+#endif
 
   for (const std::string model : {"adlittle", "avgas", "shell"}) {
     HighsLp lp;
