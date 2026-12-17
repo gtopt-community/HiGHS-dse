@@ -51,6 +51,10 @@ HighsStatus callCrossover(const HighsOptions& options, const HighsLp& lp,
   parameters.time_limit = options.time_limit;
   parameters.pfeasibility_tol = options.primal_feasibility_tolerance;
   parameters.dfeasibility_tol = options.dual_feasibility_tolerance;
+  if (options.kkt_tolerance != kDefaultKktTolerance) {
+    parameters.pfeasibility_tol = options.kkt_tolerance;
+    parameters.dfeasibility_tol = options.kkt_tolerance;
+  }
 
   ipx::LpSolver lps;
   lps.SetParameters(parameters);
