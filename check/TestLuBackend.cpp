@@ -576,6 +576,45 @@ TEST_CASE("LuBackend-lp-equivalence", "[highs_lu_backend]") {
   }
 }
 
+TEST_CASE("LuBackend-gtlu-density-modes", "[highs_lu_backend]") {
+  // gtlu_density_mode only changes how BasisLu predicts the density of a
+  // solve (shared average / HiGHS expected density / one average per kind
+  // of solve): the hypersparse and dense paths give the same vectors, so
+  // every mode must reach the HFactor optimum
+  for (const std::string model : {"adlittle", "avgas", "shell"}) {
+    const std::string path =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    Highs ref;
+    ref.setOptionValue("output_flag", kDevRun);
+    ref.setOptionValue("simplex_lu_backend", "highs");
+    REQUIRE(ref.readModel(path) == HighsStatus::kOk);
+    REQUIRE(ref.run() == HighsStatus::kOk);
+    REQUIRE(ref.getModelStatus() == HighsModelStatus::kOptimal);
+    const double ref_obj = ref.getObjectiveValue();
+#ifdef HIGHS_WITH_GTLU
+    for (const HighsInt mode : {0, 1, 2}) {
+      Highs test;
+      test.setOptionValue("output_flag", kDevRun);
+      test.setOptionValue("simplex_lu_backend", "gtlu_basis");
+      REQUIRE(test.setOptionValue("gtlu_density_mode", mode) ==
+              HighsStatus::kOk);
+      REQUIRE(test.readModel(path) == HighsStatus::kOk);
+      REQUIRE(test.run() == HighsStatus::kOk);
+      REQUIRE(test.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(std::fabs(test.getObjectiveValue() - ref_obj) <=
+              1e-9 * (1.0 + std::fabs(ref_obj)));
+      checkKkt(test.getLp(), test.getSolution());
+      test.resetThreadScheduler(true);
+    }
+    Highs bad;
+    bad.setOptionValue("output_flag", false);
+    REQUIRE(bad.setOptionValue("gtlu_density_mode", 3) ==
+            HighsStatus::kError);
+#endif
+    ref.resetThreadScheduler(true);
+  }
+}
+
 TEST_CASE("LuBackend-singular-basis-repair", "[highs_lu_backend]") {
   // Basis with duplicate structural columns (rank deficient) must be repaired
   // by both backends to reach the same optimum.

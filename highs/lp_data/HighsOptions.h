@@ -354,6 +354,7 @@ const string kGtluMaxUpdatesString = "gtlu_max_updates";
 const string kGtluUpdateModeString = "gtlu_update_mode";
 const string kGtluReinvertTickScaleString = "gtlu_reinvert_tick_scale";
 const string kGtluReusePivotsString = "gtlu_reuse_pivots";
+const string kGtluDensityModeString = "gtlu_density_mode";
 const string kHighsLuBackendString = "highs";
 const string kGtluLuBackendString = "gtlu";
 const string kGtluBasisLuBackendString = "gtlu_basis";
@@ -412,6 +413,7 @@ struct HighsOptionsStruct {
   std::string gtlu_update_mode;
   double gtlu_reinvert_tick_scale;
   bool gtlu_reuse_pivots;
+  HighsInt gtlu_density_mode;
 
   std::string log_file;
   // Three bools are deprecated: remove in V2.0
@@ -632,6 +634,7 @@ struct HighsOptionsStruct {
         gtlu_update_mode(""),
         gtlu_reinvert_tick_scale(0.0),
         gtlu_reuse_pivots(false),
+        gtlu_density_mode(0),
         log_file(""),
         write_model_to_file(false),
         write_presolved_model_to_file(false),
@@ -1123,6 +1126,16 @@ class HighsOptions : public HighsOptionsStruct {
         "Markowitz + BTF factorization",
         advanced, &gtlu_reuse_pivots, false);
     records.push_back(record_bool);
+
+    record_int = new OptionRecordInt(
+        kGtluDensityModeString,
+        "gtlu_basis: density prediction of the hypersparse / dense switch: "
+        "0 => one running average shared by every solve; 1 => the "
+        "simplex's per-operation expected density (as HFactor); 2 => one "
+        "running average per kind of solve (BTRAN, entering-column FTRAN, "
+        "other FTRANs)",
+        advanced, &gtlu_density_mode, 0, 0, 2);
+    records.push_back(record_int);
 
     record_bool =
         new OptionRecordBool("output_flag", "Enables or disables solver output",

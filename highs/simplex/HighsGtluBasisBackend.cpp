@@ -344,7 +344,8 @@ struct HighsGtluBasisBackend::Impl {
     }
   }
 
-  void solveHVector(HVector& rhs, const bool transpose) const {
+  void solveHVector(HVector& rhs, const bool transpose,
+                    const double expected_density = -1.0) const {
     const HighsInt n = num_row_;
     if (n <= 0) {
       rhs.count = 0;
@@ -378,10 +379,20 @@ struct HighsGtluBasisBackend::Impl {
     }
     gtlu::SparseVec sv;
     adoptHVector(rhs, sv);
+    // HEkk solves several kinds of right-hand side (row_ep, col_aq,
+    // row_DSE, col_BFRT) of very different densities; one running
+    // average inside BasisLu mixes the sparse entering-column FTRANs
+    // with the dense DSE ones (gtlu_density_mode)
+    gtlu::SolveHint hint;
+    if (config_.density_mode == 1) {
+      hint.expected_density = expected_density;
+    } else if (config_.density_mode == 2) {
+      hint.stream = transpose ? 1 : (entering ? 2 : 3);
+    }
     if (transpose) {
-      basis_lu_.btran(sv);
+      basis_lu_.btran(sv, hint);
     } else {
-      basis_lu_.ftran(sv, /*save_spike=*/entering);
+      basis_lu_.ftran(sv, /*save_spike=*/entering, hint);
     }
     releaseHVector(sv, rhs);
     // BasisLu lists exactly the entries above its drop tolerance
@@ -725,14 +736,14 @@ HighsInt HighsGtluBasisBackend::build(HighsTimerClock*) {
   return impl_->build();
 }
 
-void HighsGtluBasisBackend::ftran(HVector& rhs, const double,
+void HighsGtluBasisBackend::ftran(HVector& rhs, const double expected_density,
                                   HighsTimerClock*) const {
-  impl_->solveHVector(rhs, /*transpose=*/false);
+  impl_->solveHVector(rhs, /*transpose=*/false, expected_density);
 }
 
-void HighsGtluBasisBackend::btran(HVector& rhs, const double,
+void HighsGtluBasisBackend::btran(HVector& rhs, const double expected_density,
                                   HighsTimerClock*) const {
-  impl_->solveHVector(rhs, /*transpose=*/true);
+  impl_->solveHVector(rhs, /*transpose=*/true, expected_density);
 }
 
 void HighsGtluBasisBackend::ftran(std::vector<double>& rhs) {

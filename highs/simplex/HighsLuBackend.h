@@ -57,6 +57,7 @@ struct HighsLuConfig {
   HighsInt max_updates = 100;
   double reinvert_tick_scale = 8.0;
   bool reuse_pivots = false;
+  HighsInt density_mode = 0;
 };
 
 struct HighsLuDiagnostics {
