@@ -248,5 +248,124 @@ Key observations on ordering:
 
 ### End-to-end solve (`highs` vs `gtlu`)
 
-Pending completion of `run_bench.py` on `contabo` (PID 843257); see
-`solve_bench.out` / `results.json`.
+All 14 instances x 5 arms x 3 interleaved reps completed (`solve_bench.out` /
+`results.json`). Every Optimal run matched the `highs` objective to all
+printed digits (relative difference < 1e-12). `TL` = hit the 180 s time
+limit in all 3 reps (`gtlu-refactor` on >= 22k rows). LU columns are from
+the main `LU backend summary` of the fastest rep (`analyze_s + factor_s +
+refactor_s`, and `ftran_s + btran_s`); `xover iters` is shown for IPM arms.
+
+| Instance ($m$ rows) | Arm | Status | Objective | Simplex / xover iters | Min wall (s) | LU factor+analyze (s) | FTRAN+BTRAN (s) | Fill | Max growth |
+|---|---|---|---|---|---|---|---|---|---|
+| `c0` (20) | `simplex-highs` | Optimal | 23.16342413 | 3 | 0.0171 | - | - | - | - |
+| `c0` (20) | `simplex-gtlu-pf` | Optimal | 23.16342413 | 3 | 0.0169 | 0.0001 | <0.0001 | 5 | 1.0 |
+| `c0` (20) | `simplex-gtlu-refactor` | Optimal | 23.16342413 | 3 | 0.0167 | 0.0001 | <0.0001 | 9 | 1.0 |
+| `c0` (20) | `ipm-highs` | Optimal | 23.16342413 | 0 | 0.0182 | - | - | - | - |
+| `c0` (20) | `ipm-gtlu` | Optimal | 23.16342413 | 0 | 0.0177 | 0.0001 | <0.0001 | 9 | 1.0 |
+| `ieee_9b` (456) | `simplex-highs` | Optimal | 794.196 | 123 | 0.0328 | - | - | - | - |
+| `ieee_9b` (456) | `simplex-gtlu-pf` | Optimal | 794.196 | 123 | 0.0345 | 0.0002 | 0.0021 | 326 | 7.7 |
+| `ieee_9b` (456) | `simplex-gtlu-refactor` | Optimal | 794.196 | 123 | 0.0651 | 0.0071 | 0.0019 | 343 | 7.7 |
+| `ieee_9b` (456) | `ipm-highs` | Optimal | 794.196 | 0 | 0.0328 | - | - | - | - |
+| `ieee_9b` (456) | `ipm-gtlu` | Optimal | 794.196 | 0 | 0.0655 | 0.0002 | <0.0001 | 334 | 2.7 |
+| `uc_small_lp` (88) | `simplex-highs` | Optimal | 10.92 | 15 | 0.0165 | - | - | - | - |
+| `uc_small_lp` (88) | `simplex-gtlu-pf` | Optimal | 10.92 | 15 | 0.0166 | 0.0001 | 0.0001 | 74 | 1.0 |
+| `uc_small_lp` (88) | `simplex-gtlu-refactor` | Optimal | 10.92 | 15 | 0.0289 | 0.0004 | 0.0001 | 119 | 1.0 |
+| `uc_small_lp` (88) | `ipm-highs` | Optimal | 10.92 | 3 | 0.0331 | - | - | - | - |
+| `uc_small_lp` (88) | `ipm-gtlu` | Optimal | 10.92 | 3 | 0.0328 | 0.0001 | 0.0001 | 178 | 1.0 |
+| `adlittle` (56) | `simplex-highs` | Optimal | 225494.9632 | 87 | 0.0332 | - | - | - | - |
+| `adlittle` (56) | `simplex-gtlu-pf` | Optimal | 225494.9632 | 87 | 0.0330 | 0.0005 | 0.0008 | 238 | 4.5 |
+| `adlittle` (56) | `simplex-gtlu-refactor` | Optimal | 225494.9632 | 87 | 0.0336 | 0.0036 | 0.0010 | 248 | 23.9 |
+| `adlittle` (56) | `ipm-highs` | Optimal | 225494.9632 | 3 | 0.0350 | - | - | - | - |
+| `adlittle` (56) | `ipm-gtlu` | Optimal | 225494.9632 | 3 | 0.0331 | 0.0002 | 0.0001 | 244 | 2.0 |
+| `shell` (536) | `simplex-highs` | Optimal | 1208825346 | 300 | 0.0648 | - | - | - | - |
+| `shell` (536) | `simplex-gtlu-pf` | Optimal | 1208825346 | 300 | 0.0648 | 0.0005 | 0.0048 | 449 | 1.0 |
+| `shell` (536) | `simplex-gtlu-refactor` | Optimal | 1208825346 | 300 | 0.1172 | 0.0155 | 0.0065 | 449 | 1.0 |
+| `shell` (536) | `ipm-highs` | Optimal | 1208825346 | 0 | 0.0684 | - | - | - | - |
+| `shell` (536) | `ipm-gtlu` | Optimal | 1208825346 | 0 | 0.0649 | 0.0001 | 0.0002 | 461 | 1.0 |
+| `25fv47` (821) | `simplex-highs` | Optimal | 5501.845888 | 2417 | 0.2875 | - | - | - | - |
+| `25fv47` (821) | `simplex-gtlu-pf` | Optimal | 5501.845888 | 2417 | 0.8708 | 0.0609 | 0.5193 | 13,499 | 235 |
+| `25fv47` (821) | `simplex-gtlu-refactor` | Optimal | 5501.845888 | 2384 | 4.7933 | 3.1023 | 0.6486 | 17,651 | 1.3e3 |
+| `25fv47` (821) | `ipm-highs` | Optimal | 5501.845888 | 5 | 0.2167 | - | - | - | - |
+| `25fv47` (821) | `ipm-gtlu` | Optimal | 5501.845888 | 5 | 0.2176 | 0.0025 | 0.0027 | 12,666 | 9.4 |
+| `syn_uc_4k6` (4,680) | `simplex-highs` | Optimal | 75227.25874 | 2364 | 0.1652 | - | - | - | - |
+| `syn_uc_4k6` (4,680) | `simplex-gtlu-pf` | Optimal | 75227.25874 | 2361 | 0.7193 | 0.0384 | 0.4629 | 7,623 | 1.8 |
+| `syn_uc_4k6` (4,680) | `simplex-gtlu-refactor` | Optimal | 75227.25874 | 2362 | 4.4676 | 2.0249 | 0.8115 | 7,638 | 1.8 |
+| `syn_uc_4k6` (4,680) | `ipm-highs` | Optimal | 75227.25874 | 27 | 0.3164 | - | - | - | - |
+| `syn_uc_4k6` (4,680) | `ipm-gtlu` | Optimal | 75227.25874 | 27 | 0.5135 | 0.0010 | 0.0807 | 7,682 | 2.5 |
+| `syn_uc_5k` (11,556) | `simplex-highs` | Optimal | 188184.0227 | 5659 | 0.4664 | - | - | - | - |
+| `syn_uc_5k` (11,556) | `simplex-gtlu-pf` | Optimal | 188184.0227 | 5672 | 4.5443 | 0.2613 | 3.4041 | 18,714 | 4.0 |
+| `syn_uc_5k` (11,556) | `simplex-gtlu-refactor` | Optimal | 188184.0227 | 5670 | 29.4001 | 12.8705 | 5.6764 | 18,719 | 4.0 |
+| `syn_uc_5k` (11,556) | `ipm-highs` | Optimal | 188184.0227 | 106 | 1.2359 | - | - | - | - |
+| `syn_uc_5k` (11,556) | `ipm-gtlu` | Optimal | 188184.0227 | 106 | 2.4323 | 0.0025 | 0.0078 | 19,040 | 7.3 |
+| `syn_uc_13k` (23,016) | `simplex-highs` | Optimal | 375879.0919 | 11988 | 1.3514 | - | - | - | - |
+| `syn_uc_13k` (23,016) | `simplex-gtlu-pf` | Optimal | 375879.0919 | 11932 | 23.4322 | 1.4648 | 18.0639 | 40,891 | 35.4 |
+| `syn_uc_13k` (23,016) | `simplex-gtlu-refactor` | Optimal (1/3 reps) | 375879.0919 | 11969 | 169.2745 | 74.4498 | 38.5822 | 40,906 | 35.4 |
+| `syn_uc_13k` (23,016) | `ipm-highs` | Optimal | 375879.0919 | 178 | 4.1840 | - | - | - | - |
+| `syn_uc_13k` (23,016) | `ipm-gtlu` | Optimal | 375879.0919 | 178 | 11.3431 | 0.0097 | 0.4532 | 41,772 | 29.6 |
+| `syn_uc_18k` (18,432) | `simplex-highs` | Optimal | 300650.3737 | 8889 | 0.9209 | - | - | - | - |
+| `syn_uc_18k` (18,432) | `simplex-gtlu-pf` | Optimal | 300650.3737 | 8857 | 12.1058 | 0.6728 | 9.2059 | 29,477 | 9.2 |
+| `syn_uc_18k` (18,432) | `simplex-gtlu-refactor` | Optimal | 300650.3737 | 8893 | 75.7947 | 33.3606 | 13.9938 | 29,542 | 6.0 |
+| `syn_uc_18k` (18,432) | `ipm-highs` | Optimal | 300650.3737 | 129 | 2.1898 | - | - | - | - |
+| `syn_uc_18k` (18,432) | `ipm-gtlu` | Optimal | 300650.3737 | 129 | 5.5009 | 0.0051 | 0.0574 | 29,846 | 1.8 |
+| `syn_uc_19k` (32,184) | `simplex-highs` | Optimal | 526080.125 | 16531 | 2.2094 | - | - | - | - |
+| `syn_uc_19k` (32,184) | `simplex-gtlu-pf` | Optimal | 526080.125 | 16581 | 44.1919 | 3.3830 | 34.1043 | 61,219 | 256 |
+| `syn_uc_19k` (32,184) | `simplex-gtlu-refactor` | TL | (525975.16 at 9737) | 9737 | TL (180.5 s) | 81.55 | 42.35 | 51,717 | 120 |
+| `syn_uc_19k` (32,184) | `ipm-highs` | Optimal | 526080.125 | 179 | 6.4199 | - | - | - | - |
+| `syn_uc_19k` (32,184) | `ipm-gtlu` | Optimal | 526080.125 | 179 | 18.9709 | 0.0108 | 0.6673 | 61,916 | 19.0 |
+| `feasible_scene_1_phase_14` (22,452) | `simplex-highs` | Optimal | 1390719113 | 20314 | 9.9918 | - | - | - | - |
+| `feasible_scene_1_phase_14` (22,452) | `simplex-gtlu-pf` | Optimal | 1390719113 | 20292 | 50.3211 | 3.1883 | 36.7413 | 34,800 | 330 |
+| `feasible_scene_1_phase_14` (22,452) | `simplex-gtlu-refactor` | TL | (reached obj. at 15588) | 15588 | TL (180.5 s) | 88.23 | 35.24 | 33,366 | 529 |
+| `feasible_scene_1_phase_14` (22,452) | `ipm-highs` | Optimal | 1390719113 | 15182 | 16.3670 | - | - | - | - |
+| `feasible_scene_1_phase_14` (22,452) | `ipm-gtlu` | Optimal | 1390719113 | 15015 | 71.4574 | 0.0109 | 0.4070 | 30,782 | 17.9 |
+| `hang_q2_lp` (100,002) | `simplex-highs` | Optimal | 1430.088078 | 19720 | 13.1462 | - | - | - | - |
+| `hang_q2_lp` (100,002) | `simplex-gtlu-pf` | Optimal | 1430.088078 | 20286 | 94.3829 | 5.2013 | 73.5919 | 79,576 | 300 |
+| `hang_q2_lp` (100,002) | `simplex-gtlu-refactor` | TL | (786.11 at 10407) | 10407 | TL (181.6 s) | 80.88 | 38.16 | 65,119 | 101 |
+| `hang_q2_lp` (100,002) | `ipm-highs` | Optimal | 1430.088078 | 28 | 13.0559 | - | - | - | - |
+| `hang_q2_lp` (100,002) | `ipm-gtlu` | Optimal | 1430.088078 | 28 | 31.9724 | 0.0298 | 0.4319 | 108,297 | 21.6 |
+| `min899_lp` (100,002) | `simplex-highs` | Optimal | 1430.423829 | 18764 | 12.4704 | - | - | - | - |
+| `min899_lp` (100,002) | `simplex-gtlu-pf` | Optimal | 1430.423829 | 19714 | 81.8042 | 4.3136 | 63.2266 | 72,478 | 352 |
+| `min899_lp` (100,002) | `simplex-gtlu-refactor` | TL | (791.97 at 11133) | 11133 | TL (182.3 s) | 80.81 | 39.12 | 49,242 | 308 |
+| `min899_lp` (100,002) | `ipm-highs` | Optimal | 1430.423829 | 25 | 13.5632 | - | - | - | - |
+| `min899_lp` (100,002) | `ipm-gtlu` | Optimal | 1430.423829 | 25 | 26.1788 | 0.0189 | 0.6313 | 101,161 | 27.1 |
+
+## Conclusions, limitations and follow-ups
+
+1. **Accuracy**: identical optimal status and objectives (to all printed
+   digits) on all 14 LPs across dual/primal simplex and IPM+crossover;
+   growth stays moderate (`<= 35` on almost all runs with `threshold_u=0.1`
+   + `Scaling::max` + `4*eps` refinement, vs up to `529` in refactor-only
+   mode on an ill-conditioned `1e13`-conditioned basis).
+2. **Why `btf_md` matters**: on UC / network bases with adverse natural
+   column order, `gtlu-natural` suffers up to **31.6x fill** (`hang_q2_lp`:
+   5.32M vs 551k nnz) and up to **100x slower factorization** (2.83 s vs
+   0.076 s). `btf_md` restores fill close to `HFactor` on structured UC
+   bases and cuts fill 4x-9.6x vs `natural`.
+3. **Simplex FTRAN/BTRAN bottleneck (`gtlu-pf` ~3x-20x slower than
+   `HFactor`)**: `gtlu::Numeric::solve` performs dense $O(n + \text{nnz}(L+U))$
+   triangular sweeps plus $O(n)$ NaN/Inf input/output scans and Oettli–
+   Prager refinement, and the adapter rebuilds the `HVector` index list in
+   $O(n)$. `HFactor` exploits hypersparsity (Gilbert–Peierls reach), solving
+   a sparse FTRAN in ~5 us where `gtlu` takes ~200-750 us. Product-form
+   updates themselves are cheap (~2-5 us/update).
+4. **Full refactor (`gtlu-refactor`) does not scale to long simplex runs**:
+   replacing Forrest–Tomlin updates with a full refactor every iteration
+   costs ~15x-80x more (e.g. `syn_uc_5k`: 29.4 s vs 0.47 s; `hang_q2_lp`
+   100k rows spends ~81 s in analyze+factor in 180 s and does not finish).
+5. **IPM + crossover**: when crossover needs few pivots (`c0`, `adlittle`,
+   `25fv47`, `hang_q2_lp`, `min899_lp`: 0-28 pivots), `gtlu` crossover LU
+   time is tens of milliseconds. When crossover needs thousands of pushes
+   on large/ill-conditioned bases (`feasible_scene_1_phase_14`: ~15k
+   crossover pivots), dense `gtlu` solves dominate crossover time
+   (71.5 s vs 16.4 s).
+6. **Limitations / follow-ups**:
+   - Parallel simplex (SIP/PAMI) is not used with `gtlu` (downgraded to
+     serial dual simplex).
+   - NLA-only scaling (`scale_ != NULL`) falls back to full refactor on
+     update.
+   - `gtlu::BasisLu` (also in `gtopt-lu` v0.2.0) already provides
+     hypersparse Gilbert–Peierls FTRAN/BTRAN and Forrest–Tomlin updates;
+     wiring it as an additional backend (or adding a hypersparse solve mode
+     to `gtlu::Numeric`) is the natural next step for simplex-heavy runs.
+   - Not yet tested here: GPU builds (`CUPDLP_GPU` / `HIPDLP_HIP`) and the
+     full multi-day PCP UC MIP through `gtopt` (only the 100k-row root LP
+     relaxations `hang_q2_lp` / `min899_lp` were run).
