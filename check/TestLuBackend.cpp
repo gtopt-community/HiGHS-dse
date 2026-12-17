@@ -9,6 +9,7 @@
 #include "catch.hpp"
 #include "lp_data/HighsLuCApi.h"
 #include "simplex/HighsGtluBackend.h"
+#include "simplex/HighsGtluBasisBackend.h"
 #include "simplex/HighsLuBackend.h"
 
 namespace {
@@ -211,23 +212,28 @@ void compareBackendsOnLp(const HighsLp& lp, const std::string& presolve,
   checkKkt(lp, ref_sol);
 
 #ifdef HIGHS_WITH_GTLU
-  for (const char* update_mode : {"pf", "refactor"}) {
-    Highs test;
-    test.setOptionValue("output_flag", kDevRun);
-    test.setOptionValue(kPresolveString, presolve);
-    test.setOptionValue("simplex_strategy", simplex_strategy);
-    test.setOptionValue("simplex_scale_strategy", scale_strategy);
-    test.setOptionValue("simplex_lu_backend", "gtlu");
-    test.setOptionValue("gtlu_update_mode", update_mode);
-    REQUIRE(test.passModel(lp) == HighsStatus::kOk);
-    REQUIRE(test.run() == HighsStatus::kOk);
-    REQUIRE(test.getModelStatus() == HighsModelStatus::kOptimal);
-    REQUIRE(std::fabs(test.getObjectiveValue() - ref_obj) <=
-            1e-9 * (1.0 + std::fabs(ref_obj)));
-    checkKkt(lp, test.getSolution());
-    const HighsBasis basis = test.getBasis();
-    REQUIRE(basis.valid);
-    test.resetThreadScheduler(true);
+  for (const char* backend : {"gtlu", "gtlu_basis"}) {
+    const bool is_basis = std::string(backend) == "gtlu_basis";
+    for (const char* update_mode :
+         is_basis ? std::vector<const char*>{"auto", "ft", "pf", "refactor"}
+                  : std::vector<const char*>{"pf", "refactor"}) {
+      Highs test;
+      test.setOptionValue("output_flag", kDevRun);
+      test.setOptionValue(kPresolveString, presolve);
+      test.setOptionValue("simplex_strategy", simplex_strategy);
+      test.setOptionValue("simplex_scale_strategy", scale_strategy);
+      test.setOptionValue("simplex_lu_backend", backend);
+      test.setOptionValue("gtlu_update_mode", update_mode);
+      REQUIRE(test.passModel(lp) == HighsStatus::kOk);
+      REQUIRE(test.run() == HighsStatus::kOk);
+      REQUIRE(test.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(std::fabs(test.getObjectiveValue() - ref_obj) <=
+              1e-9 * (1.0 + std::fabs(ref_obj)));
+      checkKkt(lp, test.getSolution());
+      const HighsBasis basis = test.getBasis();
+      REQUIRE(basis.valid);
+      test.resetThreadScheduler(true);
+    }
   }
 #endif
   ref.resetThreadScheduler(true);
@@ -372,6 +378,89 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
     REQUIRE(solveResidual(n, new_start, new_index, new_value, x_gtlu, b, true) <
             1e-11);
   }
+
+  {
+    HighsLuConfig config;
+    config.backend = HighsLuBackendType::kGtluBasis;
+    config.update_mode = HighsGtluUpdateMode::kForrestTomlin;
+    HighsGtluBasisBackend backend(config, nullptr);
+    std::vector<HighsInt> bi(n);
+    std::iota(bi.begin(), bi.end(), HighsInt{0});
+    backend.setup(n, n, n, start.data(), index.data(), value.data(), bi.data(),
+                  0.1, 1e-10, nullptr);
+    REQUIRE(backend.build() == 0);
+
+    std::vector<HighsInt> cur_start = start, cur_index = index;
+    std::vector<double> cur_value = value;
+    for (HighsInt col : {7, 15, 23}) {
+      HVector aq;
+      aq.setup(n);
+      const HighsInt other = (col + 2) % n;
+      std::vector<std::pair<HighsInt, double>> merged;
+      for (HighsInt k = start[col]; k < start[col + 1]; k++)
+        merged.emplace_back(index[k], 2.0 * value[k]);
+      for (HighsInt k = start[other]; k < start[other + 1]; k++)
+        merged.emplace_back(index[k], 0.25 * value[k]);
+      std::sort(merged.begin(), merged.end(),
+                [](const std::pair<HighsInt, double>& a,
+                   const std::pair<HighsInt, double>& b) {
+                  return a.first < b.first;
+                });
+      for (const auto& [r, v] : merged) {
+        if (aq.array[r] == 0.0) aq.index[aq.count++] = r;
+        aq.array[r] += v;
+      }
+      backend.ftran(aq, 0.0, nullptr);
+      HighsInt irow = col;
+      HighsInt hint = -1;
+      backend.update(&aq, nullptr, &irow, &hint);
+      REQUIRE(hint == 0);
+
+      std::vector<HighsInt> ns = cur_start, ni(cur_index.begin(),
+                                               cur_index.begin() + cur_start[col]);
+      std::vector<double> nv(cur_value.begin(),
+                             cur_value.begin() + cur_start[col]);
+      std::vector<std::pair<HighsInt, double>> summed;
+      for (size_t k = 0; k < merged.size();) {
+        const HighsInt r = merged[k].first;
+        double v = 0.0;
+        while (k < merged.size() && merged[k].first == r) {
+          v += merged[k].second;
+          k++;
+        }
+        summed.emplace_back(r, v);
+      }
+      for (const auto& [r, v] : summed) {
+        ni.push_back(r);
+        nv.push_back(v);
+      }
+      const HighsInt delta = static_cast<HighsInt>(ni.size()) - cur_start[col + 1];
+      ni.insert(ni.end(), cur_index.begin() + cur_start[col + 1],
+                cur_index.end());
+      nv.insert(nv.end(), cur_value.begin() + cur_start[col + 1],
+                cur_value.end());
+      for (HighsInt j = col; j < n; j++) ns[j + 1] = cur_start[j + 1] + delta;
+      cur_start = std::move(ns);
+      cur_index = std::move(ni);
+      cur_value = std::move(nv);
+
+      x_gtlu = b;
+      REQUIRE(backend.solveOriginal(false, x_gtlu.data()) == 0);
+      REQUIRE(solveResidual(n, cur_start, cur_index, cur_value, x_gtlu, b,
+                            false) < 1e-11);
+      x_gtlu = b;
+      REQUIRE(backend.solveOriginal(true, x_gtlu.data()) == 0);
+      REQUIRE(solveResidual(n, cur_start, cur_index, cur_value, x_gtlu, b,
+                            true) < 1e-11);
+
+      const InvertibleRepresentation inv = backend.getInvert();
+      backend.setInvert(inv);
+      x_gtlu = b;
+      REQUIRE(backend.solveOriginal(false, x_gtlu.data()) == 0);
+      REQUIRE(solveResidual(n, cur_start, cur_index, cur_value, x_gtlu, b,
+                            false) < 1e-11);
+    }
+  }
 #endif
 }
 
@@ -390,12 +479,11 @@ TEST_CASE("LuBackend-c-api", "[highs_lu_backend]") {
   const int32_t index[] = {1, 3, 0, 2, 1, 3, 0, 2};
   const double value[] = {2, 1, 1, 3, 1, 4, 1, 1};
 
-  for (int32_t backend :
-       {HIGHS_LU_BACKEND_HIGHS,
-        HIGHS_LU_BACKEND_GTLU}) {
+  for (int32_t backend : {HIGHS_LU_BACKEND_HIGHS, HIGHS_LU_BACKEND_GTLU,
+                          HIGHS_LU_BACKEND_GTLU_BASIS}) {
     void* h = highs_lu_create(n, backend, 0.1, HIGHS_LU_ORDERING_BTF_MD);
-    if (backend == HIGHS_LU_BACKEND_GTLU &&
-        !isHighsLuBackendCompiled(HighsLuBackendType::kGtlu)) {
+    if (backend != HIGHS_LU_BACKEND_HIGHS &&
+        !isHighsLuBackendCompiled(static_cast<HighsLuBackendType>(backend))) {
       REQUIRE(h == nullptr);
       continue;
     }
@@ -423,6 +511,10 @@ TEST_CASE("LuBackend-c-api", "[highs_lu_backend]") {
   highs_lu_destroy(hs);
 #ifdef HIGHS_WITH_GTLU
   hs = highs_lu_create(n, HIGHS_LU_BACKEND_GTLU, 0.1, 2);
+  REQUIRE(hs != nullptr);
+  REQUIRE(highs_lu_factor(hs, n, start, sing_index, value) > 0);
+  highs_lu_destroy(hs);
+  hs = highs_lu_create(n, HIGHS_LU_BACKEND_GTLU_BASIS, 0.1, 2);
   REQUIRE(hs != nullptr);
   REQUIRE(highs_lu_factor(hs, n, start, sing_index, value) > 0);
   highs_lu_destroy(hs);
@@ -480,8 +572,8 @@ TEST_CASE("LuBackend-singular-basis-repair", "[highs_lu_backend]") {
   // by both backends to reach the same optimum.
   HighsLp lp = makeDegenerateMaxLp();
   double ref_obj = 0.0;
-  for (const char* backend : {"highs", "gtlu"}) {
-    if (std::string(backend) == "gtlu" &&
+  for (const char* backend : {"highs", "gtlu", "gtlu_basis"}) {
+    if (std::string(backend) != "highs" &&
         !isHighsLuBackendCompiled(HighsLuBackendType::kGtlu)) {
       continue;
     }
@@ -532,8 +624,8 @@ TEST_CASE("LuBackend-crossover", "[highs_lu_backend]") {
   REQUIRE(interior.run() == HighsStatus::kOk);
   const HighsSolution ipm_sol = interior.getSolution();
 
-  for (const char* backend : {"highs", "gtlu"}) {
-    if (std::string(backend) == "gtlu" &&
+  for (const char* backend : {"highs", "gtlu", "gtlu_basis"}) {
+    if (std::string(backend) != "highs" &&
         !isHighsLuBackendCompiled(HighsLuBackendType::kGtlu)) {
       continue;
     }
@@ -573,11 +665,14 @@ TEST_CASE("LuBackend-crossover", "[highs_lu_backend]") {
 
 #ifndef HIGHS_WITH_GTLU
 TEST_CASE("LuBackend-gtlu-unavailable-error", "[highs_lu_backend]") {
-  Highs h;
-  h.setOptionValue("output_flag", kDevRun);
-  REQUIRE(h.passModel(makeDegenerateMaxLp()) == HighsStatus::kOk);
-  REQUIRE(h.setOptionValue("simplex_lu_backend", "gtlu") == HighsStatus::kOk);
-  REQUIRE(h.run() == HighsStatus::kError);
-  h.resetThreadScheduler(true);
+  for (const char* backend : {"gtlu", "gtlu_basis"}) {
+    Highs h;
+    h.setOptionValue("output_flag", kDevRun);
+    REQUIRE(h.passModel(makeDegenerateMaxLp()) == HighsStatus::kOk);
+    REQUIRE(h.setOptionValue("simplex_lu_backend", backend) ==
+            HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kError);
+    h.resetThreadScheduler(true);
+  }
 }
 #endif

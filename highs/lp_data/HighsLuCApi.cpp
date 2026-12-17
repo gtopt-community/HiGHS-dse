@@ -36,7 +36,8 @@ uint32_t highs_lu_abi_version(void) { return HIGHS_LU_ABI_VERSION; }
 void* highs_lu_create(const int32_t n, const int32_t backend,
                       const double threshold_u, const int32_t ordering) {
   if (n < 0 || (backend != HIGHS_LU_BACKEND_HIGHS &&
-                backend != HIGHS_LU_BACKEND_GTLU) ||
+                backend != HIGHS_LU_BACKEND_GTLU &&
+                backend != HIGHS_LU_BACKEND_GTLU_BASIS) ||
       ordering < HIGHS_LU_ORDERING_NATURAL ||
       ordering > HIGHS_LU_ORDERING_BTF_AMD) {
     return nullptr;
@@ -48,10 +49,14 @@ void* highs_lu_create(const int32_t n, const int32_t backend,
     h->config.threshold_u =
         (threshold_u > 0.0 && threshold_u <= 1.0) ? threshold_u : 0.1;
     h->config.ordering = static_cast<HighsGtluOrdering>(ordering);
-    h->config.update_mode = HighsGtluUpdateMode::kRefactor;
+    h->config.update_mode = h->config.backend == HighsLuBackendType::kGtluBasis
+                                ? HighsGtluUpdateMode::kForrestTomlin
+                                : HighsGtluUpdateMode::kRefactor;
     if (!isHighsLuBackendCompiled(h->config.backend)) return nullptr;
     if (h->config.backend == HighsLuBackendType::kGtlu) {
       h->backend = createHighsGtluBackend(h->config, nullptr);
+    } else if (h->config.backend == HighsLuBackendType::kGtluBasis) {
+      h->backend = createHighsGtluBasisBackend(h->config, nullptr);
     } else {
       h->backend.reset(new HighsNativeLuBackend());
     }

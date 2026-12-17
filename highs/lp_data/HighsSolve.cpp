@@ -165,10 +165,13 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
   {
     HighsLuConfig lu_config;
     std::string lu_error;
+    const auto is_gtlu_backend = [](const std::string& b) {
+      return b == kGtluLuBackendString || b == kGtluBasisLuBackendString;
+    };
     const bool want_crossover_gtlu =
         options.run_crossover != kHighsOffString &&
-        (options.crossover_lu_backend == kGtluLuBackendString ||
-         options.simplex_lu_backend == kGtluLuBackendString);
+        (is_gtlu_backend(options.crossover_lu_backend) ||
+         is_gtlu_backend(options.simplex_lu_backend));
     if (!resolveHighsLuConfig(options, /*for_crossover=*/false, lu_config,
                               lu_error) ||
         (want_crossover_gtlu &&

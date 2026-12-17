@@ -173,7 +173,10 @@ HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
     }
     parameters.lu_config = lu_config;
     parameters.lu_backend =
-        lu_config.backend == HighsLuBackendType::kGtlu ? 1 : 0;
+        (lu_config.backend == HighsLuBackendType::kGtlu ||
+         lu_config.backend == HighsLuBackendType::kGtluBasis)
+            ? 1
+            : 0;
   }
 
   // Set the internal IPX parameters

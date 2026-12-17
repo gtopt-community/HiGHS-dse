@@ -209,13 +209,16 @@ bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
 
 bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
                               const string& name, const string& value) {
-  if (value == kHighsLuBackendString || value == kGtluLuBackendString)
+  if (value == kHighsLuBackendString || value == kGtluLuBackendString ||
+      value == kGtluBasisLuBackendString)
     return true;
-  highsLogUser(report_log_options, HighsLogType::kError,
-               "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
-               name.c_str(),
-               joinOptionValues({kHighsLuBackendString, kGtluLuBackendString})
-                   .c_str());
+  highsLogUser(
+      report_log_options, HighsLogType::kError,
+      "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
+      name.c_str(),
+      joinOptionValues(
+          {kHighsLuBackendString, kGtluLuBackendString, kGtluBasisLuBackendString})
+          .c_str());
   return false;
 }
 
@@ -234,11 +237,12 @@ bool optionGtluOrderingOk(const HighsLogOptions& report_log_options,
 
 bool optionGtluUpdateModeOk(const HighsLogOptions& report_log_options,
                             const string& value) {
-  if (value == "pf" || value == "refactor") return true;
+  if (value == "auto" || value == "pf" || value == "ft" || value == "refactor")
+    return true;
   highsLogUser(report_log_options, HighsLogType::kError,
                "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
                kGtluUpdateModeString.c_str(),
-               joinOptionValues({"pf", "refactor"}).c_str());
+               joinOptionValues({"auto", "pf", "ft", "refactor"}).c_str());
   return false;
 }
 

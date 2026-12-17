@@ -524,7 +524,8 @@ if(HIGHS_WITH_GTLU)
   else()
     set(_gtlu_cxx26_flag "-std=c++26")
   endif()
-  set_source_files_properties(simplex/HighsGtluBackend.cpp PROPERTIES
+  set_source_files_properties(simplex/HighsGtluBackend.cpp
+    simplex/HighsGtluBasisBackend.cpp PROPERTIES
     COMPILE_OPTIONS "${_gtlu_cxx26_flag}")
   if(TARGET highs)
     target_include_directories(highs PRIVATE

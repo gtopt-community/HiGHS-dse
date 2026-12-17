@@ -460,6 +460,7 @@ set(highs_sources
     simplex/HEkkInterface.cpp
     simplex/HEkkPrimal.cpp
     simplex/HighsGtluBackend.cpp
+    simplex/HighsGtluBasisBackend.cpp
     simplex/HighsLuBackend.cpp
     simplex/HighsSimplexAnalysis.cpp
     simplex/HSimplex.cpp
@@ -626,6 +627,7 @@ set(highs_headers
     simplex/HEkkDualRow.h
     simplex/HEkkPrimal.h
     simplex/HighsGtluBackend.h
+    simplex/HighsGtluBasisBackend.h
     simplex/HighsLuBackend.h
     simplex/HighsSimplexAnalysis.h
     simplex/HSimplex.h

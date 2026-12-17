@@ -25,6 +25,7 @@
 enum class HighsLuBackendType : int32_t {
   kHighs = 0,
   kGtlu = 1,
+  kGtluBasis = 2,
 };
 
 enum class HighsGtluOrdering : int32_t {
@@ -40,13 +41,17 @@ enum class HighsGtluUpdateMode : int32_t {
   kProductForm = 0,
   // Full refactor (fixed pivots, then re-pivot on failure) on every update.
   kRefactor = 1,
+  // Forrest-Tomlin row-eta updates (gtlu::BasisLu only).
+  kForrestTomlin = 2,
+  // Backend default: Forrest-Tomlin for gtlu_basis, product-form for gtlu.
+  kAuto = 3,
 };
 
 struct HighsLuConfig {
   HighsLuBackendType backend = HighsLuBackendType::kHighs;
   double threshold_u = 0.1;
   HighsGtluOrdering ordering = HighsGtluOrdering::kBtfMd;
-  HighsGtluUpdateMode update_mode = HighsGtluUpdateMode::kProductForm;
+  HighsGtluUpdateMode update_mode = HighsGtluUpdateMode::kAuto;
   bool scaling_max = true;
   bool refine = true;
   HighsInt max_updates = 100;
@@ -220,9 +225,12 @@ class HighsNativeLuBackend : public HighsLuBackend {
   HighsLuDiagnostics diagnostics_;
 };
 
-// Implemented in HighsGtluBackend.cpp. Throws std::runtime_error if HiGHS was
-// not built with HIGHS_WITH_GTLU.
+// Implemented in HighsGtluBackend.cpp / HighsGtluBasisBackend.cpp. Throws
+// std::runtime_error if HiGHS was not built with HIGHS_WITH_GTLU.
 std::unique_ptr<HighsLuBackend> createHighsGtluBackend(
+    const HighsLuConfig& config, const HighsLogOptions* log_options = nullptr);
+
+std::unique_ptr<HighsLuBackend> createHighsGtluBasisBackend(
     const HighsLuConfig& config, const HighsLogOptions* log_options = nullptr);
 
 std::unique_ptr<HighsLuBackend> createHighsLuBackend(

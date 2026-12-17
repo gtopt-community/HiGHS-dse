@@ -29,6 +29,7 @@ extern "C" {
 
 #define HIGHS_LU_BACKEND_HIGHS 0
 #define HIGHS_LU_BACKEND_GTLU 1
+#define HIGHS_LU_BACKEND_GTLU_BASIS 2
 
 #define HIGHS_LU_ORDERING_NATURAL 0
 #define HIGHS_LU_ORDERING_BTF 1
@@ -38,8 +39,9 @@ extern "C" {
 HIGHS_LU_CAPI_EXPORT uint32_t highs_lu_abi_version(void);
 
 // Creates an LU handle of dimension n. Returns NULL on invalid arguments,
-// allocation failure, or if backend == HIGHS_LU_BACKEND_GTLU in a binary
-// built without HIGHS_WITH_GTLU.
+// allocation failure, or if a gtlu backend (HIGHS_LU_BACKEND_GTLU or
+// HIGHS_LU_BACKEND_GTLU_BASIS) is requested in a binary built without
+// HIGHS_WITH_GTLU.
 HIGHS_LU_CAPI_EXPORT void* highs_lu_create(int32_t n, int32_t backend,
                                            double threshold_u,
                                            int32_t ordering);

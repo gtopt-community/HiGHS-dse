@@ -354,6 +354,7 @@ const string kGtluMaxUpdatesString = "gtlu_max_updates";
 const string kGtluUpdateModeString = "gtlu_update_mode";
 const string kHighsLuBackendString = "highs";
 const string kGtluLuBackendString = "gtlu";
+const string kGtluBasisLuBackendString = "gtlu_basis";
 
 struct HighsOptionsStruct {
   // Run-time options read from the command line
@@ -1064,15 +1065,15 @@ class HighsOptions : public HighsOptionsStruct {
 
     record_string = new OptionRecordString(
         kSimplexLuBackendString,
-        "Basis LU backend for simplex (and crossover by default): \"highs\" "
-        "or \"gtlu\" (requires HIGHS_WITH_GTLU=ON)",
+        "Basis LU backend for simplex (and crossover by default): \"highs\", "
+        "\"gtlu\" or \"gtlu_basis\" (gtlu backends require HIGHS_WITH_GTLU=ON)",
         advanced, &simplex_lu_backend, kHighsLuBackendString);
     records.push_back(record_string);
 
     record_string = new OptionRecordString(
         kCrossoverLuBackendString,
         "Basis LU backend for IPM crossover: \"choose\" (follow "
-        "simplex_lu_backend), \"highs\" or \"gtlu\"",
+        "simplex_lu_backend), \"highs\", \"gtlu\" or \"gtlu_basis\"",
         advanced, &crossover_lu_backend, kHighsChooseString);
     records.push_back(record_string);
 
@@ -1095,8 +1096,9 @@ class HighsOptions : public HighsOptionsStruct {
 
     record_string = new OptionRecordString(
         kGtluUpdateModeString,
-        "gtlu basis update mode: \"pf\" (product form) or \"refactor\"",
-        advanced, &gtlu_update_mode, "pf");
+        "gtlu basis update mode: \"auto\" (backend default), \"ft\" "
+        "(Forrest-Tomlin, gtlu_basis), \"pf\" (product form) or \"refactor\"",
+        advanced, &gtlu_update_mode, "auto");
     records.push_back(record_string);
 
     record_bool =

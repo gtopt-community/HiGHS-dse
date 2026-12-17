@@ -42,6 +42,10 @@ bool parseBackendName(const std::string& value, HighsLuBackendType& backend) {
     backend = HighsLuBackendType::kGtlu;
     return true;
   }
+  if (value == kGtluBasisLuBackendString) {
+    backend = HighsLuBackendType::kGtluBasis;
+    return true;
+  }
   return false;
 }
 }  // namespace
@@ -49,7 +53,9 @@ bool parseBackendName(const std::string& value, HighsLuBackendType& backend) {
 bool isHighsLuBackendCompiled(const HighsLuBackendType backend) {
   if (backend == HighsLuBackendType::kHighs) return true;
 #ifdef HIGHS_WITH_GTLU
-  if (backend == HighsLuBackendType::kGtlu) return true;
+  if (backend == HighsLuBackendType::kGtlu ||
+      backend == HighsLuBackendType::kGtluBasis)
+    return true;
 #endif
   return false;
 }
@@ -60,6 +66,8 @@ const char* highsLuBackendName(const HighsLuBackendType backend) {
       return kHighsLuBackendString.c_str();
     case HighsLuBackendType::kGtlu:
       return kGtluLuBackendString.c_str();
+    case HighsLuBackendType::kGtluBasis:
+      return kGtluBasisLuBackendString.c_str();
   }
   return "unknown";
 }
@@ -114,7 +122,7 @@ bool resolveHighsLuConfig(const HighsOptions& options,
   }
   if (!parseBackendName(backend_str, config.backend)) {
     error_message = "Invalid LU backend \"" + backend_str +
-                    "\" (expected \"highs\" or \"gtlu\")";
+                    "\" (expected \"highs\", \"gtlu\" or \"gtlu_basis\")";
     return false;
   }
 
@@ -149,13 +157,24 @@ bool resolveHighsLuConfig(const HighsOptions& options,
 
   std::string update_mode = options.gtlu_update_mode;
   if (envValue("HIGHS_GTLU_UPDATE_MODE", env_str)) update_mode = env_str;
-  if (update_mode == "pf" || update_mode == "product_form") {
+  if (update_mode == "auto") {
+    config.update_mode = config.backend == HighsLuBackendType::kGtluBasis
+                             ? HighsGtluUpdateMode::kForrestTomlin
+                             : HighsGtluUpdateMode::kProductForm;
+  } else if (update_mode == "pf" || update_mode == "product_form") {
     config.update_mode = HighsGtluUpdateMode::kProductForm;
+  } else if (update_mode == "ft" || update_mode == "forrest_tomlin") {
+    if (config.backend != HighsLuBackendType::kGtluBasis) {
+      error_message =
+          "gtlu_update_mode=\"ft\" requires LU backend \"gtlu_basis\"";
+      return false;
+    }
+    config.update_mode = HighsGtluUpdateMode::kForrestTomlin;
   } else if (update_mode == "refactor") {
     config.update_mode = HighsGtluUpdateMode::kRefactor;
   } else {
     error_message = "Invalid gtlu update mode \"" + update_mode +
-                    "\" (expected \"pf\" or \"refactor\")";
+                    "\" (expected \"auto\", \"pf\", \"ft\" or \"refactor\")";
     return false;
   }
 
@@ -177,7 +196,8 @@ bool resolveHighsLuConfig(const HighsOptions& options,
 
   if (!isHighsLuBackendCompiled(config.backend)) {
     error_message =
-        "LU backend \"gtlu\" was requested, but this HiGHS binary was built "
+        "LU backend \"" + backend_str +
+        "\" was requested, but this HiGHS binary was built "
         "without HIGHS_WITH_GTLU (rebuild with -DHIGHS_WITH_GTLU=ON)";
     return false;
   }
@@ -188,16 +208,23 @@ std::string describeHighsLuBackend(const HighsLuConfig& config) {
   if (config.backend == HighsLuBackendType::kHighs) {
     return "highs (HFactor)";
   }
-  std::string desc = "gtlu 0.2.0 (";
-  desc += highsGtluOrderingName(config.ordering);
+  const char* update_name = "pf";
+  if (config.update_mode == HighsGtluUpdateMode::kRefactor) {
+    update_name = "refactor";
+  } else if (config.update_mode == HighsGtluUpdateMode::kForrestTomlin) {
+    update_name = "ft";
+  }
   char u_buf[32];
   std::snprintf(u_buf, sizeof(u_buf), "%g", config.threshold_u);
+  if (config.backend == HighsLuBackendType::kGtluBasis) {
+    return "gtlu_basis 0.2.0 (markowitz+btf, threshold u=" +
+           std::string(u_buf) + ", update=" + update_name + ")";
+  }
+  std::string desc = "gtlu 0.2.0 (";
+  desc += highsGtluOrderingName(config.ordering);
   desc += ", threshold u=" + std::string(u_buf);
   desc += ", scaling=" + std::string(config.scaling_max ? "max" : "none");
-  desc += ", update=" +
-          std::string(config.update_mode == HighsGtluUpdateMode::kProductForm
-                          ? "pf"
-                          : "refactor");
+  desc += ", update=" + std::string(update_name);
   desc += ")";
   return desc;
 }
@@ -466,6 +493,9 @@ std::unique_ptr<HighsLuBackend> createHighsLuBackend(
   if (config.backend == HighsLuBackendType::kHighs) {
     return std::unique_ptr<HighsLuBackend>(new HighsNativeLuBackend());
   }
+  if (config.backend == HighsLuBackendType::kGtluBasis) {
+    return createHighsGtluBasisBackend(config, log_options);
+  }
   return createHighsGtluBackend(config, log_options);
 }
 
@@ -474,6 +504,13 @@ std::unique_ptr<HighsLuBackend> createHighsGtluBackend(
     const HighsLuConfig&, const HighsLogOptions*) {
   throw std::runtime_error(
       "LU backend \"gtlu\" requested, but HiGHS was built without "
+      "HIGHS_WITH_GTLU");
+}
+
+std::unique_ptr<HighsLuBackend> createHighsGtluBasisBackend(
+    const HighsLuConfig&, const HighsLogOptions*) {
+  throw std::runtime_error(
+      "LU backend \"gtlu_basis\" requested, but HiGHS was built without "
       "HIGHS_WITH_GTLU");
 }
 #endif

@@ -20,6 +20,7 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace {
@@ -102,6 +103,7 @@ struct HighsGtluBackend::Impl {
   mutable std::vector<double> mul_work_;
   mutable std::vector<double> ref_x_;
   mutable std::vector<double> ref_newx_;
+  mutable std::vector<HighsInt> eta_support_;
 
   explicit Impl(const HighsLuConfig& config, const HighsLogOptions* log_options)
       : config_(config) {
@@ -612,12 +614,151 @@ struct HighsGtluBackend::Impl {
     return ok;
   }
 
+#ifdef GTLU_HAS_SPARSE_SOLVE
+  // Sparse-RHS solve through gtlu::Numeric::solve_sparse: only the
+  // reached rows of L and U are swept, with no O(n) rhs / solution scans.
+  // Returns false (leaving rhs for the dense path) when not applicable.
+  bool solveHVectorSparse(HVector& rhs, const bool transpose) const {
+    const HighsInt n = num_row_;
+    if (n < 64 || rhs.count < 0 || !numeric_ || !numeric_->factored() ||
+        numeric_->stats().last_perturbations > 0) {
+      return false;
+    }
+    if constexpr (!std::is_same_v<HighsInt, gtlu::Index>) {
+      return false;
+    } else {
+      const auto t0 = Clock::now();
+      const size_t count = static_cast<size_t>(rhs.count);
+      const std::span<const gtlu::Index> nz(
+          reinterpret_cast<const gtlu::Index*>(rhs.index.data()), count);
+      const std::span<double> x(rhs.array.data(), static_cast<size_t>(n));
+      const std::span<gtlu::Index> out_nz(
+          reinterpret_cast<gtlu::Index*>(rhs.index.data()),
+          static_cast<size_t>(n));
+      if (etas_.empty()) {
+        bool ok = true;
+        if (config_.refine) {
+          auto res = transpose
+                         ? numeric_->solve_sparse_transpose(values_, nz, x,
+                                                            out_nz)
+                         : numeric_->solve_sparse(values_, nz, x, out_nz);
+          ok = static_cast<bool>(res);
+          if (ok) rhs.count = *res;
+        } else {
+          auto res = transpose ? numeric_->solve_sparse_transpose(nz, x, out_nz)
+                               : numeric_->solve_sparse(nz, x, out_nz);
+          ok = static_cast<bool>(res);
+          if (ok) rhs.count = *res;
+        }
+        if (!ok) {
+          rhs.count = 0;
+        }
+      } else {
+        if (config_.refine) {
+          ref_b_.assign(n, 0.0);
+          for (HighsInt k = 0; k < rhs.count; k++) {
+            ref_b_[rhs.index[k]] = rhs.array[rhs.index[k]];
+          }
+        }
+        auto res = transpose ? numeric_->solve_sparse_transpose(nz, x, out_nz)
+                             : numeric_->solve_sparse(nz, x, out_nz);
+        bool ok = static_cast<bool>(res);
+        if (ok) {
+          rhs.count = *res;
+          if (transpose) {
+            applyEtasBackward(x.data());
+          } else {
+            applyEtasForward(x.data());
+          }
+          eta_support_.clear();
+          eta_support_.reserve(static_cast<size_t>(rhs.count) + 64);
+          for (HighsInt k = 0; k < rhs.count; k++) {
+            eta_support_.push_back(rhs.index[k]);
+          }
+          for (const EtaUpdate& e : etas_) {
+            eta_support_.push_back(e.pivot);
+            for (const HighsInt i : e.index) eta_support_.push_back(i);
+          }
+          std::sort(eta_support_.begin(), eta_support_.end());
+          eta_support_.erase(
+              std::unique(eta_support_.begin(), eta_support_.end()),
+              eta_support_.end());
+          HighsInt out_count = 0;
+          for (const HighsInt i : eta_support_) {
+            double v = x[i];
+            if (std::fabs(v) < kHighsTiny) v = 0.0;
+            x[i] = v;
+            if (v != 0.0) rhs.index[out_count++] = i;
+          }
+          rhs.count = out_count;
+          if (config_.refine) {
+            if (static_cast<HighsInt>(ref_r_.size()) < n) ref_r_.resize(n);
+            if (static_cast<HighsInt>(ref_x_.size()) < n) ref_x_.resize(n);
+            double berr = transpose
+                              ? currentBerrT(ref_b_.data(), x.data(),
+                                             ref_r_.data())
+                              : currentBerr(ref_b_.data(), x.data(),
+                                            ref_r_.data());
+            if (std::isfinite(berr) &&
+                berr > 4.0 * std::numeric_limits<double>::epsilon()) {
+              std::copy_n(ref_r_.data(), n, ref_x_.data());
+              if (transpose) applyEtasBackward(ref_x_.data());
+              auto cres =
+                  transpose ? numeric_->solve_transpose(
+                                  std::span<double>(ref_x_.data(), n))
+                            : numeric_->solve(
+                                  std::span<double>(ref_x_.data(), n));
+              if (cres) {
+                if (!transpose) applyEtasForward(ref_x_.data());
+                ref_newx_.assign(x.begin(), x.end());
+                for (HighsInt i = 0; i < n; i++) ref_newx_[i] += ref_x_[i];
+                const double new_berr =
+                    transpose
+                        ? currentBerrT(ref_b_.data(), ref_newx_.data(),
+                                       ref_r_.data())
+                        : currentBerr(ref_b_.data(), ref_newx_.data(),
+                                      ref_r_.data());
+                if (new_berr < berr) std::copy_n(ref_newx_.data(), n, x.begin());
+              }
+              HighsInt full_count = 0;
+              for (HighsInt i = 0; i < n; i++) {
+                double v = x[i];
+                if (std::fabs(v) < kHighsTiny) v = 0.0;
+                x[i] = v;
+                if (v != 0.0) rhs.index[full_count++] = i;
+              }
+              rhs.count = full_count;
+            }
+          }
+        } else {
+          rhs.count = 0;
+        }
+      }
+      rhs.tight();
+      rhs.pack();
+      const double dt = elapsedSeconds(t0);
+      if (transpose) {
+        diag_.btran_seconds += dt;
+      } else {
+        diag_.ftran_seconds += dt;
+      }
+      rhs.synthetic_tick +=
+          10.0 * (static_cast<double>(rhs.count) +
+                  static_cast<double>(eta_nnz_));
+      return true;
+    }
+  }
+#endif
+
   void solveHVector(HVector& rhs, const bool transpose) const {
     const HighsInt n = num_row_;
     if (n <= 0) {
       rhs.count = 0;
       return;
     }
+#ifdef GTLU_HAS_SPARSE_SOLVE
+    if (solveHVectorSparse(rhs, transpose)) return;
+#endif
     const bool had_indices = rhs.count >= 0;
     double* x = rhs.array.data();
     if (had_indices) {
