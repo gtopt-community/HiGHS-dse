@@ -322,50 +322,49 @@ double HighsNativeLuBackend::condest() {
   };
   auto sign_of = [](const double x) { return x < 0.0 ? -1.0 : 1.0; };
 
+  // Hager-Higham on B^{-1} / B^{-T} in basis-slot coordinates (works both
+  // for square [0..n-1] matrices and LP bases with structural + logical vars).
   std::vector<double> x(n, 1.0 / static_cast<double>(n));
   std::vector<double> xi(n, 0.0), z(n, 0.0);
   double est = 0.0;
-  if (solveOriginal(false, x.data()) == 0) {
-    est = norm1(x);
+  ftran(x);
+  est = norm1(x);
+  for (HighsInt i = 0; i < n; i++) xi[i] = z[i] = sign_of(x[i]);
+  if (n == 1) {
+    return norm_a * est;
+  }
+  btran(z);
+  HighsInt j = 0;
+  for (HighsInt i = 1; i < n; i++)
+    if (std::fabs(z[i]) > std::fabs(z[j])) j = i;
+  for (int k = 2; k <= 5; k++) {
+    std::fill(x.begin(), x.end(), 0.0);
+    x[j] = 1.0;
+    ftran(x);
+    const double e = norm1(x);
+    bool same_signs = true;
+    for (HighsInt i = 0; i < n; i++)
+      same_signs = same_signs && sign_of(x[i]) == xi[i];
+    if (same_signs || !(e > est)) {
+      est = std::max(est, e);
+      break;
+    }
+    est = e;
     for (HighsInt i = 0; i < n; i++) xi[i] = z[i] = sign_of(x[i]);
-    if (n == 1) {
-      return norm_a * est;
-    }
-    if (solveOriginal(true, z.data()) == 0) {
-      HighsInt j = 0;
-      for (HighsInt i = 1; i < n; i++)
-        if (std::fabs(z[i]) > std::fabs(z[j])) j = i;
-      for (int k = 2; k <= 5; k++) {
-        std::fill(x.begin(), x.end(), 0.0);
-        x[j] = 1.0;
-        if (solveOriginal(false, x.data()) != 0) break;
-        const double e = norm1(x);
-        bool same_signs = true;
-        for (HighsInt i = 0; i < n; i++)
-          same_signs = same_signs && sign_of(x[i]) == xi[i];
-        if (same_signs || !(e > est)) {
-          est = std::max(est, e);
-          break;
-        }
-        est = e;
-        for (HighsInt i = 0; i < n; i++) xi[i] = z[i] = sign_of(x[i]);
-        if (solveOriginal(true, z.data()) != 0) break;
-        const HighsInt jlast = j;
-        j = 0;
-        for (HighsInt i = 1; i < n; i++)
-          if (std::fabs(z[i]) > std::fabs(z[j])) j = i;
-        if (std::fabs(z[jlast]) == std::fabs(z[j])) break;
-      }
-    }
+    btran(z);
+    const HighsInt jlast = j;
+    j = 0;
+    for (HighsInt i = 1; i < n; i++)
+      if (std::fabs(z[i]) > std::fabs(z[j])) j = i;
+    if (std::fabs(z[jlast]) == std::fabs(z[j])) break;
   }
   for (HighsInt i = 0; i < n; i++) {
     const double sgn = (i % 2 == 0) ? 1.0 : -1.0;
     x[i] = sgn * (1.0 + static_cast<double>(i) /
                              static_cast<double>(std::max(n - 1, HighsInt{1})));
   }
-  if (solveOriginal(false, x.data()) == 0) {
-    est = std::max(est, 2.0 * norm1(x) / (3.0 * static_cast<double>(n)));
-  }
+  ftran(x);
+  est = std::max(est, 2.0 * norm1(x) / (3.0 * static_cast<double>(n)));
   diagnostics_.last_condest = norm_a * est;
   return diagnostics_.last_condest;
 }
