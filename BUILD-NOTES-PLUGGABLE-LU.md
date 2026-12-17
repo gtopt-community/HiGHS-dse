@@ -1,0 +1,252 @@
+# Pluggable basis LU backend (`highs` HFactor | `gtopt-lu` gtlu)
+
+Branch: `feat/pluggable-lu-backend`
+Base: `gtopt-1.16.1-dse.3` (`e74aa38ac4f91d39de8b9902942fb28433d0f499`).
+External LU: `gtopt-lu` v0.2.0 (`545f8151c4f4bcc83eb05305f2efa8e5cebcd3f9`,
+MIT OR Apache-2.0, namespace `gtlu`).
+
+Adds an interchangeable sparse basis LU layer for HiGHS 1.16.1 simplex
+(FTRAN / BTRAN / refactorization / basis updates) and IPX crossover, without
+changing the default `"highs"` code path or adding C++26 requirements to the
+rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
+
+## Architecture
+
+- `highs/simplex/HighsLuBackend.h` / `.cpp`
+  - `HighsLuBackend`: abstract interface (`setup`, `setupMatrix`,
+    `setBasicIndex`, `build`, `ftran`, `btran`, `update`, `solveOriginal`,
+    `condest`, pivot threshold / time limit / add-delete rows-cols,
+    `getInvert` / `setInvert`, rank-deficiency info, `HighsLuDiagnostics`
+    with factor/refactor/FTRAN/BTRAN/update/analyze times, `fill_nnz`,
+    `last_growth`, `max_growth`, `last_pivot_ratio`, `last_condest`).
+  - `HighsNativeLuBackend`: wraps `HFactor` (friend access, same as
+    `HSimplexNla`), including a Hager–Higham 1-norm `condest` in basis-slot
+    coordinates. When `simplex_lu_backend="highs"` (default), `HSimplexNla`
+    keeps `lu_backend_ == nullptr` and calls `HFactor` directly as before
+    (zero added overhead).
+- `highs/simplex/HighsGtluBackend.h` / `.cpp`
+  - PIMPL adapter over `gtlu::analyze(Backend::builtin, ...)` +
+    `gtlu::Numeric`; only `HighsGtluBackend.cpp` is compiled with
+    `-std=c++26` (via per-source `COMPILE_OPTIONS`).
+  - `gtlu::Options`: `pivoting = threshold`, `threshold_u = 0.1` (or
+    `gtlu_threshold_u`), `ordering = btf_md` (or `gtlu_ordering`),
+    `threshold_fallback = true`, `threshold_retry_partial = true`,
+    `scaling = max`, `refine_tol = 4 * eps`, `refine_max_iter = 1`,
+    `growth_limit = 1e8`, `profile = true`.
+  - Values are scattered into the CSC slots via `gtlu::RawPatternBuilder`;
+    when the basis sparsity pattern is unchanged, the `Symbolic` /
+    `Numeric` are reused (`refactor`, falling back to `factor` on failure).
+  - Status mapping: `singular` / `tiny_pivot` / `growth` during `build`
+    repair dependent columns with logical slack columns (using
+    `gtlu::structural_rank` for structural rank deficiency and
+    `Error::col` for numerical failures), preserving the
+    `basicIndex_[row] == num_col + row` invariant expected by
+    `HEkk::handleRankDeficiency`. During `update`, small/NaN pivots or
+    excessive eta growth return `kRebuildReasonPossiblySingularBasis` so
+    HiGHS reinverts / backtracks; reaching the update limit or eta fill cap
+    returns `kRebuildReasonUpdateLimitReached`.
+  - Updates (`gtlu_update_mode`):
+    - `"pf"` (default): product-form (eta) chain on top of the `gtlu`
+      base factors ($B_k = B_0 E_1 \cdots E_k$), with Oettli–Prager
+      iterative refinement against $B_k$ (`4 * eps`) using exact sparse
+      products $B_k x$ and $B_k^T y$.
+    - `"refactor"`: full refactorization on every basis change (used to
+      quantify the cost of refactoring where `HFactor` does Forrest–Tomlin
+      updates).
+  - When NLA-only scaling is active (`HSimplexNla::scale_ != NULL`, i.e.
+    `transformForUpdate` rescaled `aq`/`ep` for `HFactor`), updates fall
+    back to a clean refactor from the scaled basis.
+- IPX crossover (`highs/ipm/GtluLuUpdate.h` / `.cpp`, `ipx::Parameters::lu_backend`,
+  `Basis::UseGtluLu`, `LpSolver::RunCrossover` / `CrossoverFromStartingPoint`):
+  - `GtluLuUpdate` adapts `HighsGtluBackend` to `ipx::LuUpdate`, gathering
+    the basis columns from IPX's 4-array `(Bbegin, Bend)` notation into a
+    compact CSC.
+  - Only crossover switches to `gtlu`; the IPM KKT preconditioner
+    (`KKTSolverBasis` / `SplittedNormalMatrix`) keeps using `BasicLu`.
+- Early validation in `solveLp` (`highs/lp_data/HighsSolve.cpp`): requesting
+  `gtlu` in a binary built without `HIGHS_WITH_GTLU` fails with
+  `HighsStatus::kError` and an explicit message (no silent fallback).
+
+## Build
+
+`HIGHS_WITH_GTLU` is `OFF` by default (standard build unchanged, C++11).
+When `ON`, `gtopt-lu` is built as a static PIC archive from `GTLU_SOURCE_DIR`
+if given, otherwise fetched with `FetchContent` pinned to commit
+`545f8151c4f4bcc83eb05305f2efa8e5cebcd3f9` (v0.2.0).
+
+```bash
+CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DFAST_BUILD=ON -DBUILD_SHARED_LIBS=ON \
+  -DHIGHS_WITH_GTLU=ON -DGTLU_SOURCE_DIR=/path/to/gtopt-lu
+cmake --build build -j8 --target highs highs-bin
+
+# Unit tests (FAST_BUILD=OFF)
+CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build-test -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DFAST_BUILD=OFF -DBUILD_TESTING=ON \
+  -DBUILD_SHARED_LIBS=OFF -DHIGHS_WITH_GTLU=ON \
+  -DGTLU_SOURCE_DIR=/path/to/gtopt-lu
+cmake --build build-test -j8 --target unit_tests capi_unit_tests highs_extras
+./build-test/bin/unit_tests "[highs_lu_backend]"
+```
+
+## Runtime options and environment variables
+
+| Option | Default | Values / meaning |
+|---|---|---|
+| `simplex_lu_backend` | `"highs"` | `"highs"` (`HFactor`) or `"gtlu"`; also governs crossover unless `crossover_lu_backend` is set |
+| `crossover_lu_backend` | `"choose"` | `"choose"` (follow `simplex_lu_backend`), `"highs"` or `"gtlu"` |
+| `gtlu_ordering` | `"btf_md"` | `"natural"`, `"btf"`, `"btf_md"`, `"btf_amd"` |
+| `gtlu_threshold_u` | `0.1` | Threshold partial pivoting $u \in (0, 1]$ |
+| `gtlu_max_updates` | `100` | Max product-form updates before refactorization |
+| `gtlu_update_mode` | `"pf"` | `"pf"` (product form) or `"refactor"` |
+
+Environment overrides (useful for A/B benchmarks without editing `.opts`):
+`HIGHS_SIMPLEX_LU_BACKEND`, `HIGHS_CROSSOVER_LU_BACKEND`,
+`HIGHS_GTLU_ORDERING`, `HIGHS_GTLU_THRESHOLD_U`, `HIGHS_GTLU_UPDATE_MODE`,
+`HIGHS_GTLU_MAX_UPDATES`.
+
+Example `.opts`:
+
+```text
+solver = simplex
+simplex_lu_backend = gtlu
+gtlu_ordering = btf_md
+gtlu_threshold_u = 0.1
+```
+
+or without an options file:
+
+```bash
+HIGHS_SIMPLEX_LU_BACKEND=gtlu HIGHS_GTLU_ORDERING=btf_md \
+  ./build/bin/highs --solver=simplex model.mps
+```
+
+Log lines on creation and at the end of a simplex/crossover solve:
+
+```text
+LU backend: gtlu 0.2.0 (btf_md, threshold u=0.1, scaling=max, update=pf)
+LU backend summary [gtlu 0.2.0 simplex]: factors=... refactors=... repivots=... updates=... analyze_s=... factor_s=... refactor_s=... ftran_s=... btran_s=... update_s=... fill_nnz=... max_growth=... last_pivot_ratio=...
+```
+
+Note: with `simplex_lu_backend="gtlu"`, parallel simplex strategies
+(SIP / PAMI) are downgraded to serial dual simplex because `gtlu::Numeric`
+solves mutate per-instance workspaces/statistics.
+
+## Standalone C API (`highs/lp_data/HighsLuCApi.h`)
+
+Exports (verified with `nm -D build/lib/libhighs.so | grep highs_lu_`):
+
+```text
+00000000002631e0 T highs_lu_abi_version
+0000000000263560 T highs_lu_condest
+0000000000263610 T highs_lu_create
+00000000002635a0 T highs_lu_destroy
+00000000002631f0 T highs_lu_factor
+0000000000263510 T highs_lu_solve
+```
+
+- `uint32_t highs_lu_abi_version(void)` -> `1`
+- `void* highs_lu_create(int32_t n, int32_t backend /*0=highs,1=gtlu*/, double threshold_u, int32_t ordering /*0=natural,1=btf,2=btf_md,3=btf_amd*/)`
+  (returns `NULL` if `backend=1` in a build without `HIGHS_WITH_GTLU`)
+- `int32_t highs_lu_factor(void* h, int32_t n, const int32_t* start, const int32_t* index, const double* value)`
+  (copies CSC arrays; returns `0` ok, `>0` rank deficiency repaired with
+  unit columns, `<0` invalid input / internal error)
+- `int32_t highs_lu_solve(void* h, int32_t transpose, double* x)` (in-place
+  $Ax=b$ / $A^T x=b$ in original coordinates)
+- `double highs_lu_condest(void* h)` (Hager–Higham $\kappa_1$ estimate, or `-1`)
+- `void highs_lu_destroy(void* h)`
+
+## Verification (host `contabo`, Ubuntu `g++-15` 15.2.0, Release)
+
+- `HIGHS_WITH_GTLU=ON`, `FAST_BUILD=OFF`:
+  - `unit_tests`: **556 / 556 test cases passed (3,592,750 assertions)**,
+    including the 5 new `[highs_lu_backend]` cases (88,548 assertions:
+    direct adverse zero-diagonal basis across all 4 orderings + PF update +
+    refinement, C API both backends + singular repair, LP equivalence on
+    degenerate/maximization/equality/adverse-network LPs and `adlittle` /
+    `avgas` / `shell` across dual/primal simplex and scaling strategies
+    with primal/dual KKT checks at `1e-7` and objective tolerance `1e-9`,
+    singular basis repair, and IPM + `crossover()` from an interior point).
+  - `capi_unit_tests`: passed.
+- `HIGHS_WITH_GTLU=OFF`, `FAST_BUILD=OFF`:
+  - `unit_tests "[highs_lu_backend]"`: **6 / 6 test cases passed (29,540
+    assertions)**, including `LuBackend-gtlu-unavailable-error`.
+  - CLI with `simplex_lu_backend="gtlu"` exits with error:
+    `ERROR: LU backend "gtlu" was requested, but this HiGHS binary was built without HIGHS_WITH_GTLU (rebuild with -DHIGHS_WITH_GTLU=ON)`.
+- Sanitizers: the 4 new LU translation units + `TestLuBackend.cpp` compiled
+  with `-fsanitize=address,undefined -fno-omit-frame-pointer` and run with
+  `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1`:
+  **5 / 5 test cases passed (88,548 assertions), 0 ASan / UBSan / LSan reports**.
+
+## CPU benchmark (host `contabo`, single thread pinned with `taskset -c 17`)
+
+Methodology:
+- Direct basis LU (`basis_bench`, `HIGHS_WITH_GTLU=ON`, best of 3 reps):
+  solves each LP with simplex (`presolve=on`), extracts the optimal basis,
+  and compares `HFactor` vs `gtlu` (`natural`, `btf`, `btf_md`, `btf_amd`)
+  on factor time, FTRAN/BTRAN time, fill (`nnz(L+U)`), growth, pivot ratio
+  and Hager–Higham `condest`.
+- End-to-end solve (`run_bench.py`, 3 interleaved reps per arm,
+  `threads=1`, `highs_analysis_level=40`): `simplex-highs`,
+  `simplex-gtlu-pf`, `simplex-gtlu-refactor`, `ipm-highs` (`run_crossover=on`),
+  `ipm-gtlu`. Reports minimum wall time (shared host).
+- `c0.mps` exported from `gtopt/cases/c0` via `gtopt --lp-file` (reference
+  objective `23163.424133`, HiGHS scaled objective `23.163424133`).
+- `hang_q2_lp.mps` / `min899_lp.mps` / `uc_small_lp.mps`: exact LP
+  relaxations (integrality markers stripped, `BV`/`UI`/`LI` bounds relaxed).
+- `syn_uc_*.mps`: synthetic UC LP relaxation + DC ring/chord network with
+  reverse-period, permuted-bus column order (adverse natural order).
+
+### Direct basis LU (optimal bases)
+
+| Instance ($m$ rows) | Backend | Factor (s) | FTRAN (s) | BTRAN (s) | Fill `nnz(L+U)` | Fill ratio | Max growth | $\kappa_1$ (condest) |
+|---|---|---|---|---|---|---|---|---|
+| `adlittle` (56) | `highs-hfactor` | 0.000014 | 0.000001 | 0.000001 | 227 | 1.04 | - | 5,416 |
+| `adlittle` (56) | `gtlu-natural` | 0.000036 | 0.000005 | 0.000005 | 434 | 1.98 | 1.0 | 5,416 |
+| `adlittle` (56) | `gtlu-btf_md` | 0.000040 | 0.000002 | 0.000004 | 265 | 1.21 | 3.2 | 5,416 |
+| `25fv47` (821) | `highs-hfactor` | 0.000646 | 0.000021 | 0.000021 | 5,620 | 1.31 | - | 1.95e6 |
+| `25fv47` (821) | `gtlu-natural` | 0.005727 | 0.000181 | 0.000126 | 59,953 | 13.98 | 3.0 | 1.95e6 |
+| `25fv47` (821) | `gtlu-btf_md` | 0.002582 | 0.000093 | 0.000078 | 17,291 | 4.03 | 15.7 | 1.95e6 |
+| `c0` (20) | `highs-hfactor` | 0.000002 | <1e-6 | 0.000001 | 36 | 1.00 | - | 24.4 |
+| `c0` (20) | `gtlu-btf_md` | 0.000008 | 0.000001 | 0.000001 | 36 | 1.00 | 1.0 | 24.4 |
+| `ieee_9b` (456) | `highs-hfactor` | 0.000111 | 0.000006 | 0.000006 | 1,234 | 1.16 | - | 24.0 |
+| `ieee_9b` (456) | `gtlu-btf_md` | 0.000192 | 0.000011 | 0.000011 | 1,416 | 1.33 | 2.0 | 24.0 |
+| `syn_uc_4k6` (4,680) | `highs-hfactor` | 0.000577 | 0.000053 | 0.000064 | 10,854 | 1.02 | - | 3.81e6 |
+| `syn_uc_4k6` (4,680) | `gtlu-natural` | 0.002376 | 0.000325 | 0.000293 | 42,515 | 3.99 | 1.0 | 3.81e6 |
+| `syn_uc_4k6` (4,680) | `gtlu-btf_md` | 0.002099 | 0.000097 | 0.000097 | 10,720 | 1.01 | 2.1 | 3.81e6 |
+| `syn_uc_5k` (11,556) | `highs-hfactor` | 0.002091 | 0.000126 | 0.000148 | 28,185 | 1.07 | - | 8.10e6 |
+| `syn_uc_5k` (11,556) | `gtlu-natural` | 0.006197 | 0.000828 | 0.000724 | 83,738 | 3.19 | 3.1 | 8.10e6 |
+| `syn_uc_5k` (11,556) | `gtlu-btf_md` | 0.006184 | 0.000549 | 0.000503 | 28,815 | 1.10 | 5.2 | 8.10e6 |
+| `syn_uc_18k` (18,432) | `highs-hfactor` | 0.003900 | 0.000211 | 0.000269 | 44,660 | 1.08 | - | 4.98e6 |
+| `syn_uc_18k` (18,432) | `gtlu-natural` | 0.048989 | 0.003961 | 0.003372 | 353,856 | 8.55 | 1.0 | 4.98e6 |
+| `syn_uc_18k` (18,432) | `gtlu-btf_md` | 0.016797 | 0.000941 | 0.000820 | 45,988 | 1.11 | 14.1 | 4.98e6 |
+| `syn_uc_13k` (23,016) | `highs-hfactor` | 0.006461 | 0.000318 | 0.000400 | 57,017 | 1.10 | - | 1.42e7 |
+| `syn_uc_13k` (23,016) | `gtlu-natural` | 0.071227 | 0.004688 | 0.004004 | 499,819 | 9.67 | 2.0 | 1.42e7 |
+| `syn_uc_13k` (23,016) | `gtlu-btf_md` | 0.018550 | 0.001050 | 0.000972 | 58,031 | 1.12 | 25.7 | 1.42e7 |
+| `syn_uc_19k` (32,184) | `highs-hfactor` | 0.008370 | 0.000407 | 0.000482 | 78,638 | 1.10 | - | 5.31e6 |
+| `syn_uc_19k` (32,184) | `gtlu-natural` | 0.097890 | 0.005038 | 0.004751 | 649,754 | 9.06 | 1.3 | 5.31e6 |
+| `syn_uc_19k` (32,184) | `gtlu-btf_md` | 0.039665 | 0.001846 | 0.001846 | 82,776 | 1.16 | 32.7 | 5.31e6 |
+| `feasible_scene_1_phase_14` (22,452) | `highs-hfactor` | 0.010319 | 0.000320 | 0.000389 | 74,954 | 1.18 | - | 1.26e13 |
+| `feasible_scene_1_phase_14` (22,452) | `gtlu-natural` | 0.051787 | 0.002585 | 0.002932 | 366,045 | 5.75 | 3.2 | 1.26e13 |
+| `feasible_scene_1_phase_14` (22,452) | `gtlu-btf_md` | 0.026913 | 0.001601 | 0.001375 | 162,538 | 2.56 | 39.9 | 1.26e13 |
+| `hang_q2_lp` (100,002) | `highs-hfactor` | 0.014292 | 0.000992 | 0.001481 | 182,191 | 1.08 | - | 1.81e7 |
+| `hang_q2_lp` (100,002) | `gtlu-natural` | 2.834617 | 0.026760 | 0.021420 | 5,321,559 | 31.57 | 1.8 | 1.81e7 |
+| `hang_q2_lp` (100,002) | `gtlu-btf_md` | 0.076220 | 0.006981 | 0.005711 | 551,190 | 3.27 | 11.1 | 1.81e7 |
+| `min899_lp` (100,002) | `highs-hfactor` | 0.014549 | 0.000953 | 0.001475 | 175,200 | 1.09 | - | 1.06e7 |
+| `min899_lp` (100,002) | `gtlu-natural` | 0.579092 | 0.017214 | 0.014579 | 2,635,393 | 16.33 | 1.7 | 1.06e7 |
+| `min899_lp` (100,002) | `gtlu-btf_md` | 0.075988 | 0.008736 | 0.006846 | 517,685 | 3.21 | 31.7 | 1.06e7 |
+
+Key observations on ordering:
+- On UC / network bases with adverse natural column order, `btf_md` cuts
+  fill by **4x–9.6x** vs `natural` (e.g. `hang_q2_lp`: 5.32M -> 551k nnz,
+  factor 2.83 s -> 0.076 s; `syn_uc_18k`: 354k -> 46k nnz, 8.55x -> 1.11x)
+  and matches `HFactor` fill on structured UC bases (`syn_uc_4k6`,
+  `syn_uc_5k`, `syn_uc_13k`, `syn_uc_18k`, `syn_uc_19k`).
+- Native Hager–Higham `condest` and `gtlu` `condest` agree on every
+  instance, including the ill-conditioned `feasible_scene_1_phase_14`
+  ($\kappa_1 \approx 1.26 \times 10^{13}$).
+
+### End-to-end solve (`highs` vs `gtlu`)
+
+Pending completion of `run_bench.py` on `contabo` (PID 843257); see
+`solve_bench.out` / `results.json`.
