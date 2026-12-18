@@ -1,3 +1,7 @@
+#include <cstdio>
+#include <fstream>
+#include <map>
+
 #include "Avgas.h"
 #include "HCheckConfig.h"
 #include "Highs.h"
@@ -7,9 +11,6 @@
 #include "util/HighsRandom.h"
 #include "util/HighsTimer.h"
 #include "util/HighsUtils.h"
-
-#include <cstdio>
-#include <fstream>
 
 const bool dev_run = false;
 // const double inf = kHighsInf;
@@ -3736,5 +3737,134 @@ TEST_CASE("LP-dse-weight-carryover-mixed-modifications",
       REQUIRE(num_dse_weight_computation == 3);
     }
     std::remove(log_file.c_str());
+  }
+}
+
+// Dual steepest edge weights can be carried over when rows with basic
+// slacks are deleted (option "carry_over_dse_weights_when_deleting_rows"):
+// the weights of the remaining basic variables are unchanged, and
+// setting the same basis afterwards keeps them (option
+// "carry_over_dse_weights_when_setting_identical_basis"), as the MIP
+// solver does when it removes inactive cuts. The carried weights must
+// equal the weights computed from scratch for the reduced LP and basis
+TEST_CASE("LP-delete-rows-dse-weight-carryover",
+          "[highs_test_lp_modification]") {
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/adlittle.mps";
+  auto setOptions = [](Highs& highs) {
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", kSimplexString);
+    highs.setOptionValue("presolve", kHighsOffString);
+    // Weights are norms in the scaled space: no scaling, so that the
+    // reduced LP has the same (unit) scaling
+    highs.setOptionValue("simplex_scale_strategy", kSimplexScaleStrategyOff);
+    highs.setOptionValue("simplex_strategy", kSimplexStrategyDual);
+    highs.setOptionValue("simplex_dual_edge_weight_strategy",
+                         kSimplexEdgeWeightStrategySteepestEdge);
+    // Never near-optimal, so that a solve computes the weights
+    highs.setOptionValue("simplex_near_optimal_max_primal_infeasibility", 0.0);
+  };
+  // Weights of the basic variables, keyed by variable (rows as
+  // num_col + row)
+  auto weightOfVariable = [](const HighsInt num_col,
+                             const std::vector<HighsInt>& basic_variables,
+                             const double* weights) {
+    std::map<HighsInt, double> weight;
+    for (size_t i = 0; i < basic_variables.size(); i++) {
+      const HighsInt var = basic_variables[i];
+      weight[var >= 0 ? var : num_col - var - 1] = weights[i];
+    }
+    return weight;
+  };
+  for (HighsInt use_carry_over = 0; use_carry_over < 2; use_carry_over++) {
+    Highs highs;
+    setOptions(highs);
+    REQUIRE(highs.setOptionValue("carry_over_dse_weights_when_deleting_rows",
+                                 bool(use_carry_over)) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue(
+                "carry_over_dse_weights_when_setting_identical_basis",
+                bool(use_carry_over)) == HighsStatus::kOk);
+    REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    const double objective = highs.getInfo().objective_function_value;
+    REQUIRE(highs.getDualEdgeWeights() != nullptr);
+
+    // Delete the rows whose slack is basic, as the MIP solver removes
+    // inactive cuts: delete by mask, then set the reduced basis
+    const HighsInt num_col = highs.getNumCol();
+    const HighsInt num_row = highs.getNumRow();
+    HighsBasis basis = highs.getBasis();
+    std::vector<HighsInt> mask(num_row, 0);
+    HighsInt num_delete = 0;
+    for (HighsInt iRow = 0; iRow < num_row; iRow++)
+      if (basis.row_status[iRow] == HighsBasisStatus::kBasic &&
+          num_delete < num_row / 4) {
+        mask[iRow] = 1;
+        num_delete++;
+      }
+    REQUIRE(num_delete > 0);
+    // deleteRows overwrites the mask with the new row indices
+    const std::vector<HighsInt> deleted = mask;
+    REQUIRE(highs.deleteRows(mask.data()) == HighsStatus::kOk);
+    HighsInt new_row = 0;
+    for (HighsInt iRow = 0; iRow < num_row; iRow++)
+      if (!deleted[iRow]) basis.row_status[new_row++] = basis.row_status[iRow];
+    basis.row_status.resize(new_row);
+    REQUIRE(highs.setBasis(basis) == HighsStatus::kOk);
+
+    const double* carried = highs.getDualEdgeWeights();
+    if (!use_carry_over) {
+      // Without the options the weights are discarded
+      REQUIRE(carried == nullptr);
+    } else {
+      REQUIRE(carried != nullptr);
+      // The carried weights are in the order in which the next solve
+      // forms the basis: basic columns, then basic rows
+      std::vector<HighsInt> carried_basic;
+      for (HighsInt iCol = 0; iCol < num_col; iCol++)
+        if (basis.col_status[iCol] == HighsBasisStatus::kBasic)
+          carried_basic.push_back(iCol);
+      for (HighsInt iRow = 0; iRow < new_row; iRow++)
+        if (basis.row_status[iRow] == HighsBasisStatus::kBasic)
+          carried_basic.push_back(-iRow - 1);
+      REQUIRE(HighsInt(carried_basic.size()) == new_row);
+      const std::map<HighsInt, double> carried_weight =
+          weightOfVariable(num_col, carried_basic, carried);
+
+      // The weights of the reduced LP and basis, from scratch
+      Highs fresh;
+      setOptions(fresh);
+      REQUIRE(fresh.passModel(highs.getLp()) == HighsStatus::kOk);
+      REQUIRE(fresh.setBasis(basis) == HighsStatus::kOk);
+      REQUIRE(fresh.run() == HighsStatus::kOk);
+      REQUIRE(fresh.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(fresh.getInfo().simplex_iteration_count == 0);
+      std::vector<HighsInt> fresh_basic(new_row);
+      REQUIRE(fresh.getBasicVariables(fresh_basic.data()) == HighsStatus::kOk);
+      // Exact weights: squared norms of the rows of the basis inverse
+      std::vector<double> exact(new_row);
+      std::vector<double> inverse_row(new_row);
+      for (HighsInt i = 0; i < new_row; i++) {
+        REQUIRE(fresh.getBasisInverseRow(i, inverse_row.data()) ==
+                HighsStatus::kOk);
+        exact[i] = 0;
+        for (const double v : inverse_row) exact[i] += v * v;
+      }
+      const std::map<HighsInt, double> fresh_weight =
+          weightOfVariable(num_col, fresh_basic, exact.data());
+      REQUIRE(fresh_weight.size() == carried_weight.size());
+      for (const auto& entry : fresh_weight) {
+        REQUIRE(carried_weight.count(entry.first) == 1);
+        REQUIRE(std::fabs(carried_weight.at(entry.first) - entry.second) <=
+                1e-8 * std::max(1.0, entry.second));
+      }
+    }
+    // The reduced LP has the same optimum, reached without iterations
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(highs.getInfo().simplex_iteration_count == 0);
+    REQUIRE(std::fabs(highs.getInfo().objective_function_value - objective) <=
+            1e-9 * std::max(1.0, std::fabs(objective)));
   }
 }

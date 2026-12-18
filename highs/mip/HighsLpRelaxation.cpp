@@ -207,6 +207,18 @@ HighsLpRelaxation::HighsLpRelaxation(const HighsMipSolver& mipsolver)
   lpsolver.setOptionValue(
       "simplex_near_optimal_max_primal_infeasibility",
       mipsolver.options_mip_->simplex_near_optimal_max_primal_infeasibility);
+  // Dual steepest edge weights carried over when cuts are added and
+  // removed, instead of recomputed (one BTRAN per row) at the next solve
+  lpsolver.setOptionValue(
+      "carry_over_dse_weights_when_adding_rows",
+      mipsolver.options_mip_->carry_over_dse_weights_when_adding_rows);
+  lpsolver.setOptionValue(
+      "carry_over_dse_weights_when_deleting_rows",
+      mipsolver.options_mip_->carry_over_dse_weights_when_deleting_rows);
+  lpsolver.setOptionValue(
+      "carry_over_dse_weights_when_setting_identical_basis",
+      mipsolver.options_mip_
+          ->carry_over_dse_weights_when_setting_identical_basis);
   status = Status::kNotSet;
   numlpiters = 0;
   avgSolveIters = 0;

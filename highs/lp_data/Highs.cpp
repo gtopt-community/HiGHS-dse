@@ -3188,6 +3188,34 @@ HighsStatus Highs::setBasis(const HighsBasis& basis,
   std::vector<HighsInt> resident_basic_index;
   if (consider_carry_over_dse_weights)
     resident_basic_index = ekk_instance_.basis_.basicIndex_;
+  // Weights carried over by deleting (or adding) rows have no resident
+  // simplex basis: they are in the order of the basic variables of the
+  // HiGHS basis, so they are kept when a basis with the same basic
+  // variables is set
+  const auto sameBasicVariables = [](const HighsBasis& a, const HighsBasis& b) {
+    if (a.col_status.size() != b.col_status.size() ||
+        a.row_status.size() != b.row_status.size())
+      return false;
+    for (size_t iCol = 0; iCol < a.col_status.size(); iCol++)
+      if ((a.col_status[iCol] == HighsBasisStatus::kBasic) !=
+          (b.col_status[iCol] == HighsBasisStatus::kBasic))
+        return false;
+    for (size_t iRow = 0; iRow < a.row_status.size(); iRow++)
+      if ((a.row_status[iRow] == HighsBasisStatus::kBasic) !=
+          (b.row_status[iRow] == HighsBasisStatus::kBasic))
+        return false;
+    return true;
+  };
+  const bool keep_carried_dse_weights =
+      kCarryOverDseWeightsWhenSettingIdenticalBasis &&
+      options_.carry_over_dse_weights_when_setting_identical_basis &&
+      lp.num_row_ > 0 && ekk_instance_.dual_edge_weights_carried_ &&
+      ekk_instance_.status_.has_dual_steepest_edge_weights &&
+      HighsInt(ekk_instance_.dual_edge_weight_.size()) == lp.num_row_ &&
+      basis_.valid && !basis.alien && sameBasicVariables(basis_, basis);
+  std::vector<double> kept_dual_edge_weight;
+  if (keep_carried_dse_weights)
+    kept_dual_edge_weight = ekk_instance_.dual_edge_weight_;
   if (basis.alien) {
     // An alien basis needs to be checked properly, since it may be
     // singular, or even incomplete.
@@ -3272,8 +3300,15 @@ HighsStatus Highs::setBasis(const HighsBasis& basis,
 
   // Follow implications of a new HiGHS basis
   newHighsBasis();
-  if (carry_over_dse_weights)
+  if (carry_over_dse_weights) {
     ekk_instance_.setCarriedDualEdgeWeights(carried_dual_edge_weight, lp);
+  } else if (keep_carried_dse_weights) {
+    highsLogDev(options_.log_options, HighsLogType::kInfo,
+                "Highs::setBasis: Keep %" HIGHSINT_FORMAT
+                " carried dual steepest edge weights for identical basis\n",
+                HighsInt(kept_dual_edge_weight.size()));
+    ekk_instance_.setCarriedDualEdgeWeights(kept_dual_edge_weight, lp);
+  }
   // Can't use returnFromHighs since...
   return HighsStatus::kOk;
 }

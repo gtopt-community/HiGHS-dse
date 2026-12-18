@@ -810,6 +810,34 @@ static void deleteBasisCols(HighsBasis& basis,
   if (deleted_basic) basis.valid = false;
 }
 
+// Delete the entries of index_collection from a vector of row indices,
+// as deleteBasisEntries does for basis status values
+static void deleteRowIndexEntries(std::vector<HighsInt>& entries,
+                                  const HighsIndexCollection& index_collection,
+                                  const HighsInt entry_dim) {
+  assert(static_cast<size_t>(entry_dim) == entries.size());
+  HighsInt from_k;
+  HighsInt to_k;
+  limits(index_collection, from_k, to_k);
+  if (from_k > to_k) return;
+  HighsInt delete_from_entry;
+  HighsInt delete_to_entry;
+  HighsInt keep_from_entry;
+  HighsInt keep_to_entry = -1;
+  HighsInt current_set_entry = 0;
+  HighsInt new_num_entry = 0;
+  for (HighsInt k = from_k; k <= to_k; k++) {
+    updateOutInIndex(index_collection, delete_from_entry, delete_to_entry,
+                     keep_from_entry, keep_to_entry, current_set_entry);
+    if (k == from_k) new_num_entry = delete_from_entry;
+    if (delete_to_entry >= entry_dim - 1) break;
+    for (HighsInt entry = keep_from_entry; entry <= keep_to_entry; entry++)
+      entries[new_num_entry++] = entries[entry];
+    if (keep_to_entry >= entry_dim - 1) break;
+  }
+  entries.resize(new_num_entry);
+}
+
 static void deleteBasisRows(HighsBasis& basis,
                             const HighsIndexCollection& index_collection,
                             const HighsInt original_num_row) {
@@ -885,6 +913,37 @@ void Highs::deleteRowsInterface(HighsIndexCollection& index_collection) {
   // Keep a copy of the original number of rows to check whether
   // any rows have been removed, and if there is mask to be updated
   HighsInt original_num_row = lp.num_row_;
+  // Possibly carry over the dual steepest edge weights when rows are
+  // deleted (option "carry_over_dse_weights_when_deleting_rows").
+  // Deleting a row whose slack is basic removes that row and its basic
+  // slack from the basis matrix: the rows of the inverse for the other
+  // basic variables are those of the remaining basis matrix padded with
+  // a zero, so their weights - norms of those rows - are unchanged.
+  // When the resident weights were computed for the same basic
+  // variables as the HiGHS basis, they are identified with the basic
+  // variables now, and gathered for the remaining basic variables after
+  // the deletion, if only rows with basic slacks were deleted
+  const HighsInt num_col = lp.num_col_;
+  const bool consider_carry_over_dse_weights =
+      options_.carry_over_dse_weights_when_deleting_rows && basis.useful &&
+      basis.valid && ekk_instance_.status_.has_dual_steepest_edge_weights &&
+      HighsInt(ekk_instance_.dual_edge_weight_.size()) == original_num_row &&
+      HighsInt(ekk_instance_.basis_.basicIndex_.size()) == original_num_row &&
+      ekkBasisSetIsHighsBasis(ekk_instance_.basis_, basis, num_col,
+                              original_num_row);
+  std::vector<double> scattered_dual_edge_weight;
+  std::vector<HighsInt> original_row;
+  if (consider_carry_over_dse_weights) {
+    scattered_dual_edge_weight.assign(num_col + original_num_row, 0.0);
+    for (HighsInt i = 0; i < original_num_row; i++)
+      scattered_dual_edge_weight[ekk_instance_.basis_.basicIndex_[i]] =
+          ekk_instance_.dual_edge_weight_[i];
+    // original_row[new row] = its row before the deletion
+    original_row.resize(original_num_row);
+    for (HighsInt iRow = 0; iRow < original_num_row; iRow++)
+      original_row[iRow] = iRow;
+    deleteRowIndexEntries(original_row, index_collection, original_num_row);
+  }
 
   lp.deleteRows(index_collection);
   // Bail out if no rows were actually deleted
@@ -915,6 +974,29 @@ void Highs::deleteRowsInterface(HighsIndexCollection& index_collection) {
 
   // Determine any implications for simplex data
   ekk_instance_.deleteRows(index_collection);
+  if (consider_carry_over_dse_weights && basis.valid &&
+      HighsInt(original_row.size()) == lp.num_row_) {
+    // Only rows with basic slacks were deleted: gather the weights of
+    // the remaining basic variables in the order that HEkk::setBasis
+    // forms the basis of the next solve
+    std::vector<double> carried_dual_edge_weight(lp.num_row_, 1.0);
+    HighsInt num_basic = 0;
+    for (HighsInt iCol = 0; iCol < num_col; iCol++)
+      if (basis.col_status[iCol] == HighsBasisStatus::kBasic)
+        carried_dual_edge_weight[num_basic++] =
+            scattered_dual_edge_weight[iCol];
+    for (HighsInt iRow = 0; iRow < lp.num_row_; iRow++)
+      if (basis.row_status[iRow] == HighsBasisStatus::kBasic)
+        carried_dual_edge_weight[num_basic++] =
+            scattered_dual_edge_weight[num_col + original_row[iRow]];
+    if (num_basic == lp.num_row_) {
+      highsLogDev(options_.log_options, HighsLogType::kInfo,
+                  "Highs::deleteRows: Carried over %" HIGHSINT_FORMAT
+                  " dual steepest edge weights\n",
+                  num_basic);
+      ekk_instance_.setCarriedDualEdgeWeights(carried_dual_edge_weight, lp);
+    }
+  }
   if (index_collection.is_mask_) {
     HighsInt new_row = 0;
     for (HighsInt row = 0; row < original_num_row; row++) {
