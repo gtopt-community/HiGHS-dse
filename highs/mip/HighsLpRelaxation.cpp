@@ -205,8 +205,9 @@ HighsLpRelaxation::HighsLpRelaxation(const HighsMipSolver& mipsolver)
   lpsolver.setOptionValue("ipm_cleanup_simplex_strategy",
                           mipsolver.options_mip_->ipm_cleanup_simplex_strategy);
   lpsolver.setOptionValue(
-      "simplex_near_optimal_max_primal_infeasibility",
-      mipsolver.options_mip_->simplex_near_optimal_max_primal_infeasibility);
+      "ipm_cleanup_near_optimal_max_primal_infeasibility",
+      mipsolver.options_mip_
+          ->ipm_cleanup_near_optimal_max_primal_infeasibility);
   // Dual steepest edge weights carried over when cuts are added and
   // removed, instead of recomputed (one BTRAN per row) at the next solve
   lpsolver.setOptionValue(
@@ -1498,9 +1499,10 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
         ipm.setOptionValue(
             "ipm_cleanup_simplex_strategy",
             mipsolver.options_mip_->ipm_cleanup_simplex_strategy);
-        ipm.setOptionValue("simplex_near_optimal_max_primal_infeasibility",
-                           mipsolver.options_mip_
-                               ->simplex_near_optimal_max_primal_infeasibility);
+        ipm.setOptionValue(
+            "ipm_cleanup_near_optimal_max_primal_infeasibility",
+            mipsolver.options_mip_
+                ->ipm_cleanup_near_optimal_max_primal_infeasibility);
         ipm.passModel(lpsolver.getLp());
         mipsolver.mipdata_->forwardInterruptToInnerLp(ipm, /*may_poll=*/true);
         // todo @ Julian : If you remove this you can see the looping on

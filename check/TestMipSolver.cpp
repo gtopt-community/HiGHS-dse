@@ -3056,9 +3056,9 @@ TEST_CASE("mip-ipm-cleanup-simplex-strategy", "[highs_test_mip_solver]") {
     REQUIRE(highs.setOptionValue("ipm_cleanup_simplex_strategy", strategy) ==
             HighsStatus::kOk);
     const double near_optimal = 10.0 * (strategy + 2);
-    REQUIRE(
-        highs.setOptionValue("simplex_near_optimal_max_primal_infeasibility",
-                             near_optimal) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue(
+                "ipm_cleanup_near_optimal_max_primal_infeasibility",
+                near_optimal) == HighsStatus::kOk);
     REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
     HighsCallback callback(&highs);
     HighsSolution solution;
@@ -3076,11 +3076,13 @@ TEST_CASE("mip-ipm-cleanup-simplex-strategy", "[highs_test_mip_solver]") {
         strategy);
     REQUIRE(heuristic_lp.getLpSolver()
                 .getOptions()
-                .simplex_near_optimal_max_primal_infeasibility == near_optimal);
+                .ipm_cleanup_near_optimal_max_primal_infeasibility ==
+            near_optimal);
     REQUIRE(mipsolver.mipdata_->getLp()
                 .getLpSolver()
                 .getOptions()
-                .simplex_near_optimal_max_primal_infeasibility == near_optimal);
+                .ipm_cleanup_near_optimal_max_primal_infeasibility ==
+            near_optimal);
   }
 }
 

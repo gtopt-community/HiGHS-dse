@@ -294,8 +294,16 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
           const HighsInt simplex_strategy = options.simplex_strategy;
           if (options.ipm_cleanup_simplex_strategy >= 0)
             options.simplex_strategy = options.ipm_cleanup_simplex_strategy;
+          // Only the clean-up uses its own near-optimal threshold: later
+          // dual simplex solves from the basis keep the default
+          const double near_optimal_max_primal_infeasibility =
+              options.simplex_near_optimal_max_primal_infeasibility;
+          options.simplex_near_optimal_max_primal_infeasibility =
+              options.ipm_cleanup_near_optimal_max_primal_infeasibility;
           return_status = simplexSolve();
           options.simplex_strategy = simplex_strategy;
+          options.simplex_near_optimal_max_primal_infeasibility =
+              near_optimal_max_primal_infeasibility;
           if (return_status == HighsStatus::kError) return return_status;
         }  // options.run_crossover == kHighsOnString
            // clang-format off

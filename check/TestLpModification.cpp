@@ -3761,8 +3761,6 @@ TEST_CASE("LP-delete-rows-dse-weight-carryover",
     highs.setOptionValue("simplex_strategy", kSimplexStrategyDual);
     highs.setOptionValue("simplex_dual_edge_weight_strategy",
                          kSimplexEdgeWeightStrategySteepestEdge);
-    // Never near-optimal, so that a solve computes the weights
-    highs.setOptionValue("simplex_near_optimal_max_primal_infeasibility", 0.0);
   };
   // Weights of the basic variables, keyed by variable (rows as
   // num_col + row)

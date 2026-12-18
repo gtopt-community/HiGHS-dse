@@ -377,6 +377,10 @@ struct HighsOptionsStruct {
   bool solver_select_require_basis;
   HighsInt simplex_strategy;
   HighsInt ipm_cleanup_simplex_strategy;
+  double ipm_cleanup_near_optimal_max_primal_infeasibility;
+  // Not an option: the near-optimal threshold of dual simplex, set from
+  // ipm_cleanup_near_optimal_max_primal_infeasibility during the
+  // clean-up after an imprecise IPM crossover
   double simplex_near_optimal_max_primal_infeasibility;
   HighsInt simplex_scale_strategy;
   HighsInt simplex_crash_strategy;
@@ -595,6 +599,7 @@ struct HighsOptionsStruct {
         solver_select_require_basis(false),
         simplex_strategy(0),
         ipm_cleanup_simplex_strategy(-1),
+        ipm_cleanup_near_optimal_max_primal_infeasibility(1e-3),
         simplex_near_optimal_max_primal_infeasibility(1e-3),
         simplex_scale_strategy(0),
         simplex_crash_strategy(0),
@@ -983,13 +988,13 @@ class HighsOptions : public HighsOptionsStruct {
     records.push_back(record_int);
 
     record_double = new OptionRecordDouble(
-        "simplex_near_optimal_max_primal_infeasibility",
-        "Dual simplex from a dual feasible basis with fewer than 1000 primal "
+        "ipm_cleanup_near_optimal_max_primal_infeasibility",
+        "In the simplex clean-up after an imprecise IPM crossover, dual "
+        "simplex from a dual feasible basis with fewer than 1000 primal "
         "infeasibilities, all below this value, is near-optimal: no cost "
         "perturbation, and Devex rather than computing dual steepest edge "
-        "weights for a non-logical basis (costly on large LPs, e.g. the "
-        "clean-up after crossover)",
-        advanced, &simplex_near_optimal_max_primal_infeasibility, 0.0, 1e-3,
+        "weights for the crossover basis (one BTRAN per row)",
+        advanced, &ipm_cleanup_near_optimal_max_primal_infeasibility, 0.0, 1e-3,
         kHighsInf);
     records.push_back(record_double);
 

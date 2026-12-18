@@ -782,8 +782,9 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
           HighsStatus::kError);
   REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy",
                            kSimplexStrategyMax + 1) == HighsStatus::kError);
-  REQUIRE(h.getOptions().simplex_near_optimal_max_primal_infeasibility == 1e-3);
-  REQUIRE(h.setOptionValue("simplex_near_optimal_max_primal_infeasibility",
+  REQUIRE(h.getOptions().ipm_cleanup_near_optimal_max_primal_infeasibility ==
+          1e-3);
+  REQUIRE(h.setOptionValue("ipm_cleanup_near_optimal_max_primal_infeasibility",
                            -1.0) == HighsStatus::kError);
 #ifdef HIPO
   // HiPO's crossover on these relaxations is imprecise, so HiGHS cleans
@@ -807,7 +808,7 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
         REQUIRE(highs.setOptionValue("ipm_cleanup_simplex_strategy",
                                      strategy) == HighsStatus::kOk);
         REQUIRE(highs.setOptionValue(
-                    "simplex_near_optimal_max_primal_infeasibility",
+                    "ipm_cleanup_near_optimal_max_primal_infeasibility",
                     near_optimal) == HighsStatus::kOk);
         REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
         const HighsInt simplex_strategy = highs.getOptions().simplex_strategy;
@@ -816,6 +817,10 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
         REQUIRE(highs.getBasis().valid);
         REQUIRE(highs.getInfo().simplex_iteration_count > 0);
         REQUIRE(highs.getOptions().simplex_strategy == simplex_strategy);
+        // The clean-up's threshold is not left for later solves
+        REQUIRE(
+            highs.getOptions().simplex_near_optimal_max_primal_infeasibility ==
+            1e-3);
         const double objective = highs.getInfo().objective_function_value;
         if (first) objective0 = objective;
         first = false;
@@ -825,14 +830,14 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
     }
   }
 #endif
-  // Dual simplex from scratch is unaffected by the threshold
+  // An LP solved by simplex alone is unaffected by the threshold
   const std::string model_file =
       std::string(HIGHS_DIR) + "/check/instances/adlittle.mps";
   double objective0 = 0;
   for (const double near_optimal : {1e-3, 1e3}) {
     Highs highs;
     highs.setOptionValue("output_flag", dev_run);
-    highs.setOptionValue("simplex_near_optimal_max_primal_infeasibility",
+    highs.setOptionValue("ipm_cleanup_near_optimal_max_primal_infeasibility",
                          near_optimal);
     REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
     REQUIRE(highs.run() == HighsStatus::kOk);
