@@ -4054,15 +4054,25 @@ void HEkk::putIterate() {
 HighsStatus HEkk::getIterate() {
   SimplexIterate& iterate = this->simplex_nla_.simplex_iterate_;
   if (!iterate.valid_) return HighsStatus::kError;
+  // Rows or columns added or deleted since putIterate: the saved basis
+  // and INVERT are of another LP
+  if (static_cast<HighsInt>(iterate.basis_.basicIndex_.size()) !=
+          this->lp_.num_row_ ||
+      static_cast<HighsInt>(iterate.basis_.nonbasicFlag_.size()) !=
+          this->lp_.num_col_ + this->lp_.num_row_)
+    return HighsStatus::kError;
   this->basis_ = iterate.basis_;
   this->simplex_nla_.setBasicIndexPointers(this->basis_.basicIndex_.data());
-  this->simplex_nla_.getInvert();
+  // An LU backend may refuse the saved factor (it no longer matches the
+  // basis or the matrix): the next solve then refactors from basis_
+  const bool have_invert = this->simplex_nla_.getInvert();
   if (iterate.dual_edge_weight_.size()) {
     this->dual_edge_weight_ = iterate.dual_edge_weight_;
   } else {
     this->status_.has_dual_steepest_edge_weights = false;
   }
-  this->status_.has_invert = true;
+  this->status_.has_invert = have_invert;
+  if (!have_invert) this->status_.has_fresh_invert = false;
   return HighsStatus::kOk;
 }
 

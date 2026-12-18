@@ -114,14 +114,11 @@ struct HighsGtluBasisBackend::Impl {
   mutable gtlu::BasisLu basis_lu_;
   std::vector<HighsInt> basis_order_;
 
-  // B as factored when it did not come from [A | I] (setInvert); empty
-  // otherwise: build() factors from A and basic_index_ directly
-  std::vector<HighsInt> b_start_;
-  std::vector<HighsInt> b_index_;
-  std::vector<double> b_value_;
-  std::vector<std::vector<std::pair<HighsInt, double>>> col_override_;
-  mutable std::vector<std::pair<HighsInt, double>> last_in_;
+  // An entering-column FTRAN (packFlag) since the last update: BasisLu
+  // saved its spike, which the Forrest-Tomlin update consumes
   mutable bool last_in_valid_ = false;
+  // Scatter buffer of setInvert's column check (all zero between calls)
+  std::vector<double> col_check_;
 
   mutable std::vector<gtlu::Index> col_buf_;
   mutable std::vector<gtlu::Index> row_buf_;
@@ -205,7 +202,7 @@ struct HighsGtluBasisBackend::Impl {
       if (a_value_[k] != 0.0) f(a_index_[k], a_value_[k]);
   }
 
-  // Starts a new INVERT: no column overrides, the basis entry count.
+  // Starts a new INVERT: the basis entry count.
   void resetBasisColumns() {
     const HighsInt n = num_row_;
     HighsInt num_el = 0;
@@ -214,13 +211,6 @@ struct HighsGtluBasisBackend::Impl {
       num_el += var >= num_col_ ? 1 : a_start_[var + 1] - a_start_[var];
     }
     basis_matrix_num_el_ = num_el;
-    b_start_.clear();
-    b_index_.clear();
-    b_value_.clear();
-    if (static_cast<HighsInt>(col_override_.size()) != n) {
-      col_override_.resize(n);
-    }
-    for (auto& ov : col_override_) ov.clear();
   }
 
   gtlu::CscView matrixView() const {
@@ -363,20 +353,7 @@ struct HighsGtluBasisBackend::Impl {
     // spike (a wrong Forrest-Tomlin row eta, refused as unstable) and
     // record row_ep as the new basic column for getInvert().
     const bool entering = !transpose && rhs.packFlag;
-    if (entering) {
-      if (rhs.count >= 0) {
-        last_in_.resize(rhs.count);
-        for (HighsInt k = 0; k < rhs.count; k++) {
-          last_in_[k] = {rhs.index[k], rhs.array[rhs.index[k]]};
-        }
-      } else {
-        last_in_.clear();
-        for (HighsInt i = 0; i < rhs.size; i++) {
-          if (rhs.array[i] != 0.0) last_in_.push_back({i, rhs.array[i]});
-        }
-      }
-      last_in_valid_ = true;
-    }
+    if (entering) last_in_valid_ = true;
     gtlu::SparseVec sv;
     adoptHVector(rhs, sv);
     // HEkk solves several kinds of right-hand side (row_ep, col_aq,
@@ -472,15 +449,11 @@ struct HighsGtluBasisBackend::Impl {
       case gtlu::UpdateStatus::ok:
       case gtlu::UpdateStatus::refactor_needed:
         diag_.num_updates++;
-        if (last_in_valid_) {
-          col_override_[p] = last_in_;
-          if (st == gtlu::UpdateStatus::refactor_needed)
-            *hint = kRebuildReasonUpdateLimitReached;
-        } else {
-          // No entering-column FTRAN recorded: getInvert() could not
-          // reproduce B_k, so rebuild from basic_index_ instead.
+        // No entering-column FTRAN since the last update: the spike
+        // BasisLu used is not this column's, so rebuild from
+        // basic_index_ instead.
+        if (!last_in_valid_ || st == gtlu::UpdateStatus::refactor_needed)
           *hint = kRebuildReasonUpdateLimitReached;
-        }
         break;
       case gtlu::UpdateStatus::unstable:
         diag_.num_repivots++;
@@ -590,81 +563,124 @@ struct HighsGtluBasisBackend::Impl {
     return diag_.last_condest;
   }
 
+  // The saved INVERT is B_k itself: slot j holds the [A | I] column of
+  // the variable HEkk has basic in row j.  A Forrest-Tomlin update
+  // replaces slot p by the entering column and HEkk puts the entering
+  // variable in basicIndex_[p], so basic_index_ (never the order of the
+  // last build, which still lists the leaving variables) names B_k.
   InvertibleRepresentation getInvert() const {
     InvertibleRepresentation inv;
     const HighsInt n = num_row_;
-    inv.u_start.assign(n + 1, 0);
-    inv.u_pivot_index = basis_order_;
-    // u_pivot_index holds the basic variables (setInvert's convention),
-    // which run over [0, num_col + num_row): the lookup covers them all
+    inv.u_start.assign(std::max(n, HighsInt{0}) + 1, 0);
+    inv.pf_start.push_back(0);
+    if (n <= 0 || basic_index_ == nullptr) return inv;
+    inv.u_pivot_index.assign(basic_index_, basic_index_ + n);
     inv.u_pivot_lookup.assign(num_col_ + num_row_, -1);
     for (HighsInt j = 0; j < n; j++) {
-      const HighsInt var = basis_order_[j];
-      if (var >= 0 && var < num_col_ + num_row_) inv.u_pivot_lookup[var] = j;
-    }
-    const bool from_b = !b_start_.empty();
-    for (HighsInt j = 0; j < n; j++) {
-      if (!col_override_[j].empty()) {
-        for (const auto& [r, v] : col_override_[j]) {
-          inv.u_index.push_back(r);
-          inv.u_value.push_back(v);
-        }
-      } else if (from_b) {
-        for (HighsInt k = b_start_[j]; k < b_start_[j + 1]; k++) {
-          inv.u_index.push_back(b_index_[k]);
-          inv.u_value.push_back(b_value_[k]);
-        }
-      } else {
-        forBasisColumn(basis_order_[j], [&](const HighsInt r, const double v) {
-          inv.u_index.push_back(r);
-          inv.u_value.push_back(v);
-        });
+      const HighsInt var = basic_index_[j];
+      if (var < 0 || var >= num_col_ + num_row_) {
+        // Not a basis of this LP: an empty INVERT that setInvert refuses
+        inv.u_pivot_index.clear();
+        inv.u_index.clear();
+        inv.u_value.clear();
+        return inv;
       }
+      inv.u_pivot_lookup[var] = j;
+      forBasisColumn(var, [&](const HighsInt r, const double v) {
+        inv.u_index.push_back(r);
+        inv.u_value.push_back(v);
+      });
       inv.u_start[j + 1] = static_cast<HighsInt>(inv.u_index.size());
     }
-    inv.pf_start.push_back(0);
     return inv;
   }
 
-  void setInvert(const InvertibleRepresentation& invert) {
+  // Is `invert` B for HEkk's restored basis (basic_index_) and the
+  // current matrix?  O(nnz(B)): the factorization dominates.
+  bool invertMatchesBasis(const InvertibleRepresentation& invert) {
     const HighsInt n = num_row_;
-    if (n <= 0 || static_cast<HighsInt>(invert.u_pivot_index.size()) < n ||
+    if (static_cast<HighsInt>(invert.u_pivot_index.size()) != n ||
         static_cast<HighsInt>(invert.u_start.size()) != n + 1 ||
         invert.u_index.size() != invert.u_value.size() ||
-        (!invert.u_index.empty() &&
-         static_cast<HighsInt>(invert.u_index.size()) != invert.u_start[n])) {
-      force_repivot_ = true;
-      return;
+        invert.u_start[0] != 0 ||
+        static_cast<size_t>(invert.u_start[n]) != invert.u_index.size()) {
+      return false;
     }
-    std::vector<gtlu::Index> start_buf, idx_buf;
-    const gtlu::CscView b_view{
-        n,
-        n,
-        asGtluIndices(invert.u_start.data(), static_cast<size_t>(n) + 1,
-                      start_buf),
-        asGtluIndices(invert.u_index.data(), invert.u_index.size(), idx_buf),
-        std::span<const double>(invert.u_value.data(), invert.u_value.size()),
-    };
-    auto res = basis_lu_.factor(b_view);
-    if (!res) {
-      force_repivot_ = true;
-      return;
+    col_check_.assign(n, 0.0);
+    bool ok = true;
+    for (HighsInt j = 0; j < n && ok; j++) {
+      const HighsInt var = basic_index_[j];
+      if (invert.u_pivot_index[j] != var || var < 0 ||
+          var >= num_col_ + num_row_) {
+        ok = false;
+        break;
+      }
+      const HighsInt s0 = invert.u_start[j];
+      const HighsInt s1 = invert.u_start[j + 1];
+      if (s1 < s0) {
+        ok = false;
+        break;
+      }
+      for (HighsInt k = s0; k < s1; k++) {
+        const HighsInt r = invert.u_index[k];
+        if (r < 0 || r >= n || col_check_[r] != 0.0 ||
+            invert.u_value[k] == 0.0) {
+          ok = false;
+          break;
+        }
+        col_check_[r] = invert.u_value[k];
+      }
+      HighsInt count = 0;
+      if (ok) {
+        forBasisColumn(var, [&](const HighsInt r, const double v) {
+          count++;
+          if (r < 0 || r >= n || col_check_[r] != v) ok = false;
+        });
+        if (count != s1 - s0) ok = false;
+      }
+      for (HighsInt k = s0; k < s1; k++) {
+        const HighsInt r = invert.u_index[k];
+        if (r >= 0 && r < n) col_check_[r] = 0.0;
+      }
     }
-    std::copy_n(invert.u_pivot_index.data(), n, basic_index_);
-    basis_order_.assign(invert.u_pivot_index.begin(),
-                        invert.u_pivot_index.begin() + n);
-    b_start_ = invert.u_start;
-    b_index_ = invert.u_index;
-    b_value_ = invert.u_value;
-    col_override_.assign(n, {});
+    return ok;
+  }
+
+  // Restores the factor of HEkk's restored basis.  HEkk::getIterate has
+  // already put the saved basis in basic_index_: never write it here (a
+  // basicIndex_ that disagrees with nonbasicFlag_ corrupts HEkk's
+  // partitioned row matrix).  False: no factor, HEkk refactors.
+  bool setInvert(const InvertibleRepresentation& invert) {
+    const HighsInt n = num_row_;
+    if (n <= 0) return true;
     last_in_valid_ = false;
+    refactor_info_.clear();
+    if (basic_index_ == nullptr || num_basic_ < n || a_start_ == nullptr ||
+        !invertMatchesBasis(invert)) {
+      basis_lu_ = gtlu::BasisLu(basis_opts_);
+      force_repivot_ = true;
+      return false;
+    }
+    resetBasisColumns();
+    const auto t0 = Clock::now();
+    auto res = basis_lu_.factor(matrixView(), basicView());
+    diag_.factor_seconds += elapsedSeconds(t0);
+    diag_.num_factorizations++;
+    if (!res) {
+      // Singular B: HEkk's own INVERT repairs it and fixes nonbasicFlag_
+      basis_lu_ = gtlu::BasisLu(basis_opts_);
+      force_repivot_ = true;
+      return false;
+    }
+    basis_order_.assign(basic_index_, basic_index_ + n);
     row_with_no_pivot_.clear();
     var_with_no_pivot_.clear();
     rank_deficiency_ = 0;
-    refactor_info_.clear();
     force_repivot_ = false;
-    basis_matrix_num_el_ = static_cast<HighsInt>(b_index_.size());
     updateFactorStats();
+    refactor_info_.use = true;
+    refactor_info_.build_synthetic_tick = build_synthetic_tick_;
+    return true;
   }
 };
 
@@ -706,11 +722,6 @@ void HighsGtluBasisBackend::setup(
   impl_->setLogOptions(log_options);
   impl_->basis_lu_ = gtlu::BasisLu(impl_->basis_opts_);
   impl_->basis_order_.clear();
-  impl_->b_start_.clear();
-  impl_->b_index_.clear();
-  impl_->b_value_.clear();
-  impl_->col_override_.clear();
-  impl_->last_in_.clear();
   impl_->last_in_valid_ = false;
   impl_->diag_ = HighsLuDiagnostics();
   impl_->force_repivot_ = true;
@@ -799,7 +810,6 @@ void HighsGtluBasisBackend::addRows(const HighsSparseMatrix* ar_matrix) {
   impl_->a_value_ = ar_matrix->value_.data();
   impl_->basis_lu_ = gtlu::BasisLu(impl_->basis_opts_);
   impl_->basis_order_.clear();
-  impl_->col_override_.clear();
   impl_->last_in_valid_ = false;
   impl_->force_repivot_ = true;
 }
@@ -808,8 +818,8 @@ InvertibleRepresentation HighsGtluBasisBackend::getInvert() const {
   return impl_->getInvert();
 }
 
-void HighsGtluBasisBackend::setInvert(const InvertibleRepresentation& invert) {
-  impl_->setInvert(invert);
+bool HighsGtluBasisBackend::setInvert(const InvertibleRepresentation& invert) {
+  return impl_->setInvert(invert);
 }
 
 HighsInt HighsGtluBasisBackend::rankDeficiency() const {

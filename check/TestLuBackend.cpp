@@ -461,14 +461,17 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
       REQUIRE(backend.solveOriginal(true, x_gtlu.data()) == 0);
       REQUIRE(solveResidual(n, cur_start, cur_index, cur_value, x_gtlu, b,
                             true) < 1e-11);
-
-      const InvertibleRepresentation inv = backend.getInvert();
-      backend.setInvert(inv);
-      x_gtlu = b;
-      REQUIRE(backend.solveOriginal(false, x_gtlu.data()) == 0);
-      REQUIRE(solveResidual(n, cur_start, cur_index, cur_value, x_gtlu, b,
-                            false) < 1e-11);
     }
+    // getInvert / setInvert restore the factor of the basis named by
+    // basic_index (HEkk::getIterate restores basicIndex_ first).  The
+    // updates above put columns that are no column of [A | I] in the
+    // slots and left basic_index alone, so the restored INVERT is that
+    // of B = A (basic_index = 0..n-1), not of the updated matrix.
+    const InvertibleRepresentation inv = backend.getInvert();
+    REQUIRE(backend.setInvert(inv));
+    x_gtlu = b;
+    REQUIRE(backend.solveOriginal(false, x_gtlu.data()) == 0);
+    REQUIRE(solveResidual(n, start, index, value, x_gtlu, b, false) < 1e-11);
   }
 #endif
 }
@@ -709,6 +712,244 @@ TEST_CASE("LuBackend-crossover", "[highs_lu_backend]") {
   }
   interior.resetThreadScheduler(true);
   ref.resetThreadScheduler(true);
+}
+
+#ifdef HIGHS_WITH_GTLU
+TEST_CASE("LuBackend-gtlu-basis-invert-after-updates", "[highs_lu_backend]") {
+  // MIP strong branching (HighsLpRelaxation::Playground) saves the
+  // INVERT with HEkk::putIterate and restores it with getIterate.
+  // gtlu_basis saved the basic variables of its last build, not of the
+  // updated basis, and setInvert wrote them into HEkk's basicIndex_:
+  // basicIndex_ then disagreed with nonbasicFlag_, and
+  // HighsSparseMatrix::update corrupted the heap (SIGSEGV / gtlu assert /
+  // a dual objective of 1e14 on the PCP MIP).
+  const HighsInt n = 32;
+  std::vector<HighsInt> start, index;
+  std::vector<double> value;
+  makeAdverseBasis(n, start, index, value);
+  // [A | I] with A n x n: variables 0..n-1 structural, n..2n-1 logical
+  std::vector<HighsInt> basic(n);
+  std::iota(basic.begin(), basic.end(), n);  // B = I
+  HighsLuConfig config;
+  config.backend = HighsLuBackendType::kGtluBasis;
+  HighsGtluBasisBackend backend(config, nullptr);
+  backend.setup(n, n, n, start.data(), index.data(), value.data(), basic.data(),
+                0.1, 1e-10, nullptr);
+  REQUIRE(backend.build() == 0);
+
+  // FTRAN of a column of [A | I], in slot coordinates
+  auto ftranColumn = [&](const HighsInt var, const bool entering) {
+    HVector v;
+    v.setup(n);
+    v.clear();
+    if (var < n) {
+      for (HighsInt k = start[var]; k < start[var + 1]; k++) {
+        v.index[v.count++] = index[k];
+        v.array[index[k]] = value[k];
+      }
+    } else {
+      v.index[v.count++] = var - n;
+      v.array[var - n] = 1.0;
+    }
+    v.packFlag = entering;
+    backend.ftran(v, 0.1, nullptr);
+    return v;
+  };
+  // B^-1 B = I: column of the variable basic in slot j -> e_j
+  auto checkFactorOfBasis = [&]() {
+    for (HighsInt j = 0; j < n; j++) {
+      const HVector v = ftranColumn(basic[j], false);
+      for (HighsInt i = 0; i < n; i++)
+        REQUIRE(std::fabs(v.array[i] - (i == j ? 1.0 : 0.0)) < 1e-10);
+    }
+  };
+
+  // A few simplex-like basis changes: structural q enters at the slot
+  // of its largest FTRAN entry (as HEkk: update, then basicIndex_[p])
+  HighsInt num_updates = 0;
+  for (HighsInt q = 0; q < n && num_updates < 6; q += 5) {
+    HVector aq = ftranColumn(q, true);
+    HighsInt p = -1;
+    for (HighsInt i = 0; i < n; i++)
+      if (basic[i] >= n && std::fabs(aq.array[i]) > 0.5 &&
+          (p < 0 || std::fabs(aq.array[i]) > std::fabs(aq.array[p])))
+        p = i;
+    if (p < 0) continue;
+    HVector ep;
+    ep.setup(n);
+    HighsInt hint = kRebuildReasonNo;
+    backend.update(&aq, &ep, &p, &hint);
+    REQUIRE(hint == kRebuildReasonNo);
+    basic[p] = q;
+    num_updates++;
+  }
+  REQUIRE(num_updates >= 3);
+  checkFactorOfBasis();
+
+  // putIterate: the saved INVERT names the updated basis
+  const InvertibleRepresentation inv = backend.getInvert();
+  REQUIRE(static_cast<HighsInt>(inv.u_pivot_index.size()) == n);
+  for (HighsInt j = 0; j < n; j++) REQUIRE(inv.u_pivot_index[j] == basic[j]);
+  const std::vector<HighsInt> saved_basic = basic;
+
+  // ... the search moves on: a different basis is factored
+  std::iota(basic.begin(), basic.end(), n);
+  REQUIRE(backend.build() == 0);
+
+  // getIterate: HEkk restores the basis, then the INVERT; setInvert must
+  // factor that basis and leave basicIndex_ alone
+  basic = saved_basic;
+  REQUIRE(backend.setInvert(inv));
+  REQUIRE(basic == saved_basic);
+  checkFactorOfBasis();
+
+  // A representation that does not describe the restored basis or the
+  // matrix is refused (HEkk then refactors), never factored blindly
+  {
+    InvertibleRepresentation bad = inv;
+    std::swap(bad.u_pivot_index[0], bad.u_pivot_index[1]);
+    REQUIRE_FALSE(backend.setInvert(bad));
+    REQUIRE(basic == saved_basic);
+  }
+  {
+    InvertibleRepresentation bad = inv;
+    bad.u_start[n / 2] = bad.u_start[n / 2 + 1] + 1;  // not monotone
+    REQUIRE_FALSE(backend.setInvert(bad));
+  }
+  {
+    InvertibleRepresentation bad = inv;
+    bad.u_value[0] *= 2.0;  // another matrix
+    REQUIRE_FALSE(backend.setInvert(bad));
+  }
+  {
+    InvertibleRepresentation bad = inv;
+    bad.u_start.pop_back();  // another dimension
+    REQUIRE_FALSE(backend.setInvert(bad));
+  }
+  REQUIRE(basic == saved_basic);
+  // ... and the backend recovers with a build of the basis
+  REQUIRE(backend.build() == 0);
+  checkFactorOfBasis();
+  REQUIRE(backend.setInvert(backend.getInvert()));
+  checkFactorOfBasis();
+}
+#endif
+
+namespace {
+
+struct PlaygroundRun {
+  std::vector<HighsModelStatus> status;
+  std::vector<double> objective;
+};
+
+// Imitates HighsLpRelaxation::Playground: putIterate before the first
+// branch LP, getIterate before every later one and at the end
+PlaygroundRun runPlayground(const std::string& backend, const HighsLp& lp,
+                            const std::vector<HighsInt>& cols,
+                            const std::vector<double>& upper) {
+  PlaygroundRun out;
+  Highs h;
+  h.setOptionValue("output_flag", kDevRun);
+  h.setOptionValue(kPresolveString, kHighsOffString);
+  h.setOptionValue("simplex_strategy", kSimplexStrategyDual);
+  h.setOptionValue("simplex_lu_backend", backend);
+  REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  const double obj0 = h.getObjectiveValue();
+  for (size_t i = 0; i < cols.size(); i++) {
+    if (i == 0) {
+      REQUIRE(h.putIterate() == HighsStatus::kOk);
+    } else {
+      const HighsInt prev = cols[i - 1];
+      REQUIRE(h.changeColBounds(prev, lp.col_lower_[prev],
+                                lp.col_upper_[prev]) == HighsStatus::kOk);
+    }
+    REQUIRE(h.changeColBounds(cols[i], lp.col_lower_[cols[i]], upper[i]) ==
+            HighsStatus::kOk);
+    if (i > 0) REQUIRE(h.getIterate() == HighsStatus::kOk);
+    h.run();
+    out.status.push_back(h.getModelStatus());
+    out.objective.push_back(h.getObjectiveValue());
+    if (h.getModelStatus() == HighsModelStatus::kOptimal)
+      checkKkt(h.getLp(), h.getSolution());
+  }
+  const HighsInt last = cols.back();
+  REQUIRE(h.changeColBounds(last, lp.col_lower_[last], lp.col_upper_[last]) ==
+          HighsStatus::kOk);
+  REQUIRE(h.getIterate() == HighsStatus::kOk);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::fabs(h.getObjectiveValue() - obj0) <=
+          1e-9 * (1.0 + std::fabs(obj0)));
+
+  // Rows added or deleted after putIterate: the iterate is of another
+  // LP, getIterate refuses it and the solve goes on from the basis
+  REQUIRE(h.putIterate() == HighsStatus::kOk);
+  const HighsInt c0 = cols[0];
+  const HighsInt c1 = cols[1];
+  const HighsInt cut_index[2] = {c0, c1};
+  const double cut_value[2] = {1.0, 1.0};
+  REQUIRE(h.addRow(-kHighsInf, kHighsInf, 2, cut_index, cut_value) ==
+          HighsStatus::kOk);
+  REQUIRE(h.getIterate() == HighsStatus::kError);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::fabs(h.getObjectiveValue() - obj0) <=
+          1e-9 * (1.0 + std::fabs(obj0)));
+  // ... deleted again: the same LP as at putIterate.  Highs may have
+  // dropped the simplex data with the deletion (kError), else the
+  // iterate is restored; either way the solve must be right
+  REQUIRE(h.deleteRows(lp.num_row_, lp.num_row_) == HighsStatus::kOk);
+  (void)h.getIterate();
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::fabs(h.getObjectiveValue() - obj0) <=
+          1e-9 * (1.0 + std::fabs(obj0)));
+  h.resetThreadScheduler(true);
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("LuBackend-put-get-iterate-strong-branching", "[highs_lu_backend]") {
+  for (const std::string model : {"25fv47", "adlittle"}) {
+    HighsLp lp;
+    {
+      Highs loader;
+      loader.setOptionValue("output_flag", false);
+      REQUIRE(loader.readModel(std::string(HIGHS_DIR) + "/check/instances/" +
+                               model + ".mps") == HighsStatus::kOk);
+      lp = loader.getLp();
+      REQUIRE(loader.run() == HighsStatus::kOk);
+      // "Branch" down on basic columns strictly inside their bounds
+      const HighsSolution sol = loader.getSolution();
+      std::vector<HighsInt> cols;
+      std::vector<double> upper;
+      for (HighsInt j = 0; j < lp.num_col_ && cols.size() < 8; j++) {
+        const double x = sol.col_value[j];
+        if (x > lp.col_lower_[j] + 1e-3 && x < lp.col_upper_[j] - 1e-3) {
+          cols.push_back(j);
+          upper.push_back(lp.col_lower_[j] + 0.5 * (x - lp.col_lower_[j]));
+        }
+      }
+      REQUIRE(cols.size() >= 4);
+      loader.resetThreadScheduler(true);
+      INFO("model = " << model);
+      const PlaygroundRun ref = runPlayground("highs", lp, cols, upper);
+      for (const char* backend : {"gtlu", "gtlu_basis"}) {
+        if (!isHighsLuBackendCompiled(HighsLuBackendType::kGtlu)) continue;
+        INFO("backend = " << backend);
+        const PlaygroundRun run = runPlayground(backend, lp, cols, upper);
+        REQUIRE(run.status == ref.status);
+        for (size_t i = 0; i < ref.objective.size(); i++) {
+          if (ref.status[i] != HighsModelStatus::kOptimal) continue;
+          REQUIRE(std::fabs(run.objective[i] - ref.objective[i]) <=
+                  1e-7 * (1.0 + std::fabs(ref.objective[i])));
+        }
+      }
+    }
+  }
 }
 
 #ifndef HIGHS_WITH_GTLU

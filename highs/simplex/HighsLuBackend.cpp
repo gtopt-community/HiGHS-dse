@@ -428,9 +428,9 @@ InvertibleRepresentation HighsNativeLuBackend::getInvert() const {
   return factor_->getInvert();
 }
 
-void HighsNativeLuBackend::setInvert(
-    const InvertibleRepresentation& invert) {
+bool HighsNativeLuBackend::setInvert(const InvertibleRepresentation& invert) {
   factor_->setInvert(invert);
+  return true;
 }
 
 HighsInt HighsNativeLuBackend::rankDeficiency() const {

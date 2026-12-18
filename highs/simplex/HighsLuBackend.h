@@ -138,7 +138,12 @@ class HighsLuBackend {
   virtual void addRows(const HighsSparseMatrix* ar_matrix) = 0;
 
   virtual InvertibleRepresentation getInvert() const = 0;
-  virtual void setInvert(const InvertibleRepresentation& invert) = 0;
+  // Restores a factor saved by getInvert() for the basis that HEkk has
+  // already restored in basic_index (HEkk::getIterate).  The backend
+  // must not change basic_index.  Returns false when it holds no factor
+  // of that basis afterwards (stale or inconsistent representation,
+  // singular B): HEkk then refactors from the basis.
+  virtual bool setInvert(const InvertibleRepresentation& invert) = 0;
 
   virtual HighsInt rankDeficiency() const = 0;
   virtual const std::vector<HighsInt>& rowWithNoPivot() const = 0;
@@ -201,7 +206,7 @@ class HighsNativeLuBackend : public HighsLuBackend {
   void addRows(const HighsSparseMatrix* ar_matrix) override;
 
   InvertibleRepresentation getInvert() const override;
-  void setInvert(const InvertibleRepresentation& invert) override;
+  bool setInvert(const InvertibleRepresentation& invert) override;
 
   HighsInt rankDeficiency() const override;
   const std::vector<HighsInt>& rowWithNoPivot() const override;

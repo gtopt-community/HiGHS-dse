@@ -62,7 +62,7 @@ class HighsGtluBackend : public HighsLuBackend {
   void addRows(const HighsSparseMatrix* ar_matrix) override;
 
   InvertibleRepresentation getInvert() const override;
-  void setInvert(const InvertibleRepresentation& invert) override;
+  bool setInvert(const InvertibleRepresentation& invert) override;
 
   HighsInt rankDeficiency() const override;
   const std::vector<HighsInt>& rowWithNoPivot() const override;

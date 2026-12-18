@@ -1023,9 +1023,14 @@ InvertibleRepresentation HighsGtluBackend::getInvert() const {
                      impl_->pattern_.row_idx.end());
   inv.u_value = impl_->values_;
   inv.u_pivot_index = impl_->basis_order_;
-  inv.u_pivot_lookup.assign(impl_->num_row_, 0);
-  for (HighsInt j = 0; j < impl_->num_row_; j++) {
-    inv.u_pivot_lookup[impl_->basis_order_[j]] = j;
+  // basis_order_ holds basic variables, which run over
+  // [0, num_col + num_row): the lookup covers them all
+  inv.u_pivot_lookup.assign(impl_->num_col_ + impl_->num_row_, -1);
+  for (HighsInt j = 0; j < static_cast<HighsInt>(impl_->basis_order_.size());
+       j++) {
+    const HighsInt var = impl_->basis_order_[j];
+    if (var >= 0 && var < impl_->num_col_ + impl_->num_row_)
+      inv.u_pivot_lookup[var] = j;
   }
   inv.pf_start.push_back(0);
   for (const EtaUpdate& e : impl_->etas_) {
@@ -1038,57 +1043,20 @@ InvertibleRepresentation HighsGtluBackend::getInvert() const {
   return inv;
 }
 
-void HighsGtluBackend::setInvert(const InvertibleRepresentation& invert) {
-  const HighsInt n = impl_->num_row_;
-  if (n <= 0 || static_cast<HighsInt>(invert.u_pivot_index.size()) < n ||
-      static_cast<HighsInt>(invert.u_start.size()) < n + 1) {
-    impl_->numeric_.reset();
-    impl_->symbolic_.reset();
-    impl_->clearEtas();
-    return;
-  }
-  impl_->pattern_.n = n;
-  impl_->pattern_.col_ptr.resize(n + 1);
-  std::copy_n(invert.u_start.begin(), n + 1, impl_->pattern_.col_ptr.begin());
-  impl_->pattern_.row_idx.resize(static_cast<HighsInt>(invert.u_index.size()));
-  std::copy(invert.u_index.begin(), invert.u_index.end(),
-            impl_->pattern_.row_idx.begin());
-  impl_->values_ = invert.u_value;
-  impl_->abs_values_.resize(impl_->values_.size());
-  for (size_t q = 0; q < impl_->values_.size(); q++)
-    impl_->abs_values_[q] = std::fabs(impl_->values_[q]);
-
-  auto sym = gtlu::analyze(gtlu::Backend::builtin, impl_->pattern_,
-                           impl_->gtlu_opts_);
-  if (!sym) {
-    impl_->numeric_.reset();
-    impl_->symbolic_.reset();
-    impl_->clearEtas();
-    return;
-  }
-  impl_->symbolic_ = std::move(*sym);
-  impl_->numeric_.reset(new gtlu::Numeric(impl_->symbolic_));
-  if (!impl_->numeric_->factor(impl_->values_)) {
-    impl_->clearEtas();
-    return;
-  }
+bool HighsGtluBackend::setInvert(const InvertibleRepresentation&) {
+  // The saved pattern + values + product-form etas do not reproduce the
+  // factor of HEkk's restored basis (the dual simplex then stops on
+  // excessive primal values, test
+  // LuBackend-put-get-iterate-strong-branching), and the old restore
+  // also wrote the build-time order over basicIndex_.  Refuse it: HEkk
+  // refactors the restored basis, one factorization per getIterate.
+  impl_->numeric_.reset();
+  impl_->symbolic_.reset();
+  impl_->pattern_ = gtlu::Pattern();  // the next build analyzes afresh
+  impl_->values_.clear();
   impl_->clearEtas();
-  const HighsInt num_updates = static_cast<HighsInt>(invert.pf_pivot_index.size());
-  for (HighsInt k = 0; k < num_updates; k++) {
-    EtaUpdate e;
-    e.pivot = invert.pf_pivot_index[k];
-    e.pivot_value = invert.pf_pivot_value[k];
-    const HighsInt s0 = invert.pf_start[k];
-    const HighsInt s1 = invert.pf_start[k + 1];
-    e.index.assign(invert.pf_index.begin() + s0, invert.pf_index.begin() + s1);
-    e.value.assign(invert.pf_value.begin() + s0, invert.pf_value.begin() + s1);
-    impl_->eta_nnz_ += static_cast<HighsInt>(e.index.size());
-    impl_->etas_.push_back(std::move(e));
-  }
-  impl_->basis_order_.assign(invert.u_pivot_index.begin(),
-                             invert.u_pivot_index.begin() + n);
-  std::copy_n(impl_->basis_order_.data(), n, impl_->basic_index_);
-  impl_->updateFactorStats();
+  impl_->force_repivot_ = true;
+  return false;
 }
 
 HighsInt HighsGtluBackend::rankDeficiency() const {
