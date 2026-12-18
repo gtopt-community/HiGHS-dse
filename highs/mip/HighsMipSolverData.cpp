@@ -1556,8 +1556,21 @@ void HighsMipSolverData::performRestart() {
   std::swap(debugSolution.debugSolActive, debugSolActive);
 #endif
 
-  const HighsBasis& basis = firstrootbasis;
-  if (basis.valid) {
+  // mip_restart_root_basis: 0 the first root LP basis (no cuts), 1 none,
+  // 2 the current root LP basis (the model rows and the cuts, which the
+  // postsolve stack has just appended to the model)
+  const HighsInt restart_basis = mipsolver.options_mip_->mip_restart_root_basis;
+  HighsBasis lp_basis;
+  if (restart_basis == 2) {
+    lp_basis = getLp().getLpSolver().getBasis();
+    if (!lp_basis.valid ||
+        static_cast<HighsInt>(lp_basis.row_status.size()) != numLpRows ||
+        static_cast<HighsInt>(lp_basis.col_status.size()) !=
+            presolvedModel.num_col_)
+      lp_basis.valid = false;
+  }
+  const HighsBasis& basis = restart_basis == 2 ? lp_basis : firstrootbasis;
+  if (restart_basis != 1 && basis.valid) {
     // if we have a basis after solving the root LP, we expand it to the
     // original space so that it can be used for constructing a starting basis
     // for the presolved model after the restart
@@ -1578,6 +1591,12 @@ void HighsMipSolverData::performRestart() {
           basis.row_status[i];
 
     mipsolver.rootbasis = &root_basis;
+  } else if (restart_basis != 0) {
+    // no starting basis: the restarted root LP is solved from scratch
+    // (with LP presolve), as the first root LP; firstrootbasis is in the
+    // space of the old model and must not be loaded
+    firstrootbasis.valid = false;
+    if (restart_basis == 1) mipsolver.rootbasis = nullptr;
   }
 
   // Transform the reference of the objective limit and lower/upper

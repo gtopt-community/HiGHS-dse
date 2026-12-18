@@ -3257,3 +3257,42 @@ TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
   REQUIRE(h.setOptionValue("mip_root_max_separation_rounds", -2) ==
           HighsStatus::kError);
 }
+
+TEST_CASE("mip-restart-root-basis", "[highs_test_mip_solver]") {
+  // mip_restart_root_basis chooses the starting basis of the root LP after a
+  // restart (0 = first root LP basis, 1 = none, 2 = last root LP basis): it
+  // never changes the optimum.  rgn and lseu restart at the root.
+  for (const std::string model : {"rgn", "lseu"}) {
+    const std::string model_file =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    double objective0 = 0;
+    for (const HighsInt choice : {0, 1, 2}) {
+      HighsInt restarts = 0;
+      Highs h;
+      h.setOptionValue("output_flag", true);
+      h.setOptionValue("log_to_console", dev_run);
+      h.setOptionValue("threads", 1);
+      REQUIRE(h.setOptionValue("mip_restart_root_basis", choice) ==
+              HighsStatus::kOk);
+      h.setCallback([&restarts](int type, const std::string& message,
+                                const HighsCallbackOutput*, HighsCallbackInput*,
+                                void*) {
+        if (type == kCallbackLogging &&
+            message.find("restarting") != std::string::npos)
+          ++restarts;
+      });
+      h.startCallback(kCallbackLogging);
+      REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+      REQUIRE(h.run() == HighsStatus::kOk);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(restarts > 0);
+      const double objective = h.getInfo().objective_function_value;
+      if (choice == 0) objective0 = objective;
+      REQUIRE(std::fabs(objective - objective0) <=
+              1e-6 * std::max(1.0, std::fabs(objective0)));
+    }
+  }
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  REQUIRE(h.setOptionValue("mip_restart_root_basis", 3) == HighsStatus::kError);
+}

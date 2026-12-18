@@ -554,6 +554,7 @@ struct HighsOptionsStruct {
   // Options for MIP solver
   bool mip_detect_symmetry;
   bool mip_allow_restart;
+  HighsInt mip_restart_root_basis;
   HighsInt mip_max_nodes;
   HighsInt mip_max_stall_nodes;
   HighsInt mip_max_start_nodes;
@@ -749,6 +750,7 @@ struct HighsOptionsStruct {
         icrash_breakpoints(false),
         mip_detect_symmetry(false),
         mip_allow_restart(false),
+        mip_restart_root_basis(0),
         mip_max_nodes(0),
         mip_max_stall_nodes(0),
         mip_max_start_nodes(0),
@@ -1318,6 +1320,16 @@ class HighsOptions : public HighsOptionsStruct {
                                        "Whether MIP restart is permitted",
                                        advanced, &mip_allow_restart, true);
     records.push_back(record_bool);
+
+    record_int = new OptionRecordInt(
+        "mip_restart_root_basis",
+        "Starting basis of the root LP after a MIP restart: 0 => the basis "
+        "of the first root LP (no cuts), mapped to the restarted model; 1 => "
+        "none (the root LP is solved from scratch, with LP presolve, as the "
+        "first one); 2 => the last root LP basis (with the cuts) at the "
+        "restart, mapped to the restarted model",
+        advanced, &mip_restart_root_basis, 0, 0, 2);
+    records.push_back(record_int);
 
     record_int = new OptionRecordInt("mip_max_nodes",
                                      "MIP solver max number of nodes", advanced,
