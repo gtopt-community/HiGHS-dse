@@ -2208,6 +2208,17 @@ void HighsMipSolverData::evaluateRootNode(HighsMipWorker& worker) {
   if (numRestarts == 0)
     maxSepaRounds =
         std::min(HighsInt(2 * std::sqrt(maxTreeSizeLog2)), maxSepaRounds);
+  // User cap (gtopt fork): taken as a min with the automatic limit, so it
+  // can only shorten the root cut loop.  maxSepaRounds survives a restart
+  // (the label is below), so the cap holds before and after restarts.
+  const HighsInt user_sepa_cap =
+      mipsolver.submip ? HighsInt{-1}
+                       : mipsolver.options_mip_->mip_root_max_separation_rounds;
+  if (user_sepa_cap >= 0)
+    maxSepaRounds = std::min(maxSepaRounds, user_sepa_cap);
+  // 0 means no root separation at all: also skip the single rounds that
+  // follow new global bound changes after the root heuristics.
+  const bool allow_extra_sepa = user_sepa_cap != 0;
   std::unique_ptr<SymmetryDetectionData> symData;
   highs::parallel::TaskGroup tg;
   HighsProfiling* profiling = mipsolver.profiling_;
@@ -2500,6 +2511,10 @@ restart:
           kExternalMipSolutionQueryOriginEvaluateRootNode1);
   }
   profiling->stop(kMipClockRootSeparation);
+  if (user_sepa_cap >= 0)
+    highsLogUser(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+                 "Root separation: %d rounds (cap %d)\n", int(nseparounds),
+                 int(user_sepa_cap));
   if (profiling->mip_) {
     highsLogUser(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
                  "MIP-Timing: %11.2g - completed separation\n",
@@ -2549,7 +2564,7 @@ restart:
     profiling->stop(kMipClockEvaluateRootLp);
     if (status == HighsLpRelaxation::Status::kInfeasible)
       return clockOff(profiling);
-    if (separate && getLp().scaledOptimal(status)) {
+    if (allow_extra_sepa && separate && getLp().scaledOptimal(status)) {
       HighsInt ncuts;
       profiling->start(kMipClockRootSeparationRound0);
       const bool root_separation_round_result =
@@ -2597,7 +2612,7 @@ restart:
     profiling->stop(kMipClockEvaluateRootLp);
     if (status == HighsLpRelaxation::Status::kInfeasible)
       return clockOff(profiling);
-    if (separate && getLp().scaledOptimal(status)) {
+    if (allow_extra_sepa && separate && getLp().scaledOptimal(status)) {
       HighsInt ncuts;
       profiling->start(kMipClockRootSeparationRound1);
       const bool root_separation_round_result =
@@ -2627,7 +2642,7 @@ restart:
     profiling->stop(kMipClockEvaluateRootLp);
     if (status == HighsLpRelaxation::Status::kInfeasible)
       return clockOff(profiling);
-    if (separate && getLp().scaledOptimal(status)) {
+    if (allow_extra_sepa && separate && getLp().scaledOptimal(status)) {
       HighsInt ncuts;
       profiling->start(kMipClockRootSeparationRound2);
       const bool root_separation_round_result =
@@ -2678,7 +2693,7 @@ restart:
   profiling->stop(kMipClockEvaluateRootLp);
   if (status == HighsLpRelaxation::Status::kInfeasible)
     return clockOff(profiling);
-  if (separate && getLp().scaledOptimal(status)) {
+  if (allow_extra_sepa && separate && getLp().scaledOptimal(status)) {
     HighsInt ncuts;
     profiling->start(kMipClockRootSeparationRound3);
     const bool root_separation_round_result =

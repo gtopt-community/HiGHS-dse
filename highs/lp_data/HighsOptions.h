@@ -558,6 +558,7 @@ struct HighsOptionsStruct {
   HighsInt mip_max_stall_nodes;
   HighsInt mip_max_start_nodes;
   HighsInt mip_max_leaves;
+  HighsInt mip_root_max_separation_rounds;
   HighsInt mip_max_improving_sols;
   HighsInt mip_lp_age_limit;
   HighsInt mip_pool_age_limit;
@@ -752,6 +753,7 @@ struct HighsOptionsStruct {
         mip_max_stall_nodes(0),
         mip_max_start_nodes(0),
         mip_max_leaves(0),
+        mip_root_max_separation_rounds(-1),
         mip_max_improving_sols(0),
         mip_lp_age_limit(0),
         mip_pool_age_limit(0),
@@ -1375,6 +1377,14 @@ class HighsOptions : public HighsOptionsStruct {
     record_int = new OptionRecordInt(
         "mip_max_leaves", "MIP solver max number of leaf nodes", advanced,
         &mip_max_leaves, 0, kHighsIInf, kHighsIInf);
+    records.push_back(record_int);
+
+    record_int = new OptionRecordInt(
+        "mip_root_max_separation_rounds",
+        "Cap on the root-node cut separation rounds of the main MIP (not "
+        "sub-MIPs): -1 => automatic; 0 => none; N > 0 => at most N (min "
+        "with the automatic limit)",
+        advanced, &mip_root_max_separation_rounds, -1, -1, kHighsIInf);
     records.push_back(record_int);
 
     record_int = new OptionRecordInt(

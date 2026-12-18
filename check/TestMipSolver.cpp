@@ -3201,3 +3201,59 @@ TEST_CASE("mip-simplex-scale-strategy-optimum", "[highs_test_mip_solver]") {
     }
   }
 }
+
+TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
+  // mip_root_max_separation_rounds caps the root cut loop of the main MIP
+  // (-1 = automatic, 0 = none, N = at most N) and never changes the optimum.
+  // The cap is observable via the "Root separation: n rounds (cap c)" log
+  // line, written once per root pass (restarts included) when the cap is set
+  for (const std::string model : {"flugpl", "egout", "bell5"}) {
+    const std::string model_file =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    double objective0 = 0;
+    for (const HighsInt cap : {-1, 0, 1, 3}) {
+      std::vector<std::pair<int, int>> rounds;
+      Highs h;
+      // Log lines reach the callback only with output_flag on
+      h.setOptionValue("output_flag", true);
+      h.setOptionValue("log_to_console", dev_run);
+      h.setOptionValue("threads", 1);
+      REQUIRE(h.setOptionValue("mip_root_max_separation_rounds", cap) ==
+              HighsStatus::kOk);
+      h.setCallback([&rounds](int type, const std::string& message,
+                              const HighsCallbackOutput*, HighsCallbackInput*,
+                              void*) {
+        if (type != kCallbackLogging) return;
+        int n = -1;
+        int c = -1;
+        if (std::sscanf(message.c_str(), "Root separation: %d rounds (cap %d)",
+                        &n, &c) == 2)
+          rounds.emplace_back(n, c);
+      });
+      h.startCallback(kCallbackLogging);
+      REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+      REQUIRE(h.run() == HighsStatus::kOk);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      const double objective = h.getInfo().objective_function_value;
+      if (cap == -1) {
+        objective0 = objective;
+        REQUIRE(rounds.empty());
+      } else {
+        // flugpl / egout / bell5 all reach the root cut loop
+        REQUIRE(!rounds.empty());
+        for (const auto& [n, c] : rounds) {
+          REQUIRE(c == cap);
+          REQUIRE(n >= 0);
+          REQUIRE(n <= cap);
+        }
+      }
+      REQUIRE(std::fabs(objective - objective0) <=
+              1e-6 * std::max(1.0, std::fabs(objective0)));
+    }
+  }
+  // Out of range
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  REQUIRE(h.setOptionValue("mip_root_max_separation_rounds", -2) ==
+          HighsStatus::kError);
+}
