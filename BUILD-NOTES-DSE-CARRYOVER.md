@@ -104,7 +104,7 @@ dual simplex solve:
   weight vector is sized for the LP after the addition.
 
 Measured on the gtopt elastic-slack pattern (`Highs_addCols` of penalty
-columns on a resident object, guat_p1_feas.mps): the DSE recompute in
+columns on a resident object, a private feasibility LP): the DSE recompute in
 the next re-solve drops from ~0.85 s to the carried-over path (~0.067 s
 with Devex-like re-solves, identical objectives).
 
@@ -150,7 +150,7 @@ steepest edge weights at the next dual simplex solve:
   in the re-solves that do run after modifying the LP.
 
 Measured on the gtopt resident-object + setBasis-per-solve pattern
-(guat_p1_feas.mps): the DSE weight recompute per solve (~0.83 s) drops
+(a private feasibility LP): the DSE weight recompute per solve (~0.83 s) drops
 to the carried-over path (~0.057 s with Devex, identical objectives).
 
 ## Files
@@ -198,7 +198,7 @@ cmake --build build-test -j8 --target unit_tests highs_extras
 ./build-test/bin/unit_tests                      # 544/544
 ```
 
-## Validation (guat_p1_feas.mps, cutresolve_exp.py --iters 15)
+## Validation (a private feasibility LP, cutresolve_exp.py --iters 15)
 
 Experiment copies and A/B results in `~/tmp_marcelo/dse-exp/` (3
 interleaved rounds each: base lib `~/opt/highs-1.16.1` vs patch ON vs

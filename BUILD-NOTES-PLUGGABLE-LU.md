@@ -454,7 +454,7 @@ vectors gtlu already returns tight, and an out-of-bounds read of
 
 **Reinversion clock.** Paired runs (gtlu and HFactor at the same time on
 two cores, then swapped), geometric mean of gtlu/HFactor wall time over
-the UC, SDDP-phase, PCP and distribution LPs:
+the UC, SDDP-phase, weekly UC and distribution LPs:
 
 | `gtlu_reinvert_tick_scale` | 4 | 6 | 8 | 12 |
 |---|---|---|---|---|
@@ -483,7 +483,7 @@ messages:
 
 The host was loaded (load average 16-20), so single wall times move by
 5-10 %; the paired ratios above are the steadier measure. gtlu is now at
-parity or ahead on the UC LPs, the PCP root LP and the distribution LP,
+parity or ahead on the UC LPs, the weekly UC root LP and the distribution LP,
 and still 5-10 % behind on the SDDP phase LP and `min899_lp`: there
 gtlu reinverts more often than HFactor (99 vs 77 INVERTs on the SDDP LP)
 and its fresh factor is still about 1.1-1.5x HFactor's on bases with
@@ -530,5 +530,5 @@ the simplex clean-up after the imprecise crossover.
      wiring it as an additional backend (or adding a hypersparse solve mode
      to `gtlu::Numeric`) is the natural next step for simplex-heavy runs.
    - Not yet tested here: GPU builds (`CUPDLP_GPU` / `HIPDLP_HIP`) and the
-     full multi-day PCP UC MIP through `gtopt` (only the 100k-row root LP
+     full multi-day UC MIP through `gtopt` (only the 100k-row root LP
      relaxations `hang_q2_lp` / `min899_lp` were run).
