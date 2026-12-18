@@ -102,6 +102,13 @@ struct ipx_info {
     double frobnorm_squared;    /* Frobnorm^2 of tbl matrix computed */
     double lambdamax;           /* max eigenval of transformed normal matrix */
     double volume_increase;     /* base-2 log of volume(new)/volume(old) */
+
+    /* crossover phase detail (appended: additive) */
+    ipxint pushes_primal_crossover; /* # primal pushes in crossover */
+    ipxint pushes_dual_crossover;   /* # dual pushes in crossover */
+    double time_dual_push;          /* dual push phase of crossover */
+    double time_primal_push;        /* primal push phase of crossover */
+    double time_crossover_cleanup;  /* recompute + evaluate basic solution */
 };
 
 #ifdef __cplusplus

@@ -78,16 +78,7 @@ Int LpSolver::Solve() {
       BuildCrossoverStartingPoint();
       RunCrossover();
     }
-    if (basis_) {
-      info_.ftran_sparse = basis_->frac_ftran_sparse();
-      info_.btran_sparse = basis_->frac_btran_sparse();
-      info_.time_lu_invert = basis_->time_factorize();
-      info_.time_lu_update = basis_->time_update();
-      info_.time_ftran = basis_->time_ftran();
-      info_.time_btran = basis_->time_btran();
-      info_.mean_fill = basis_->mean_fill();
-      info_.max_fill = basis_->max_fill();
-    }
+    RecordBasisStats();
     if (info_.status_ipm == IPX_STATUS_primal_infeas ||
 	info_.status_ipm == IPX_STATUS_dual_infeas ||
 	info_.status_crossover == IPX_STATUS_primal_infeas ||
@@ -118,6 +109,19 @@ Int LpSolver::Solve() {
 
 Info LpSolver::GetInfo() const {
     return info_;
+}
+
+void LpSolver::RecordBasisStats() {
+    if (basis_) {
+        info_.ftran_sparse = basis_->frac_ftran_sparse();
+        info_.btran_sparse = basis_->frac_btran_sparse();
+        info_.time_lu_invert = basis_->time_factorize();
+        info_.time_lu_update = basis_->time_update();
+        info_.time_ftran = basis_->time_ftran();
+        info_.time_btran = basis_->time_btran();
+        info_.mean_fill = basis_->mean_fill();
+        info_.max_fill = basis_->max_fill();
+    }
 }
 
 Int LpSolver::GetInteriorSolution(double* x, double* xl, double* xu,
@@ -634,6 +638,10 @@ void LpSolver::RunCrossover() {
 #endif
     info_.time_crossover =
         crossover.time_primal() + crossover.time_dual();
+    info_.time_dual_push = crossover.time_dual();
+    info_.time_primal_push = crossover.time_primal();
+    info_.pushes_primal_crossover = crossover.primal_pushes();
+    info_.pushes_dual_crossover = crossover.dual_pushes();
     info_.updates_crossover =
         crossover.primal_pivots() + crossover.dual_pivots();
     if (info_.status_crossover != IPX_STATUS_optimal) {
@@ -644,6 +652,7 @@ void LpSolver::RunCrossover() {
         return;
     }
 
+    Timer cleanup_timer;
     // Recompute vertex solution and set basic statuses.
     basis_->ComputeBasicSolution(x_crossover_, y_crossover_, z_crossover_);
     basic_statuses_.resize(n+m);
@@ -678,6 +687,8 @@ void LpSolver::RunCrossover() {
     if (info_.primal_infeas > control_.pfeasibility_tol() ||
         info_.dual_infeas > control_.dfeasibility_tol())
         info_.status_crossover = IPX_STATUS_imprecise;
+    info_.time_crossover_cleanup = cleanup_timer.Elapsed();
+    RecordBasisStats();
 }
 
 void LpSolver::PrintSummary() {
