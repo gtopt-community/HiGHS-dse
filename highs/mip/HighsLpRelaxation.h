@@ -20,6 +20,10 @@ struct HighsCutSet;
 class HighsPseudocost;
 class HighsMipWorker;
 
+// Pass the user's LP solver options (scaling, LU backend, IPM clean-up,
+// dual steepest edge weight carry-over) to an LP solver of the MIP
+void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options);
+
 class HighsLpRelaxation {
  public:
   enum class Status {

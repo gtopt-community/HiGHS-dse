@@ -791,6 +791,9 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
   // up with simplex: every clean-up strategy, with the default and with a
   // large near-optimal threshold of the dual simplex, must reach the same
   // optimum and leave simplex_strategy as it was
+  // threads = 1 below: an earlier test may have left the scheduler with
+  // more threads, which makes run() refuse the option
+  Highs::resetThreadScheduler();
   for (const std::string model : {"3015", "issue-3170"}) {
     const std::string model_file =
         std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";

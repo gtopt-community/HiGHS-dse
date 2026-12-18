@@ -175,6 +175,41 @@ double HighsLpRelaxation::slackUpper(HighsInt row,
   return kHighsInf;
 }
 
+// The LP solvers of the MIP (the relaxation, its fall-back IPM solve and
+// the repair LP) solve as the user asked for an LP: scaling, LU backend,
+// IPM clean-up and dual steepest edge weight carry-over. They used to
+// run with default options whatever the user set. With these options at
+// their defaults this is the upstream behaviour. The relaxation's
+// heuristic copies inherit them through the copy constructor, sub-MIPs
+// through their options
+void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
+  lp_solver.setOptionValue("simplex_scale_strategy",
+                           options.simplex_scale_strategy);
+  lp_solver.setOptionValue("simplex_lu_backend", options.simplex_lu_backend);
+  lp_solver.setOptionValue("crossover_lu_backend",
+                           options.crossover_lu_backend);
+  lp_solver.setOptionValue("gtlu_ordering", options.gtlu_ordering);
+  lp_solver.setOptionValue("gtlu_threshold_u", options.gtlu_threshold_u);
+  lp_solver.setOptionValue("gtlu_max_updates", options.gtlu_max_updates);
+  lp_solver.setOptionValue("gtlu_update_mode", options.gtlu_update_mode);
+  lp_solver.setOptionValue("gtlu_reinvert_tick_scale",
+                           options.gtlu_reinvert_tick_scale);
+  lp_solver.setOptionValue("gtlu_reuse_pivots", options.gtlu_reuse_pivots);
+  lp_solver.setOptionValue("gtlu_density_mode", options.gtlu_density_mode);
+  lp_solver.setOptionValue("ipm_cleanup_simplex_strategy",
+                           options.ipm_cleanup_simplex_strategy);
+  lp_solver.setOptionValue(
+      "ipm_cleanup_near_optimal_max_primal_infeasibility",
+      options.ipm_cleanup_near_optimal_max_primal_infeasibility);
+  lp_solver.setOptionValue("carry_over_dse_weights_when_adding_rows",
+                           options.carry_over_dse_weights_when_adding_rows);
+  lp_solver.setOptionValue("carry_over_dse_weights_when_deleting_rows",
+                           options.carry_over_dse_weights_when_deleting_rows);
+  lp_solver.setOptionValue(
+      "carry_over_dse_weights_when_setting_identical_basis",
+      options.carry_over_dse_weights_when_setting_identical_basis);
+}
+
 // Used when creating the instance of HighsMipSolverData in
 // HighsMipSolver::run()
 //
@@ -194,32 +229,7 @@ HighsLpRelaxation::HighsLpRelaxation(const HighsMipSolver& mipsolver)
   lpsolver.setOptionValue(
       "dual_feasibility_tolerance",
       mipsolver.options_mip_->getMipDualFeasibilityTolerance());
-  // Scale the LP relaxation as the user asked for an LP: the relaxation
-  // (root, cut rounds, nodes and, through the copy constructor and the
-  // sub-MIP options, the heuristics) used to run with the default
-  // simplex_scale_strategy whatever the user set. With the option at its
-  // default this is the upstream behaviour
-  lpsolver.setOptionValue("simplex_scale_strategy",
-                          mipsolver.options_mip_->simplex_scale_strategy);
-  // The clean-up of an IPM root solve (mip_lp_solver = ipx / hipo)
-  lpsolver.setOptionValue("ipm_cleanup_simplex_strategy",
-                          mipsolver.options_mip_->ipm_cleanup_simplex_strategy);
-  lpsolver.setOptionValue(
-      "ipm_cleanup_near_optimal_max_primal_infeasibility",
-      mipsolver.options_mip_
-          ->ipm_cleanup_near_optimal_max_primal_infeasibility);
-  // Dual steepest edge weights carried over when cuts are added and
-  // removed, instead of recomputed (one BTRAN per row) at the next solve
-  lpsolver.setOptionValue(
-      "carry_over_dse_weights_when_adding_rows",
-      mipsolver.options_mip_->carry_over_dse_weights_when_adding_rows);
-  lpsolver.setOptionValue(
-      "carry_over_dse_weights_when_deleting_rows",
-      mipsolver.options_mip_->carry_over_dse_weights_when_deleting_rows);
-  lpsolver.setOptionValue(
-      "carry_over_dse_weights_when_setting_identical_basis",
-      mipsolver.options_mip_
-          ->carry_over_dse_weights_when_setting_identical_basis);
+  passLpSolverOptions(lpsolver, *mipsolver.options_mip_);
   status = Status::kNotSet;
   numlpiters = 0;
   avgSolveIters = 0;
@@ -1493,16 +1503,8 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
         const std::string ipm_solver = use_hipo ? kHipoString : kIpxString;
         ipm.setOptionValue("solver", ipm_solver);
         ipm.setOptionValue("ipm_iteration_limit", kMipIpmIterationLimit);
-        // Crossover clean-up simplex scales as the relaxation does
-        ipm.setOptionValue("simplex_scale_strategy",
-                           mipsolver.options_mip_->simplex_scale_strategy);
-        ipm.setOptionValue(
-            "ipm_cleanup_simplex_strategy",
-            mipsolver.options_mip_->ipm_cleanup_simplex_strategy);
-        ipm.setOptionValue(
-            "ipm_cleanup_near_optimal_max_primal_infeasibility",
-            mipsolver.options_mip_
-                ->ipm_cleanup_near_optimal_max_primal_infeasibility);
+        // The fall-back and its clean-up solve as the relaxation does
+        passLpSolverOptions(ipm, *mipsolver.options_mip_);
         ipm.passModel(lpsolver.getLp());
         mipsolver.mipdata_->forwardInterruptToInnerLp(ipm, /*may_poll=*/true);
         // todo @ Julian : If you remove this you can see the looping on

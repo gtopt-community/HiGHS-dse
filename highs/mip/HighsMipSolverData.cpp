@@ -1391,8 +1391,7 @@ try_again:
       tmpSolver.setOptionValue("output_flag", false);
     }
     // The repair LP scales as the user asked, like the LP relaxation
-    tmpSolver.setOptionValue("simplex_scale_strategy",
-                             mipsolver.options_mip_->simplex_scale_strategy);
+    passLpSolverOptions(tmpSolver, *mipsolver.options_mip_);
     // tmpSolver.setOptionValue("presolve", kHighsOffString);
     tmpSolver.setOptionValue("time_limit", time_available);
     // Set primal feasibility tolerance for LP solves according to

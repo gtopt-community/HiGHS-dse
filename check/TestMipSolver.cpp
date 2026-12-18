@@ -3045,6 +3045,64 @@ TEST_CASE("mip-simplex-scale-strategy", "[highs_test_mip_solver]") {
   }
 }
 
+TEST_CASE("mip-lp-solver-lu-backend", "[highs_test_mip_solver]") {
+  // The MIP's LP relaxation, its heuristic copies, the fall-back IPM solve
+  // and the repair LP factorize the basis with the user's LU backend and
+  // its options, as an LP solve does
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/egout.mps";
+#ifdef HIGHS_WITH_GTLU
+  const std::vector<std::string> backends = {"highs", "gtlu", "gtlu_basis"};
+#else
+  const std::vector<std::string> backends = {"highs"};
+#endif
+  for (const std::string& backend : backends) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    REQUIRE(highs.setOptionValue("simplex_lu_backend", backend) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("crossover_lu_backend", backend) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("gtlu_ordering", "btf_amd") ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("gtlu_threshold_u", 0.25) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("gtlu_max_updates", 77) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("gtlu_update_mode", "pf") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("gtlu_reinvert_tick_scale", 3.0) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("gtlu_reuse_pivots", true) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("gtlu_density_mode", 2) == HighsStatus::kOk);
+    REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+    HighsCallback callback(&highs);
+    HighsSolution solution;
+    HighsMipSolver mipsolver(callback, highs.getOptions(), highs.getLp(),
+                             solution);
+    mipsolver.mipdata_ =
+        std::unique_ptr<HighsMipSolverData>(new HighsMipSolverData(mipsolver));
+    auto check_options = [&](const HighsOptions& options) {
+      REQUIRE(options.simplex_lu_backend == backend);
+      REQUIRE(options.crossover_lu_backend == backend);
+      REQUIRE(options.gtlu_ordering == "btf_amd");
+      REQUIRE(options.gtlu_threshold_u == 0.25);
+      REQUIRE(options.gtlu_max_updates == 77);
+      REQUIRE(options.gtlu_update_mode == "pf");
+      REQUIRE(options.gtlu_reinvert_tick_scale == 3.0);
+      REQUIRE(options.gtlu_reuse_pivots);
+      REQUIRE(options.gtlu_density_mode == 2);
+    };
+    // The root / node relaxation
+    check_options(mipsolver.mipdata_->getLp().getLpSolver().getOptions());
+    // The copy used by the LP-based heuristics
+    HighsLpRelaxation heuristic_lp(mipsolver.mipdata_->getLp());
+    check_options(heuristic_lp.getLpSolver().getOptions());
+    // What the fall-back IPM solve and the repair LP receive
+    Highs lp_solver;
+    passLpSolverOptions(lp_solver, highs.getOptions());
+    check_options(lp_solver.getOptions());
+  }
+}
+
 TEST_CASE("mip-ipm-cleanup-simplex-strategy", "[highs_test_mip_solver]") {
   // The clean-up strategy after an imprecise IPM crossover reaches the
   // MIP's LP relaxation and its heuristic copies
