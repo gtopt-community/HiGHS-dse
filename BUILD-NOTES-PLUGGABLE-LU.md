@@ -2,8 +2,9 @@
 
 Branch: `feat/pluggable-lu-backend`
 Base: `gtopt-1.16.1-dse.3` (`e74aa38ac4f91d39de8b9902942fb28433d0f499`).
-External LU: `gtopt-lu` v0.2.0 (`545f8151c4f4bcc83eb05305f2efa8e5cebcd3f9`,
-MIT OR Apache-2.0, namespace `gtlu`).
+External LU: `gtopt-lu` (`bf69ce6802eedcca269d860dce1d1caa0b7ece25`,
+branch `perf/hypersparse-solve`, after v0.2.0; MIT OR Apache-2.0,
+namespace `gtlu`).
 
 Adds an interchangeable sparse basis LU layer for HiGHS 1.16.1 simplex
 (FTRAN / BTRAN / refactorization / basis updates) and IPX crossover, without
@@ -103,7 +104,8 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
 `HIGHS_WITH_GTLU` is `OFF` by default (standard build unchanged, C++11).
 When `ON`, `gtopt-lu` is built as a static PIC archive from `GTLU_SOURCE_DIR`
 if given, otherwise fetched with `FetchContent` pinned to commit
-`545f8151c4f4bcc83eb05305f2efa8e5cebcd3f9` (v0.2.0).
+`bf69ce6802eedcca269d860dce1d1caa0b7ece25` (after v0.2.0: the backends use
+`Numeric::solve_sparse` and the `BasisLu` `SolveHint`, which v0.2.0 lacks).
 
 ```bash
 CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build -G Ninja \

@@ -153,7 +153,7 @@ message(STATUS "Build HIPO: ${HIPO}")
 option(HIGHS_WITH_GTLU "Build the gtopt-lu (gtlu) sparse LU backend" OFF)
 message(STATUS "HIGHS_WITH_GTLU: ${HIGHS_WITH_GTLU}")
 set(GTLU_SOURCE_DIR "" CACHE PATH
-    "Local gtopt-lu v0.2.0 checkout to build instead of FetchContent")
+    "Local gtopt-lu checkout to build instead of the pinned FetchContent commit")
 if(HIGHS_WITH_GTLU)
   set(GTLU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(GTLU_BUILD_BENCH OFF CACHE BOOL "" FORCE)
@@ -174,7 +174,9 @@ if(HIGHS_WITH_GTLU)
     FetchContent_Declare(
       gtopt_lu
       GIT_REPOSITORY https://github.com/gtopt-community/gtopt-lu.git
-      GIT_TAG 545f8151c4f4bcc83eb05305f2efa8e5cebcd3f9 # v0.2.0
+      # Pinned commit (perf/hypersparse-solve, after v0.2.0): the backends use
+      # Numeric::solve_sparse and BasisLu SolveHint, which v0.2.0 lacks.
+      GIT_TAG bf69ce6802eedcca269d860dce1d1caa0b7ece25
     )
     FetchContent_MakeAvailable(gtopt_lu)
   endif()
