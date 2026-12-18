@@ -772,3 +772,74 @@ TEST_CASE("issue-3756", "[highs_lp_solver]") {
 
   h.resetThreadScheduler(true);
 }
+
+TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  // -1 (default) keeps simplex_strategy; otherwise a simplex strategy
+  REQUIRE(h.getOptions().ipm_cleanup_simplex_strategy == -1);
+  REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy", -2) ==
+          HighsStatus::kError);
+  REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy",
+                           kSimplexStrategyMax + 1) == HighsStatus::kError);
+  REQUIRE(h.getOptions().simplex_near_optimal_max_primal_infeasibility == 1e-3);
+  REQUIRE(h.setOptionValue("simplex_near_optimal_max_primal_infeasibility",
+                           -1.0) == HighsStatus::kError);
+#ifdef HIPO
+  // HiPO's crossover on these relaxations is imprecise, so HiGHS cleans
+  // up with simplex: every clean-up strategy, with the default and with a
+  // large near-optimal threshold of the dual simplex, must reach the same
+  // optimum and leave simplex_strategy as it was
+  for (const std::string model : {"3015", "issue-3170"}) {
+    const std::string model_file =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    double objective0 = 0;
+    bool first = true;
+    for (const double near_optimal : {1e-3, 1e3}) {
+      for (HighsInt strategy = -1; strategy <= kSimplexStrategyMax;
+           strategy++) {
+        Highs highs;
+        highs.setOptionValue("output_flag", dev_run);
+        highs.setOptionValue("solver", kHipoString);
+        highs.setOptionValue("presolve", kHighsOffString);
+        highs.setOptionValue("threads", 1);
+        highs.setOptionValue("solve_relaxation", true);
+        REQUIRE(highs.setOptionValue("ipm_cleanup_simplex_strategy",
+                                     strategy) == HighsStatus::kOk);
+        REQUIRE(highs.setOptionValue(
+                    "simplex_near_optimal_max_primal_infeasibility",
+                    near_optimal) == HighsStatus::kOk);
+        REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+        const HighsInt simplex_strategy = highs.getOptions().simplex_strategy;
+        highs.run();
+        REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+        REQUIRE(highs.getBasis().valid);
+        REQUIRE(highs.getInfo().simplex_iteration_count > 0);
+        REQUIRE(highs.getOptions().simplex_strategy == simplex_strategy);
+        const double objective = highs.getInfo().objective_function_value;
+        if (first) objective0 = objective;
+        first = false;
+        REQUIRE(std::fabs(objective - objective0) <=
+                1e-7 * std::max(1.0, std::fabs(objective0)));
+      }
+    }
+  }
+#endif
+  // Dual simplex from scratch is unaffected by the threshold
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/adlittle.mps";
+  double objective0 = 0;
+  for (const double near_optimal : {1e-3, 1e3}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("simplex_near_optimal_max_primal_infeasibility",
+                         near_optimal);
+    REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    const double objective = highs.getInfo().objective_function_value;
+    if (near_optimal == 1e-3) objective0 = objective;
+    REQUIRE(std::fabs(objective - objective0) <=
+            1e-7 * std::max(1.0, std::fabs(objective0)));
+  }
+}

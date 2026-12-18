@@ -288,7 +288,14 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
           // returned by HiPO/IPX
           highsLogUser(options.log_options, HighsLogType::kWarning,
                        "IPM solution is imprecise, so clean up with simplex\n");
+          // The crossover basis is usually primal feasible with few dual
+          // infeasibilities: dual simplex perturbs the costs and can face
+          // a dual phase 1 from it, primal simplex continues from it
+          const HighsInt simplex_strategy = options.simplex_strategy;
+          if (options.ipm_cleanup_simplex_strategy >= 0)
+            options.simplex_strategy = options.ipm_cleanup_simplex_strategy;
           return_status = simplexSolve();
+          options.simplex_strategy = simplex_strategy;
           if (return_status == HighsStatus::kError) return return_status;
         }  // options.run_crossover == kHighsOnString
            // clang-format off

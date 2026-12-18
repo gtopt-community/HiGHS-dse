@@ -3045,6 +3045,79 @@ TEST_CASE("mip-simplex-scale-strategy", "[highs_test_mip_solver]") {
   }
 }
 
+TEST_CASE("mip-ipm-cleanup-simplex-strategy", "[highs_test_mip_solver]") {
+  // The clean-up strategy after an imprecise IPM crossover reaches the
+  // MIP's LP relaxation and its heuristic copies
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/egout.mps";
+  for (HighsInt strategy = -1; strategy <= kSimplexStrategyMax; strategy++) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    REQUIRE(highs.setOptionValue("ipm_cleanup_simplex_strategy", strategy) ==
+            HighsStatus::kOk);
+    const double near_optimal = 10.0 * (strategy + 2);
+    REQUIRE(
+        highs.setOptionValue("simplex_near_optimal_max_primal_infeasibility",
+                             near_optimal) == HighsStatus::kOk);
+    REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+    HighsCallback callback(&highs);
+    HighsSolution solution;
+    HighsMipSolver mipsolver(callback, highs.getOptions(), highs.getLp(),
+                             solution);
+    mipsolver.mipdata_ =
+        std::unique_ptr<HighsMipSolverData>(new HighsMipSolverData(mipsolver));
+    REQUIRE(mipsolver.mipdata_->getLp()
+                .getLpSolver()
+                .getOptions()
+                .ipm_cleanup_simplex_strategy == strategy);
+    HighsLpRelaxation heuristic_lp(mipsolver.mipdata_->getLp());
+    REQUIRE(
+        heuristic_lp.getLpSolver().getOptions().ipm_cleanup_simplex_strategy ==
+        strategy);
+    REQUIRE(heuristic_lp.getLpSolver()
+                .getOptions()
+                .simplex_near_optimal_max_primal_infeasibility == near_optimal);
+    REQUIRE(mipsolver.mipdata_->getLp()
+                .getLpSolver()
+                .getOptions()
+                .simplex_near_optimal_max_primal_infeasibility == near_optimal);
+  }
+}
+
+TEST_CASE("mip-ipm-root-lp-iterations", "[highs_test_mip_solver]") {
+  // A root LP solved by IPM (mip_lp_solver = ipx / hipo) counts its IPM,
+  // crossover and clean-up iterations: the cut rounds' and nodes' simplex
+  // iteration limits are multiples of the root count, which used to stay
+  // at zero after an IPM root
+  std::vector<std::string> ipm_solvers = {kIpxString};
+#ifdef HIPO
+  ipm_solvers.push_back(kHipoString);
+#endif
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/flugpl.mps";
+  for (const std::string& ipm_solver : ipm_solvers) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    REQUIRE(highs.setOptionValue(kMipLpSolverString, ipm_solver) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+    HighsCallback callback(&highs);
+    HighsSolution solution;
+    // Highs::run sets up the task scheduler; a bare HighsMipSolver needs it
+    highs::parallel::initialize_scheduler(1);
+    HighsProfiling profiling;
+    HighsMipSolver mipsolver(callback, highs.getOptions(), highs.getLp(),
+                             solution);
+    mipsolver.timer_.start();
+    profiling.initialize(mipsolver.timer_, true, true);
+    mipsolver.setProfiling(&profiling);
+    mipsolver.run();
+    REQUIRE(mipsolver.modelstatus_ == HighsModelStatus::kOptimal);
+    REQUIRE(mipsolver.mipdata_->firstrootlpiters > 0);
+    REQUIRE(mipsolver.mipdata_->avgrootlpiters > 0);
+  }
+}
+
 TEST_CASE("mip-simplex-scale-strategy-optimum", "[highs_test_mip_solver]") {
   // Every scaling strategy reaches the same MIP optimum
   for (const std::string model :

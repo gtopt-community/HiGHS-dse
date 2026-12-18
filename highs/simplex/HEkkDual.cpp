@@ -105,9 +105,11 @@ HighsStatus HEkkDual::solve(const bool pass_force_phase2) {
   // will be shifted
   const bool no_simplex_dual_infeasibilities =
       dual_feasible_with_unperturbed_costs || force_phase2;
-  const bool near_optimal = no_simplex_dual_infeasibilities &&
-                            info.num_primal_infeasibilities < 1000 &&
-                            info.max_primal_infeasibility < 1e-3;
+  const bool near_optimal =
+      no_simplex_dual_infeasibilities &&
+      info.num_primal_infeasibilities < 1000 &&
+      info.max_primal_infeasibility <
+          options.simplex_near_optimal_max_primal_infeasibility;
   if (near_optimal)
     highsLogDev(options.log_options, HighsLogType::kDetailed,
                 "Dual feasible with unperturbed costs and num / max / sum "

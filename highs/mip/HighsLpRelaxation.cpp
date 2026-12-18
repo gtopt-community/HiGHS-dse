@@ -201,6 +201,12 @@ HighsLpRelaxation::HighsLpRelaxation(const HighsMipSolver& mipsolver)
   // default this is the upstream behaviour
   lpsolver.setOptionValue("simplex_scale_strategy",
                           mipsolver.options_mip_->simplex_scale_strategy);
+  // The clean-up of an IPM root solve (mip_lp_solver = ipx / hipo)
+  lpsolver.setOptionValue("ipm_cleanup_simplex_strategy",
+                          mipsolver.options_mip_->ipm_cleanup_simplex_strategy);
+  lpsolver.setOptionValue(
+      "simplex_near_optimal_max_primal_infeasibility",
+      mipsolver.options_mip_->simplex_near_optimal_max_primal_infeasibility);
   status = Status::kNotSet;
   numlpiters = 0;
   avgSolveIters = 0;
@@ -1210,7 +1216,7 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
   bool use_simplex = !use_ipm;
   if (use_ipm) {
     assert(!valid_basis);
-    const bool ipm_logging = false;
+    const bool ipm_logging = mipsolver.options_mip_->log_dev_level > 0;
     if (ipm_logging) {
       std::string presolve;
       lpsolver.getOptionValue("presolve", presolve);
@@ -1234,8 +1240,19 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
       exit(1);
     }
     mipsolver.profiling_->solveCall("LP1", mipsolver.submip);
+    const double ipm_start_time = mipsolver.timer_.read();
     callstatus = lpsolver.optimizeLp();
     if (ipm_logging) lpsolver.setOptionValue("output_flag", false);
+    if (!mipsolver.submip)
+      highsLogUser(
+          mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+          "LP relaxation solved by %s in %.1fs: %s, %sbasis, "
+          "%d IPM / %d crossover / %d simplex iterations\n",
+          use_solver.c_str(), mipsolver.timer_.read() - ipm_start_time,
+          lpsolver.modelStatusToString(lpsolver.getModelStatus()).c_str(),
+          lpsolver.getBasis().valid ? "" : "no ", int(info.ipm_iteration_count),
+          int(info.crossover_iteration_count),
+          int(info.simplex_iteration_count));
     if (callstatus == HighsStatus::kError) {
       highsLogDev(
           mipsolver.options_mip_->log_options, HighsLogType::kInfo,
@@ -1282,6 +1299,18 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
   }
   this->solved_first_lp = true;
   HighsInt itercount = -1;
+  if (use_ipm && !use_simplex) {
+    // An IPM solve (mip_lp_solver = ipx / hipo) must count too: the
+    // root LP's count sets the simplex iteration limit of the cut rounds
+    // and nodes (a multiple of it, at least 10000). Left at zero, a large
+    // root LP solved by IPM leaves the cut rounds a limit far below the
+    // dual simplex iterations they need, and every round hitting it is
+    // solved again by IPM from scratch. Count as solver selection does
+    itercount = std::max(HighsInt{0}, info.ipm_iteration_count) +
+                std::max(HighsInt{0}, info.crossover_iteration_count) +
+                std::max(HighsInt{0}, info.simplex_iteration_count);
+    numlpiters += itercount;
+  }
   if (use_simplex) {
     itercount = std::max(HighsInt{0}, info.simplex_iteration_count);
     // Iteration limits are multiples of the root LP's count, so must not
@@ -1454,6 +1483,12 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
         // Crossover clean-up simplex scales as the relaxation does
         ipm.setOptionValue("simplex_scale_strategy",
                            mipsolver.options_mip_->simplex_scale_strategy);
+        ipm.setOptionValue(
+            "ipm_cleanup_simplex_strategy",
+            mipsolver.options_mip_->ipm_cleanup_simplex_strategy);
+        ipm.setOptionValue("simplex_near_optimal_max_primal_infeasibility",
+                           mipsolver.options_mip_
+                               ->simplex_near_optimal_max_primal_infeasibility);
         ipm.passModel(lpsolver.getLp());
         mipsolver.mipdata_->forwardInterruptToInnerLp(ipm, /*may_poll=*/true);
         // todo @ Julian : If you remove this you can see the looping on
@@ -1474,6 +1509,11 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
           (void)output_flag;
           ipm.setOptionValue("output_flag", !mipsolver.submip);
         }
+        highsLogUser(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+                     "LP relaxation reached its simplex iteration limit (%d), "
+                     "so solve it by %s\n",
+                     int(lpsolver.getOptions().simplex_iteration_limit),
+                     ipm_solver.c_str());
         mipsolver.profiling_->solveCall("LP3", mipsolver.submip);
         ipm.optimizeLp();
         if (ipm_logging) ipm.setOptionValue("output_flag", false);
