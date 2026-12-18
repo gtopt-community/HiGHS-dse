@@ -202,6 +202,14 @@ Int LpSolver::CrossoverFromStartingPoint(const double* x_start,
 
     // Construct starting basis.
     basis_.reset(new Basis(control_, model_));
+#ifdef HIGHS_WITH_GTLU
+    if (control_.lu_backend() == 1 &&
+        basis_->UseGtluLu(!control_.crash_basis()) != 0) {
+        info_.errflag = IPX_ERROR_not_implemented;
+        ClearSolution();
+        return 0;
+    }
+#endif
     if (control_.crash_basis()) {
         // Take columns in the following order of priority:
         // - free columns
@@ -574,6 +582,20 @@ void LpSolver::BuildCrossoverStartingPoint() {
 
 void LpSolver::RunCrossover() {
     assert(basis_);
+#ifdef HIGHS_WITH_GTLU
+    if (control_.lu_backend() == 1 && !basis_->usingGtluLu()) {
+        std::stringstream h_logging_stream;
+        h_logging_stream << "LU backend: "
+                         << describeHighsLuBackend(control_.lu_config())
+                         << " [crossover]\n";
+        control_.hLog(h_logging_stream);
+        if (basis_->UseGtluLu() != 0) {
+            info_.errflag = IPX_ERROR_not_implemented;
+            info_.status_crossover = IPX_STATUS_failed;
+            return;
+        }
+    }
+#endif
     const Int m = model_.rows();
     const Int n = model_.cols();
     const Vector& lb = model_.lb();
@@ -589,6 +611,27 @@ void LpSolver::RunCrossover() {
     Crossover crossover(control_);
     crossover.PushAll(basis_.get(), x_crossover_, y_crossover_, z_crossover_,
                       weights, &info_);
+#ifdef HIGHS_WITH_GTLU
+    if (basis_->usingGtluLu()) {
+        const HighsLuDiagnostics& d = basis_->gtluDiagnostics();
+        std::stringstream h_logging_stream;
+        h_logging_stream << "LU backend summary [gtlu 0.2.0 crossover]: factors="
+                         << d.num_factorizations
+                         << " refactors=" << d.num_refactorizations
+                         << " repivots=" << d.num_repivots
+                         << " updates=" << d.num_updates
+                         << " analyze_s=" << d.analyze_seconds
+                         << " factor_s=" << d.factor_seconds
+                         << " refactor_s=" << d.refactor_seconds
+                         << " ftran_s=" << d.ftran_seconds
+                         << " btran_s=" << d.btran_seconds
+                         << " update_s=" << d.update_seconds
+                         << " fill_nnz=" << d.fill_nnz
+                         << " max_growth=" << d.max_growth
+                         << " last_pivot_ratio=" << d.last_pivot_ratio << '\n';
+        control_.hLog(h_logging_stream);
+    }
+#endif
     info_.time_crossover =
         crossover.time_primal() + crossover.time_dual();
     info_.updates_crossover =

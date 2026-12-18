@@ -40,6 +40,7 @@ struct ipx_parameters {
     /* LU factorization */
     ipxint lu_kernel;
     double lu_pivottol;
+    ipxint lu_backend; /* 0: default BasicLu, 1: gtopt-lu (gtlu) crossover */
 
     /* Crossover */
     ipxint run_crossover;

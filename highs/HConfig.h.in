@@ -6,6 +6,7 @@
 #cmakedefine CUPDLP_CPU
 #cmakedefine CUPDLP_GPU
 #cmakedefine HIPO
+#cmakedefine HIGHS_WITH_GTLU
 #cmakedefine HIGHS_SHARED_EXTRAS_LIBRARY
 #cmakedefine CMAKE_BUILD_TYPE "@CMAKE_BUILD_TYPE@"
 #cmakedefine HIGHSINT64

@@ -14,6 +14,7 @@
 #define HSIMPLEXNLA_H_
 
 #include "lp_data/HighsDebug.h"
+#include "simplex/HighsLuBackend.h"
 #include "simplex/HighsSimplexAnalysis.h"
 #include "simplex/SimplexStruct.h"
 #include "util/HFactor.h"
@@ -54,7 +55,56 @@ class HSimplexNla {
              const double factor_pivot_threshold);
 
   void setLpAndScalePointers(const HighsLp* lp);
+  void setupLuBackend();
   void setBasicIndexPointers(HighsInt* basic_index);
+  bool usingExternalBackend() const { return lu_backend_ != nullptr; }
+  const HighsLuDiagnostics& luDiagnostics() const {
+    return lu_backend_->diagnostics();
+  }
+  const char* luBackendName() const {
+    return lu_backend_ ? lu_backend_->name() : "highs (HFactor)";
+  }
+  bool consumeBackendChanged() {
+    const bool changed = backend_changed_;
+    backend_changed_ = false;
+    return changed;
+  }
+  HighsInt factorNumRow() const {
+    return lu_backend_ ? lu_backend_->numRow() : factor_.num_row;
+  }
+  HighsInt factorRankDeficiency() const {
+    return lu_backend_ ? lu_backend_->rankDeficiency() : factor_.rank_deficiency;
+  }
+  const std::vector<HighsInt>& factorRowWithNoPivot() const {
+    return lu_backend_ ? lu_backend_->rowWithNoPivot()
+                       : factor_.row_with_no_pivot;
+  }
+  const std::vector<HighsInt>& factorVarWithNoPivot() const {
+    return lu_backend_ ? lu_backend_->varWithNoPivot()
+                       : factor_.var_with_no_pivot;
+  }
+  HighsInt factorInvertNumEl() const {
+    return lu_backend_ ? lu_backend_->invertNumEl() : factor_.invert_num_el;
+  }
+  HighsInt factorBasisMatrixNumEl() const {
+    return lu_backend_ ? lu_backend_->basisMatrixNumEl()
+                       : factor_.basis_matrix_num_el;
+  }
+  HighsInt factorKernelDim() const {
+    return lu_backend_ ? lu_backend_->kernelDim() : factor_.kernel_dim;
+  }
+  HighsInt factorKernelNumEl() const {
+    return lu_backend_ ? lu_backend_->kernelNumEl() : factor_.kernel_num_el;
+  }
+  void setFactorRefactorInfo(const RefactorInfo& info) {
+    if (lu_backend_) {
+      lu_backend_->refactorInfo() = info;
+      lu_backend_->refactorInfo().use = true;
+    } else {
+      factor_.refactor_info_ = info;
+      factor_.refactor_info_.use = true;
+    }
+  }
   void setPointers(const HighsLp* for_lp,
                    const HighsSparseMatrix* factor_a_matrix = NULL,
                    HighsInt* basic_index = NULL,
@@ -141,6 +191,8 @@ class HSimplexNla {
   HighsSimplexAnalysis* analysis_;
 
   HFactor factor_;
+  std::unique_ptr<HighsLuBackend> lu_backend_;
+  bool backend_changed_ = false;
 
   bool report_;
   double build_synthetic_tick_;

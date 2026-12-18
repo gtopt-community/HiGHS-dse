@@ -18,6 +18,7 @@
 #include "pdlp/HiPdlpWrapper.h"
 #include "qpsolver/QpAsmWrapper.h"
 #include "simplex/HApp.h"
+#include "simplex/HighsLuBackend.h"
 #include "util/HighsSolverSelect.h"
 #include "util/HighsUndoStack.h"
 
@@ -160,6 +161,28 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
   HighsStatus call_status;
   HighsOptions& options = solver_object.options_;
   HighsProfiling* profiling = solver_object.profiling_;
+
+  {
+    HighsLuConfig lu_config;
+    std::string lu_error;
+    const auto is_gtlu_backend = [](const std::string& b) {
+      return b == kGtluLuBackendString || b == kGtluBasisLuBackendString;
+    };
+    const bool want_crossover_gtlu =
+        options.run_crossover != kHighsOffString &&
+        (is_gtlu_backend(options.crossover_lu_backend) ||
+         is_gtlu_backend(options.simplex_lu_backend));
+    if (!resolveHighsLuConfig(options, /*for_crossover=*/false, lu_config,
+                              lu_error) ||
+        (want_crossover_gtlu &&
+         !resolveHighsLuConfig(options, /*for_crossover=*/true, lu_config,
+                               lu_error))) {
+      highsLogUser(options.log_options, HighsLogType::kError, "%s\n",
+                   lu_error.c_str());
+      solver_object.model_status_ = HighsModelStatus::kSolveError;
+      return HighsStatus::kError;
+    }
+  }
 
   // The analytic centre calculation always uses IPX
   if (options.solver == kHighsChooseString &&

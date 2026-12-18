@@ -388,12 +388,11 @@ void HEkk::setNlaPointersForTrans(const HighsLp& lp) {
   assert(status_.has_nla);
   assert(status_.has_basis);
   simplex_nla_.setLpAndScalePointers(&lp);
-  simplex_nla_.basic_index_ = basis_.basicIndex_.data();
+  simplex_nla_.setBasicIndexPointers(basis_.basicIndex_.data());
 }
 
 void HEkk::setNlaRefactorInfo() {
-  simplex_nla_.factor_.refactor_info_ = this->hot_start_.refactor_info;
-  simplex_nla_.factor_.refactor_info_.use = true;
+  simplex_nla_.setFactorRefactorInfo(this->hot_start_.refactor_info);
 }
 
 void HEkk::btran(HVector& rhs, const double expected_density) {
@@ -1611,6 +1610,10 @@ HighsStatus HEkk::initialiseSimplexLpBasisAndFactor(
     this->simplex_nla_.setPointers(
         &(this->lp_), local_scaled_a_matrix, this->basis_.basicIndex_.data(),
         this->options_, this->timer_, &(this->analysis_));
+    if (this->simplex_nla_.consumeBackendChanged()) {
+      status_.has_invert = false;
+      status_.has_fresh_invert = false;
+    }
   } else {
     // todo @ Julian: this fails on glass4
     assert(info_.factor_pivot_threshold >= options_->factor_pivot_threshold);
@@ -1626,6 +1629,12 @@ HighsStatus HEkk::initialiseSimplexLpBasisAndFactor(
 
   if (!status_.has_invert) {
     const HighsInt rank_deficiency = computeFactor();
+    if (rank_deficiency < 0) {
+      highsLogUser(options_->log_options, HighsLogType::kError,
+                   "HEkk::initialiseSimplexLpBasisAndFactor: LU backend "
+                   "factorization failed\n");
+      return HighsStatus::kError;
+    }
     if (rank_deficiency) {
       // Basis is rank deficient
       highsLogDev(
@@ -1657,10 +1666,11 @@ HighsStatus HEkk::initialiseSimplexLpBasisAndFactor(
 }
 
 void HEkk::handleRankDeficiency() {
-  HFactor& factor = simplex_nla_.factor_;
-  HighsInt rank_deficiency = factor.rank_deficiency;
-  vector<HighsInt>& row_with_no_pivot = factor.row_with_no_pivot;
-  vector<HighsInt>& var_with_no_pivot = factor.var_with_no_pivot;
+  const HighsInt rank_deficiency = simplex_nla_.factorRankDeficiency();
+  const vector<HighsInt>& row_with_no_pivot =
+      simplex_nla_.factorRowWithNoPivot();
+  const vector<HighsInt>& var_with_no_pivot =
+      simplex_nla_.factorVarWithNoPivot();
   for (HighsInt k = 0; k < rank_deficiency; k++) {
     HighsInt row_in = row_with_no_pivot[k];
     HighsInt variable_in = lp_.num_col_ + row_in;
@@ -1824,6 +1834,16 @@ void HEkk::chooseSimplexStrategyThreads(const HighsOptions& options,
   // kSimplexStrategyChoose, then the strategy used will depend on
   // whether the current basis is primal feasible.
   simplex_strategy = options.simplex_strategy;
+  if ((options.simplex_lu_backend == kGtluLuBackendString ||
+       options.simplex_lu_backend == kGtluBasisLuBackendString) &&
+      (simplex_strategy == kSimplexStrategyDualTasks ||
+       simplex_strategy == kSimplexStrategyDualMulti)) {
+    highsLogUser(options.log_options, HighsLogType::kInfo,
+                 "Parallel simplex (SIP/PAMI) is not supported with "
+                 "simplex_lu_backend=\"%s\"; using serial dual simplex\n",
+                 options.simplex_lu_backend.c_str());
+    simplex_strategy = kSimplexStrategyDual;
+  }
   if (simplex_strategy == kSimplexStrategyChoose) {
     // HiGHS is left to choose the simplex strategy
     if (info.num_primal_infeasibilities > 0) {
@@ -2146,8 +2166,16 @@ HighsInt HEkk::computeFactor() {
   hot_start_.nonbasicMove = basis_.nonbasicMove_;
   hot_start_.valid = true;
 
-  if (analysis_.analyse_factor_data)
-    analysis_.updateInvertFormData(simplex_nla_.factor_);
+  if (analysis_.analyse_factor_data) {
+    if (simplex_nla_.usingExternalBackend()) {
+      analysis_.updateInvertFormData(simplex_nla_.factorBasisMatrixNumEl(),
+                                     simplex_nla_.factorInvertNumEl(),
+                                     simplex_nla_.factorKernelDim(),
+                                     simplex_nla_.factorKernelNumEl());
+    } else {
+      analysis_.updateInvertFormData(simplex_nla_.factor_);
+    }
+  }
 
   HighsInt alt_debug_level = -1;
   if (rank_deficiency) alt_debug_level = kHighsDebugLevelCostly;
@@ -2492,14 +2520,13 @@ bool HEkk::lpFactorRowCompatible() const {
 
 bool HEkk::lpFactorRowCompatible(const HighsInt expectedNumRow) const {
   // Check for LP-HFactor row compatibility
-  const bool consistent_num_row =
-      this->simplex_nla_.factor_.num_row == expectedNumRow;
+  const HighsInt factor_num_row = this->simplex_nla_.factorNumRow();
+  const bool consistent_num_row = factor_num_row == expectedNumRow;
   if (!consistent_num_row) {
     highsLogDev(options_->log_options, HighsLogType::kError,
                 "HEkk::initialiseSimplexLpBasisAndFactor: LP(%6d, %6d) has "
                 "factor_num_row = %d\n",
-                (int)this->lp_.num_col_, expectedNumRow,
-                (int)this->simplex_nla_.factor_.num_row);
+                (int)this->lp_.num_col_, expectedNumRow, (int)factor_num_row);
   }
   return consistent_num_row;
 }
@@ -3672,13 +3699,28 @@ HighsStatus HEkk::returnFromEkkSolve(const HighsStatus return_status) {
   // HEkk::iteration_count_
   simplex_stats_.iteration_count += iteration_count_;
   //  simplex_stats_.num_invert is incremented internally
-  simplex_stats_.last_invert_num_el = simplex_nla_.factor_.invert_num_el;
+  simplex_stats_.last_invert_num_el = simplex_nla_.factorInvertNumEl();
   simplex_stats_.last_factored_basis_num_el =
-      simplex_nla_.factor_.basis_matrix_num_el;
+      simplex_nla_.factorBasisMatrixNumEl();
   simplex_stats_.col_aq_density = analysis_.col_aq_density;
   simplex_stats_.row_ep_density = analysis_.row_ep_density;
   simplex_stats_.row_ap_density = analysis_.row_ap_density;
   simplex_stats_.row_DSE_density = analysis_.row_DSE_density;
+  if (simplex_nla_.usingExternalBackend()) {
+    const HighsLuDiagnostics& d = simplex_nla_.luDiagnostics();
+    highsLogUser(
+        options_->log_options, HighsLogType::kInfo,
+        "LU backend summary [%s simplex]: factors=%" HIGHSINT_FORMAT
+        " refactors=%" HIGHSINT_FORMAT " repivots=%" HIGHSINT_FORMAT
+        " updates=%" HIGHSINT_FORMAT " analyze_s=%.6f factor_s=%.6f "
+        "refactor_s=%.6f ftran_s=%.6f btran_s=%.6f update_s=%.6f "
+        "fill_nnz=%" HIGHSINT_FORMAT " max_growth=%.4g "
+        "last_pivot_ratio=%.4g\n",
+        simplex_nla_.luBackendName(), d.num_factorizations,
+        d.num_refactorizations, d.num_repivots, d.num_updates, d.analyze_seconds,
+        d.factor_seconds, d.refactor_seconds, d.ftran_seconds, d.btran_seconds,
+        d.update_seconds, d.fill_nnz, d.max_growth, d.last_pivot_ratio);
+  }
   return return_status;
 }
 
@@ -4012,8 +4054,9 @@ void HEkk::putIterate() {
 HighsStatus HEkk::getIterate() {
   SimplexIterate& iterate = this->simplex_nla_.simplex_iterate_;
   if (!iterate.valid_) return HighsStatus::kError;
-  this->simplex_nla_.getInvert();
   this->basis_ = iterate.basis_;
+  this->simplex_nla_.setBasicIndexPointers(this->basis_.basicIndex_.data());
+  this->simplex_nla_.getInvert();
   if (iterate.dual_edge_weight_.size()) {
     this->dual_edge_weight_ = iterate.dual_edge_weight_;
   } else {

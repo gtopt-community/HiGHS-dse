@@ -147,6 +147,12 @@ bool optionHipoOrderingOk(const HighsLogOptions& report_log_options,
                           const string& value);
 bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
                         const string& value);
+bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
+                              const string& name, const string& value);
+bool optionGtluOrderingOk(const HighsLogOptions& report_log_options,
+                          const string& value);
+bool optionGtluUpdateModeOk(const HighsLogOptions& report_log_options,
+                            const string& value);
 
 bool boolFromString(std::string value, bool& bool_value);
 
@@ -339,6 +345,20 @@ const string kHipoFactorString = "hipo_factor";
 const string kHipoFactorMultifrontal = "multifrontal";
 const string kHipoFactorUplooking = "uplooking";
 
+// Strings for pluggable basis LU backend options
+const string kSimplexLuBackendString = "simplex_lu_backend";
+const string kCrossoverLuBackendString = "crossover_lu_backend";
+const string kGtluOrderingString = "gtlu_ordering";
+const string kGtluThresholdUString = "gtlu_threshold_u";
+const string kGtluMaxUpdatesString = "gtlu_max_updates";
+const string kGtluUpdateModeString = "gtlu_update_mode";
+const string kGtluReinvertTickScaleString = "gtlu_reinvert_tick_scale";
+const string kGtluReusePivotsString = "gtlu_reuse_pivots";
+const string kGtluDensityModeString = "gtlu_density_mode";
+const string kHighsLuBackendString = "highs";
+const string kGtluLuBackendString = "gtlu";
+const string kGtluBasisLuBackendString = "gtlu_basis";
+
 struct HighsOptionsStruct {
   // Run-time options read from the command line
   std::string presolve;
@@ -391,6 +411,15 @@ struct HighsOptionsStruct {
   HighsInt simplex_min_concurrency;
   HighsInt simplex_max_concurrency;
   HighsInt simplex_callback_frequency;
+  std::string simplex_lu_backend;
+  std::string crossover_lu_backend;
+  std::string gtlu_ordering;
+  double gtlu_threshold_u;
+  HighsInt gtlu_max_updates;
+  std::string gtlu_update_mode;
+  double gtlu_reinvert_tick_scale;
+  bool gtlu_reuse_pivots;
+  HighsInt gtlu_density_mode;
 
   std::string log_file;
   // Three bools are deprecated: remove in V2.0
@@ -610,6 +639,15 @@ struct HighsOptionsStruct {
         simplex_min_concurrency(0),
         simplex_max_concurrency(0),
         simplex_callback_frequency(0),
+        simplex_lu_backend(""),
+        crossover_lu_backend(""),
+        gtlu_ordering(""),
+        gtlu_threshold_u(0.0),
+        gtlu_max_updates(0),
+        gtlu_update_mode(""),
+        gtlu_reinvert_tick_scale(0.0),
+        gtlu_reuse_pivots(false),
+        gtlu_density_mode(0),
         log_file(""),
         write_model_to_file(false),
         write_presolved_model_to_file(false),
@@ -1065,6 +1103,71 @@ class HighsOptions : public HighsOptionsStruct {
                             "Frequency of the (per-iteration) simplex callback",
                             advanced, &simplex_callback_frequency, 1,
                             kSimplexCallbackFrequencyDefault, kHighsIInf);
+    records.push_back(record_int);
+
+    record_string = new OptionRecordString(
+        kSimplexLuBackendString,
+        "Basis LU backend for simplex (and crossover by default): \"highs\", "
+        "\"gtlu\" or \"gtlu_basis\" (gtlu backends require HIGHS_WITH_GTLU=ON)",
+        advanced, &simplex_lu_backend, kHighsLuBackendString);
+    records.push_back(record_string);
+
+    record_string = new OptionRecordString(
+        kCrossoverLuBackendString,
+        "Basis LU backend for IPM crossover: \"choose\" (follow "
+        "simplex_lu_backend), \"highs\", \"gtlu\" or \"gtlu_basis\"",
+        advanced, &crossover_lu_backend, kHighsChooseString);
+    records.push_back(record_string);
+
+    record_string = new OptionRecordString(
+        kGtluOrderingString,
+        "gtlu column ordering: \"natural\", \"btf\", \"btf_md\" or \"btf_amd\"",
+        advanced, &gtlu_ordering, "btf_md");
+    records.push_back(record_string);
+
+    record_double = new OptionRecordDouble(
+        kGtluThresholdUString, "gtlu threshold partial pivoting tolerance u",
+        advanced, &gtlu_threshold_u, 1e-6, 0.1, 1.0);
+    records.push_back(record_double);
+
+    record_int = new OptionRecordInt(
+        kGtluMaxUpdatesString,
+        "Maximum product-form updates before gtlu refactorization", advanced,
+        &gtlu_max_updates, 1, 100, kHighsIInf);
+    records.push_back(record_int);
+
+    record_string = new OptionRecordString(
+        kGtluUpdateModeString,
+        "gtlu basis update mode: \"auto\" (backend default), \"ft\" "
+        "(Forrest-Tomlin, gtlu_basis), \"pf\" (product form) or \"refactor\"",
+        advanced, &gtlu_update_mode, "auto");
+    records.push_back(record_string);
+
+    record_double = new OptionRecordDouble(
+        kGtluReinvertTickScaleString,
+        "gtlu_basis: factor applied to the factorization work before the "
+        "simplex synthetic clock compares it with the solve work since the "
+        "last INVERT (8 measured fastest on UC, SDDP-phase and distribution "
+        "LPs; 4 = the earlier default; 1 = raw gtlu work units)",
+        advanced, &gtlu_reinvert_tick_scale, 0.1, 8.0, 1000.0);
+    records.push_back(record_double);
+
+    record_bool = new OptionRecordBool(
+        kGtluReusePivotsString,
+        "gtlu_basis: refactorize reusing the previous pivot sequence "
+        "(forced elimination of the whole basis) instead of a fresh "
+        "Markowitz + BTF factorization",
+        advanced, &gtlu_reuse_pivots, false);
+    records.push_back(record_bool);
+
+    record_int = new OptionRecordInt(
+        kGtluDensityModeString,
+        "gtlu_basis: density prediction of the hypersparse / dense switch: "
+        "0 => one running average shared by every solve; 1 => the "
+        "simplex's per-operation expected density (as HFactor); 2 => one "
+        "running average per kind of solve (BTRAN, entering-column FTRAN, "
+        "other FTRANs)",
+        advanced, &gtlu_density_mode, 0, 0, 2);
     records.push_back(record_int);
 
     record_bool =

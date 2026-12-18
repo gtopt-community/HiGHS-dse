@@ -516,3 +516,28 @@ if(FAST_BUILD)
 else()
   target_link_libraries(libhighs Threads::Threads)
 endif()
+
+# ---- Pluggable LU backend: gtopt-lu (gtlu) ----
+if(HIGHS_WITH_GTLU)
+  if(MSVC)
+    set(_gtlu_cxx26_flag "/std:c++latest")
+  else()
+    set(_gtlu_cxx26_flag "-std=c++26")
+  endif()
+  set_source_files_properties(simplex/HighsGtluBackend.cpp
+    simplex/HighsGtluBasisBackend.cpp PROPERTIES
+    COMPILE_OPTIONS "${_gtlu_cxx26_flag}")
+  if(TARGET highs)
+    target_include_directories(highs PRIVATE
+      "$<TARGET_PROPERTY:gtlu,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(highs PRIVATE
+      "$<BUILD_INTERFACE:$<TARGET_FILE:gtlu>>" Threads::Threads)
+  endif()
+  if(TARGET libhighs)
+    target_include_directories(libhighs PRIVATE
+      "$<TARGET_PROPERTY:gtlu,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(libhighs
+      "$<BUILD_INTERFACE:$<TARGET_FILE:gtlu>>")
+  endif()
+endif()
+# ---- End pluggable LU backend ----

@@ -23,6 +23,13 @@ void SimplexIterate::clear() {
 
 void HSimplexNla::putInvert() {
   simplex_iterate_.valid_ = true;
-  simplex_iterate_.invert_ = factor_.getInvert();
+  simplex_iterate_.invert_ =
+      lu_backend_ ? lu_backend_->getInvert() : factor_.getInvert();
 }
-void HSimplexNla::getInvert() { factor_.setInvert(simplex_iterate_.invert_); }
+void HSimplexNla::getInvert() {
+  if (lu_backend_) {
+    lu_backend_->setInvert(simplex_iterate_.invert_);
+  } else {
+    factor_.setInvert(simplex_iterate_.invert_);
+  }
+}

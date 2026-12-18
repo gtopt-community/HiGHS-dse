@@ -82,6 +82,12 @@ public:
     // Sets the basis to the slack basis.
     void SetToSlackBasis();
 
+    // Switches the LU implementation to gtopt-lu (gtlu) for crossover. When
+    // refactor_now is true, refactorizes the current basis immediately.
+    Int UseGtluLu(bool refactor_now = true);
+    bool usingGtluLu() const { return using_gtlu_; }
+    const HighsLuDiagnostics& gtluDiagnostics() const;
+
     // Factorizes the current basis matrix from scratch. If nonsingular, a
     // stability check is performed afterwards and the factorization is repeated
     // with a tighter pivot tolerance if the LU factors were unstable.
@@ -287,6 +293,7 @@ private:
 
     mutable std::unique_ptr<LuUpdate> lu_; // LU factorization of basis matrix
     bool factorization_is_fresh_;  // true if LU factorization not updated
+    bool using_gtlu_ = false;      // true if lu_ is gtopt-lu (crossover)
 
     Int num_factorizations_{0};    // # LU factorizations
     Int num_updates_{0};           // # basis updates

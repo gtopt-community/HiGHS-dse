@@ -149,6 +149,44 @@ endif()
 option(HIPO "Build HIPO" OFF)
 message(STATUS "Build HIPO: ${HIPO}")
 
+# ---- Pluggable LU backend: gtopt-lu (gtlu) ----
+option(HIGHS_WITH_GTLU "Build the gtopt-lu (gtlu) sparse LU backend" OFF)
+message(STATUS "HIGHS_WITH_GTLU: ${HIGHS_WITH_GTLU}")
+set(GTLU_SOURCE_DIR "" CACHE PATH
+    "Local gtopt-lu v0.2.0 checkout to build instead of FetchContent")
+if(HIGHS_WITH_GTLU)
+  set(GTLU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(GTLU_BUILD_BENCH OFF CACHE BOOL "" FORCE)
+  set(GTLU_INSTALL OFF CACHE BOOL "" FORCE)
+  set(GTLU_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+  set(_highs_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
+  set(BUILD_SHARED_LIBS OFF)
+  if(GTLU_SOURCE_DIR)
+    if(NOT EXISTS "${GTLU_SOURCE_DIR}/CMakeLists.txt")
+      message(FATAL_ERROR
+        "GTLU_SOURCE_DIR='${GTLU_SOURCE_DIR}' does not contain CMakeLists.txt")
+    endif()
+    message(STATUS "gtopt-lu: using local checkout ${GTLU_SOURCE_DIR}")
+    add_subdirectory("${GTLU_SOURCE_DIR}"
+                     "${CMAKE_BINARY_DIR}/_deps/gtopt-lu-build")
+  else()
+    include(FetchContent)
+    FetchContent_Declare(
+      gtopt_lu
+      GIT_REPOSITORY https://github.com/gtopt-community/gtopt-lu.git
+      GIT_TAG 545f8151c4f4bcc83eb05305f2efa8e5cebcd3f9 # v0.2.0
+    )
+    FetchContent_MakeAvailable(gtopt_lu)
+  endif()
+  set(BUILD_SHARED_LIBS "${_highs_saved_build_shared_libs}")
+  unset(_highs_saved_build_shared_libs)
+  if(NOT TARGET gtopt-lu::gtlu)
+    message(FATAL_ERROR
+      "HIGHS_WITH_GTLU=ON but target gtopt-lu::gtlu was not created")
+  endif()
+endif()
+# ---- End pluggable LU backend ----
+
 option(HIPO_PYTHON OFF)
 if (HIPO_PYTHON)
   set(HIPO ON)
