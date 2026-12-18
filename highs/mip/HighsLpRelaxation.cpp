@@ -194,6 +194,13 @@ HighsLpRelaxation::HighsLpRelaxation(const HighsMipSolver& mipsolver)
   lpsolver.setOptionValue(
       "dual_feasibility_tolerance",
       mipsolver.options_mip_->getMipDualFeasibilityTolerance());
+  // Scale the LP relaxation as the user asked for an LP: the relaxation
+  // (root, cut rounds, nodes and, through the copy constructor and the
+  // sub-MIP options, the heuristics) used to run with the default
+  // simplex_scale_strategy whatever the user set. With the option at its
+  // default this is the upstream behaviour
+  lpsolver.setOptionValue("simplex_scale_strategy",
+                          mipsolver.options_mip_->simplex_scale_strategy);
   status = Status::kNotSet;
   numlpiters = 0;
   avgSolveIters = 0;
@@ -1444,6 +1451,9 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
         const std::string ipm_solver = use_hipo ? kHipoString : kIpxString;
         ipm.setOptionValue("solver", ipm_solver);
         ipm.setOptionValue("ipm_iteration_limit", kMipIpmIterationLimit);
+        // Crossover clean-up simplex scales as the relaxation does
+        ipm.setOptionValue("simplex_scale_strategy",
+                           mipsolver.options_mip_->simplex_scale_strategy);
         ipm.passModel(lpsolver.getLp());
         mipsolver.mipdata_->forwardInterruptToInnerLp(ipm, /*may_poll=*/true);
         // todo @ Julian : If you remove this you can see the looping on

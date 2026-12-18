@@ -3012,3 +3012,59 @@ TEST_CASE("issue-3768", "[highs_test_mip_solver]") {
   REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
   h.resetThreadScheduler(true);
 }
+
+TEST_CASE("mip-simplex-scale-strategy", "[highs_test_mip_solver]") {
+  // The MIP's LP relaxation must honour the user's
+  // simplex_scale_strategy, as an LP solve does: it used to run with the
+  // default strategy whatever the user set
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/egout.mps";
+  for (HighsInt strategy = kSimplexScaleStrategyMin;
+       strategy <= kSimplexScaleStrategyMax; strategy++) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    REQUIRE(highs.setOptionValue("simplex_scale_strategy", strategy) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+    const HighsLp& lp = highs.getLp();
+    HighsCallback callback(&highs);
+    const HighsOptions& options = highs.getOptions();
+    HighsSolution solution;
+    HighsMipSolver mipsolver(callback, options, lp, solution);
+    mipsolver.mipdata_ =
+        std::unique_ptr<HighsMipSolverData>(new HighsMipSolverData(mipsolver));
+    // The root / node relaxation
+    REQUIRE(mipsolver.mipdata_->getLp()
+                .getLpSolver()
+                .getOptions()
+                .simplex_scale_strategy == strategy);
+    // The copy used by the LP-based heuristics
+    HighsLpRelaxation heuristic_lp(mipsolver.mipdata_->getLp());
+    REQUIRE(heuristic_lp.getLpSolver().getOptions().simplex_scale_strategy ==
+            strategy);
+  }
+}
+
+TEST_CASE("mip-simplex-scale-strategy-optimum", "[highs_test_mip_solver]") {
+  // Every scaling strategy reaches the same MIP optimum
+  for (const std::string model :
+       {"egout", "flugpl", "rgn", "lseu", "gt2", "bell5", "dcmulti"}) {
+    const std::string model_file =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    double objective0 = 0;
+    for (HighsInt strategy = kSimplexScaleStrategyMin;
+         strategy <= kSimplexScaleStrategyMax; strategy++) {
+      Highs h;
+      h.setOptionValue("output_flag", dev_run);
+      REQUIRE(h.setOptionValue("simplex_scale_strategy", strategy) ==
+              HighsStatus::kOk);
+      REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+      REQUIRE(h.run() == HighsStatus::kOk);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      const double objective = h.getInfo().objective_function_value;
+      if (strategy == kSimplexScaleStrategyMin) objective0 = objective;
+      REQUIRE(std::fabs(objective - objective0) <=
+              1e-6 * std::max(1.0, std::fabs(objective0)));
+    }
+  }
+}
