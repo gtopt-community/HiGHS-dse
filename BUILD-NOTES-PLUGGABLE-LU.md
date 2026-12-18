@@ -2,7 +2,7 @@
 
 Branch: `feat/pluggable-lu-backend`
 Base: `gtopt-1.16.1-dse.3` (`e74aa38ac4f91d39de8b9902942fb28433d0f499`).
-External LU: `gtopt-lu` (`bf69ce6802eedcca269d860dce1d1caa0b7ece25`,
+External LU: `gtopt-lu` (`36839397f63114264ac749056358ee6977592a21`,
 branch `perf/hypersparse-solve`, after v0.2.0; MIT OR Apache-2.0,
 namespace `gtlu`).
 
@@ -104,7 +104,7 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
 `HIGHS_WITH_GTLU` is `OFF` by default (standard build unchanged, C++11).
 When `ON`, `gtopt-lu` is built as a static PIC archive from `GTLU_SOURCE_DIR`
 if given, otherwise fetched with `FetchContent` pinned to commit
-`bf69ce6802eedcca269d860dce1d1caa0b7ece25` (after v0.2.0: the backends use
+`36839397f63114264ac749056358ee6977592a21` (after v0.2.0: the backends use
 `Numeric::solve_sparse` and the `BasisLu` `SolveHint`, which v0.2.0 lacks).
 
 ```bash
