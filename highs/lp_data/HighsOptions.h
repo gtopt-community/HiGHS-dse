@@ -538,6 +538,10 @@ struct HighsOptionsStruct {
   // are deleted: the weights of the remaining basic variables are
   // unchanged (experimental, default off)
   bool carry_over_dse_weights_when_deleting_rows;
+  // Initial dual steepest edge weights when the dual simplex starts
+  // from a non-logical basis without known weights: exact / unit /
+  // Devex (0/1/2); 0 is the v1.16.1 behaviour (experimental)
+  HighsInt dual_steepest_edge_initial_weights;
   //  bool allow_pdlp_cleanup;
   bool run_centring;
   HighsInt max_centring_steps;
@@ -739,6 +743,8 @@ struct HighsOptionsStruct {
         carry_over_dse_weights_when_adding_cols(false),
         carry_over_dse_weights_when_setting_identical_basis(false),
         carry_over_dse_weights_when_deleting_rows(false),
+        dual_steepest_edge_initial_weights(
+            kDualSteepestEdgeInitialWeightsExact),
         //        allow_pdlp_cleanup(false),
         run_centring(false),
         max_centring_steps(0),
@@ -2015,6 +2021,17 @@ class HighsOptions : public HighsOptionsStruct {
         "(experimental)",
         advanced, &carry_over_dse_weights_when_deleting_rows, false);
     records.push_back(record_bool);
+
+    record_int = new OptionRecordInt(
+        "dual_steepest_edge_initial_weights",
+        "Initial dual steepest edge weights when the dual simplex starts "
+        "from a non-logical basis without known weights: exact (one BTRAN "
+        "per row) / unit / Devex (0/1/2) (experimental)",
+        advanced, &dual_steepest_edge_initial_weights,
+        kDualSteepestEdgeInitialWeightsMin,
+        kDualSteepestEdgeInitialWeightsExact,
+        kDualSteepestEdgeInitialWeightsMax);
+    records.push_back(record_int);
 
     record_bool = new OptionRecordBool(
         "less_infeasible_DSE_check", "Check whether LP is candidate for LiDSE",

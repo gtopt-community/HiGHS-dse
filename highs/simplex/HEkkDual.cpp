@@ -169,6 +169,8 @@ HighsStatus HEkkDual::solve(const bool pass_force_phase2) {
         status.has_dual_steepest_edge_weights = true;
       } else {
         // Non-logical basis
+        const HighsInt initial_weights =
+            options.dual_steepest_edge_initial_weights;
         if (near_optimal) {
           // Use Devex rather than compute steepest edge weights
           highsLogDev(
@@ -177,6 +179,26 @@ HighsStatus HEkkDual::solve(const bool pass_force_phase2) {
               "than compute steepest edge weights\n");
           edge_weight_mode = EdgeWeightMode::kDevex;
           assert(!status.has_dual_steepest_edge_weights);
+        } else if (initial_weights == kDualSteepestEdgeInitialWeightsDevex) {
+          // The exact weights cost one BTRAN per row, which dominates a
+          // short dual simplex solve from an advanced basis set on a
+          // freshly passed LP: use Devex for this solve instead (option
+          // dual_steepest_edge_initial_weights)
+          highsLogDev(options.log_options, HighsLogType::kDetailed,
+                      "Basis is not logical, so use Devex rather than "
+                      "compute steepest edge weights "
+                      "(dual_steepest_edge_initial_weights)\n");
+          edge_weight_mode = EdgeWeightMode::kDevex;
+          assert(!status.has_dual_steepest_edge_weights);
+        } else if (initial_weights == kDualSteepestEdgeInitialWeightsUnit) {
+          // Steepest edge with unit initial weights (assigned above):
+          // no BTRAN per row; the DSE update refines the weights of the
+          // rows that pivot (option dual_steepest_edge_initial_weights)
+          highsLogDev(options.log_options, HighsLogType::kDetailed,
+                      "Basis is not logical, so use unit initial steepest "
+                      "edge weights (dual_steepest_edge_initial_weights)\n");
+          ekk_instance_.dual_edge_weights_carried_ = false;
+          status.has_dual_steepest_edge_weights = true;
         } else {
           // Compute steepest edge weights
           highsLogDev(

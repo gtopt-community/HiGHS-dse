@@ -218,3 +218,39 @@ carry-over: ~+0.26 ms per call (scatter/gather + basis-set check).
 
 Unit tests: 544/544 cases pass (`./build-test/bin/unit_tests`), incl.
 the new `LP-add-rows-dse-weight-carryover`.
+
+## Part 4 - initial weights from a set basis (`dual_steepest_edge_initial_weights`)
+
+The carry-over needs weights to carry. A basis set on a freshly
+passed LP (a model reloaded from a snapshot, a clone, a new `Highs`
+object per solve) has none, and the dual simplex then computes the
+exact weights: one BTRAN per row. On a 21.7 k-row SDDP backward LP
+whose seed basis (the forward optimal basis plus a new cut row) needs
+288 dual pivots, that is ~0.72 s of a 0.85 s solve.
+
+Runtime option `dual_steepest_edge_initial_weights` (advanced, int,
+default **0** => bit-identical to before):
+
+- `0` exact: compute the weights (the v1.16.1 behaviour);
+- `1` unit: steepest edge with unit initial weights, refined by the
+  DSE update;
+- `2` Devex: price the solve with Devex.
+
+It acts only where the dual simplex would compute the weights: a
+non-logical basis without known weights that is not near-optimal
+(near-optimal already selects Devex). A logical basis keeps its unit
+weights, and resident or carried-over weights are still used.
+
+Measured (the LP above, fresh `Highs` per solve, presolve off, dual
+simplex, same seed basis, gcc-15 Release, one core):
+
+| option | run() | dual pivots | objective |
+|--------|-------|-------------|-----------|
+| 0 exact | 0.85 s | 288 | identical |
+| 1 unit  | 0.23 s | 306 | identical |
+| 2 Devex | 0.13 s | 209 | identical |
+
+In the SDDP run itself (one fresh object per seeded backward / forward
+solve) Devex took the backward pass from ~0.80 s to ~0.09 s per solve
+with identical bounds. Unit test: `LP-dse-initial-weights-advanced-basis`
+(check/TestLpModification.cpp).
