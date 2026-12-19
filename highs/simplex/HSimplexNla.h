@@ -196,6 +196,8 @@ class HSimplexNla {
 
   bool report_;
   double build_synthetic_tick_;
+  // Scale factor of the entering variable of the last transformForUpdate
+  double update_entering_scale_ = 1.0;
 
   ProductFormUpdate update_;
 

@@ -952,6 +952,233 @@ TEST_CASE("LuBackend-put-get-iterate-strong-branching", "[highs_lu_backend]") {
   }
 }
 
+#ifdef HIGHS_WITH_GTLU
+// HiGHS keeps some HVectors at their old length after rows (MIP cuts) are
+// deleted: HighsLpRelaxation's row_ep only grows, and HFactor solves the
+// first num_row entries.  gtlu_basis moved such storage into a gtlu
+// SparseVec longer than the basis, which gtlu then did not solve: the
+// right-hand side came back as the "solution" (wrong BTRANs, wrong LP
+// optima, an invalid MIP dual bound).
+TEST_CASE("LuBackend-gtlu-basis-longer-hvector", "[highs_lu_backend]") {
+  const HighsInt n = 64;
+  const HighsInt extra = 9;
+  std::vector<HighsInt> start, index;
+  std::vector<double> value;
+  makeAdverseBasis(n, start, index, value);
+  HighsLuConfig config;
+  config.backend = HighsLuBackendType::kGtluBasis;
+  config.verify = 1;
+  HighsGtluBasisBackend backend(config, nullptr);
+  std::vector<HighsInt> bi(n);
+  std::iota(bi.begin(), bi.end(), HighsInt{0});
+  backend.setup(n, n, n, start.data(), index.data(), value.data(), bi.data(),
+                0.1, 1e-10, nullptr);
+  REQUIRE(backend.build() == 0);
+  for (const bool transpose : {false, true}) {
+    for (HighsInt r = 0; r < n; r += 5) {
+      INFO("transpose = " << transpose << ", r = " << r);
+      HVector ref;
+      ref.setup(n);
+      ref.clear();
+      ref.index[0] = r;
+      ref.array[r] = 1.0;
+      ref.count = 1;
+      HVector big;
+      big.setup(n + extra);
+      big.clear();
+      big.index[0] = r;
+      big.array[r] = 1.0;
+      big.count = 1;
+      if (transpose) {
+        backend.btran(ref, 0.0, nullptr);
+        backend.btran(big, 0.0, nullptr);
+      } else {
+        backend.ftran(ref, 0.0, nullptr);
+        backend.ftran(big, 0.0, nullptr);
+      }
+      // the storage keeps its length
+      REQUIRE(big.size == n + extra);
+      REQUIRE(static_cast<HighsInt>(big.array.size()) == n + extra);
+      REQUIRE(big.count == ref.count);
+      for (HighsInt i = 0; i < n; i++) REQUIRE(big.array[i] == ref.array[i]);
+      for (HighsInt i = n; i < n + extra; i++) REQUIRE(big.array[i] == 0.0);
+      // and it is a solve: B x = e_r (B^T y = e_r), normwise backward
+      // error (the componentwise one hits the rounding floor on the zero
+      // rows of e_r)
+      std::vector<double> ax(n, 0.0);
+      double norm_a = 0.0, norm_x = 0.0, res = 0.0;
+      for (HighsInt j = 0; j < n; j++) {
+        double cn = 0.0;
+        for (HighsInt k = start[j]; k < start[j + 1]; k++) {
+          if (transpose)
+            ax[j] += value[k] * big.array[index[k]];
+          else
+            ax[index[k]] += value[k] * big.array[j];
+          cn += std::fabs(value[k]);
+        }
+        norm_a = std::max(norm_a, cn);
+        norm_x = std::max(norm_x, std::fabs(big.array[j]));
+      }
+      for (HighsInt i = 0; i < n; i++)
+        res = std::max(res, std::fabs((i == r ? 1.0 : 0.0) - ax[i]));
+      REQUIRE(res / (norm_a * norm_x + 1.0) < 1e-14);
+    }
+  }
+  const HighsLuDiagnostics& d = backend.diagnostics();
+  REQUIRE(d.num_fitted_solves > 0);
+  REQUIRE(d.num_refused_solves == 0);
+  REQUIRE(d.num_verified_solves > 0);
+  REQUIRE(d.num_verify_failures == 0);
+}
+
+// HSimplexNla solves an LP in its unscaled space with a scaled factor
+// (scale_ set, e.g. a MIP's sub-MIP LP): the update then gets the pivot
+// of the entering column in the factor's space, which is a scale factor
+// times the column of the entering FTRAN.  gtlu_basis used to refactor
+// on every such iteration; updateScaled makes the FT update instead.
+TEST_CASE("LuBackend-gtlu-basis-update-scaled", "[highs_lu_backend]") {
+  const HighsInt n = 64;
+  std::vector<HighsInt> start, index;
+  std::vector<double> value;
+  makeAdverseBasis(n, start, index, value);
+  HighsLuConfig config;
+  config.backend = HighsLuBackendType::kGtluBasis;
+  config.verify = 1;
+  HighsGtluBasisBackend backend(config, nullptr);
+  std::vector<HighsInt> bi(n);
+  std::iota(bi.begin(), bi.end(), HighsInt{0});
+  backend.setup(n, n, n, start.data(), index.data(), value.data(), bi.data(),
+                0.1, 1e-10, nullptr);
+  REQUIRE(backend.build() == 0);
+  // B as dense columns, kept current through the updates
+  std::vector<std::vector<double>> cols(n, std::vector<double>(n, 0.0));
+  for (HighsInt j = 0; j < n; j++)
+    for (HighsInt k = start[j]; k < start[j + 1]; k++)
+      cols[j][index[k]] = value[k];
+  HighsRandom random;
+  for (HighsInt step = 0; step < 20; step++) {
+    INFO("step = " << step);
+    // entering column a: a combination of two current columns, so B
+    // stays nonsingular when it replaces one of them
+    const HighsInt p = (7 * step + 3) % n;
+    const HighsInt q = (p + 5) % n;
+    std::vector<double> a(n, 0.0);
+    for (HighsInt i = 0; i < n; i++)
+      a[i] = 1.5 * cols[p][i] + 0.25 * cols[q][i];
+    HVector aq;
+    aq.setup(n);
+    aq.clear();
+    for (HighsInt i = 0; i < n; i++)
+      if (a[i] != 0.0) {
+        aq.index[aq.count++] = i;
+        aq.array[i] = a[i];
+      }
+    aq.packFlag = true;
+    backend.ftran(aq, 0.0, nullptr);
+    // the column that enters is s * a; its pivot is s * (B^{-1} a)_p
+    const double s = 0.5 + random.fraction();
+    aq.array[p] *= s;
+    HighsInt row_out = p;
+    HighsInt hint = -1;
+    HVector ep;
+    ep.setup(n);
+    backend.updateScaled(&aq, &ep, &row_out, &hint, s);
+    REQUIRE(hint == kRebuildReasonNo);
+    for (HighsInt i = 0; i < n; i++) cols[p][i] = s * a[i];
+    // solves against the explicit updated B
+    for (const bool transpose : {false, true}) {
+      std::vector<double> b(n);
+      for (HighsInt i = 0; i < n; i++) b[i] = random.fraction() - 0.5;
+      std::vector<double> x = b;
+      if (transpose)
+        backend.btran(x);
+      else
+        backend.ftran(x);
+      double res = 0.0, norm_x = 0.0, norm_b = 0.0, norm_a = 0.0;
+      for (HighsInt j = 0; j < n; j++) {
+        double cn = 0.0;
+        for (HighsInt i = 0; i < n; i++) cn += std::fabs(cols[j][i]);
+        norm_a = std::max(norm_a, cn);
+        norm_x = std::max(norm_x, std::fabs(x[j]));
+        norm_b = std::max(norm_b, std::fabs(b[j]));
+      }
+      for (HighsInt i = 0; i < n; i++) {
+        double r = b[i];
+        for (HighsInt j = 0; j < n; j++)
+          r -= transpose ? cols[i][j] * x[j] : cols[j][i] * x[j];
+        res = std::max(res, std::fabs(r));
+      }
+      REQUIRE(res / (norm_a * norm_x + norm_b) < 1e-13);
+    }
+  }
+  REQUIRE(backend.diagnostics().num_updates == 20);
+  REQUIRE(backend.diagnostics().num_verify_failures == 0);
+}
+
+// The same through the Highs API, as the MIP does it: an LP whose cut
+// rows were added then deleted, BTRANs into a buffer of the old length
+TEST_CASE("LuBackend-gtlu-basis-row-ep-after-deleted-rows",
+          "[highs_lu_backend]") {
+  for (const std::string model : {"adlittle", "avgas", "25fv47"}) {
+    INFO("model = " << model);
+    Highs h;
+    h.setOptionValue("output_flag", kDevRun);
+    h.setOptionValue(kPresolveString, kHighsOffString);
+    h.setOptionValue("simplex_lu_backend", "gtlu_basis");
+    h.setOptionValue("gtlu_verify_solves", 1);
+    REQUIRE(h.readModel(std::string(HIGHS_DIR) + "/check/instances/" + model +
+                        ".mps") == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    const HighsLp lp0 = h.getLp();
+    const HighsInt num_row0 = lp0.num_row_;
+    // "cuts": copies of the first rows with their bounds relaxed
+    const HighsInt num_cut = std::min(HighsInt{12}, num_row0);
+    HighsSparseMatrix ar = lp0.a_matrix_;
+    ar.ensureRowwise();
+    std::vector<double> lower(num_cut, -kHighsInf), upper(num_cut);
+    std::vector<HighsInt> cut_start(num_cut + 1, 0), cut_index;
+    std::vector<double> cut_value;
+    const std::vector<double>& x = h.getSolution().col_value;
+    for (HighsInt c = 0; c < num_cut; c++) {
+      double act = 0.0;
+      for (HighsInt k = ar.start_[c]; k < ar.start_[c + 1]; k++) {
+        cut_index.push_back(ar.index_[k]);
+        cut_value.push_back(ar.value_[k]);
+        act += ar.value_[k] * x[ar.index_[k]];
+      }
+      upper[c] = act + 1.0;
+      cut_start[c + 1] = static_cast<HighsInt>(cut_index.size());
+    }
+    REQUIRE(h.addRows(num_cut, lower.data(), upper.data(),
+                      static_cast<HighsInt>(cut_index.size()), cut_start.data(),
+                      cut_index.data(), cut_value.data()) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    // a buffer sized while the cuts were in, as HighsLpRelaxation's row_ep
+    HVector row_ep;
+    row_ep.setup(num_row0 + num_cut);
+    REQUIRE(h.deleteRows(num_row0, num_row0 + num_cut - 1) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    std::vector<double> dense(num_row0);
+    for (HighsInt r = 0; r < num_row0; r++) {
+      INFO("row = " << r);
+      REQUIRE(h.getBasisInverseRowSparse(r, row_ep) == HighsStatus::kOk);
+      REQUIRE(row_ep.size == num_row0 + num_cut);
+      REQUIRE(h.getBasisInverseRow(r, dense.data()) == HighsStatus::kOk);
+      std::vector<double> sparse(num_row0, 0.0);
+      for (HighsInt k = 0; k < row_ep.count; k++) {
+        REQUIRE(row_ep.index[k] < num_row0);
+        sparse[row_ep.index[k]] = row_ep.array[row_ep.index[k]];
+      }
+      for (HighsInt i = 0; i < num_row0; i++)
+        REQUIRE(std::fabs(sparse[i] - dense[i]) <=
+                1e-9 * (1.0 + std::fabs(dense[i])));
+    }
+    h.resetThreadScheduler(true);
+  }
+}
+#endif
+
 #ifndef HIGHS_WITH_GTLU
 TEST_CASE("LuBackend-gtlu-unavailable-error", "[highs_lu_backend]") {
   for (const char* backend : {"gtlu", "gtlu_basis"}) {

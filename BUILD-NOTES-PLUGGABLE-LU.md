@@ -2,8 +2,8 @@
 
 Branch: `feat/pluggable-lu-backend`
 Base: `gtopt-1.16.1-dse.3` (`e74aa38ac4f91d39de8b9902942fb28433d0f499`).
-External LU: `gtopt-lu` (`36839397f63114264ac749056358ee6977592a21`,
-branch `perf/hypersparse-solve`, after v0.2.0; MIT OR Apache-2.0,
+External LU: `gtopt-lu` (`c97895317cd7ce7539a74eee7ef8b0af461d21e2`,
+branch `fix/basis-lu-wrong-bound`, after v0.2.0; MIT OR Apache-2.0,
 namespace `gtlu`).
 
 Adds an interchangeable sparse basis LU layer for HiGHS 1.16.1 simplex
@@ -104,8 +104,9 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
 `HIGHS_WITH_GTLU` is `OFF` by default (standard build unchanged, C++11).
 When `ON`, `gtopt-lu` is built as a static PIC archive from `GTLU_SOURCE_DIR`
 if given, otherwise fetched with `FetchContent` pinned to commit
-`36839397f63114264ac749056358ee6977592a21` (after v0.2.0: the backends use
-`Numeric::solve_sparse` and the `BasisLu` `SolveHint`, which v0.2.0 lacks).
+`c97895317cd7ce7539a74eee7ef8b0af461d21e2` (after v0.2.0: the backends use
+`Numeric::solve_sparse`, the `BasisLu` `SolveHint` and
+`BasisLu::last_solve_ok`, which v0.2.0 lacks).
 
 ```bash
 CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build -G Ninja \
@@ -135,10 +136,18 @@ cmake --build build-test -j8 --target unit_tests capi_unit_tests highs_extras
 | `gtlu_reinvert_tick_scale` | `8.0` | `gtlu_basis`: multiplies the factorization work before HEkk's synthetic clock compares it with the solve work since the last INVERT (8 measured fastest, see below; 4 = the earlier default; 1 = raw gtlu work units, about 2x more INVERTs) |
 | `gtlu_reuse_pivots` | `false` | `gtlu_basis`: refactorize with the previous pivot sequence (`BasisLu::refactor`: triangular phase of a fresh factor, then the old pivot order on the kernel only, with a threshold check per pivot) instead of a fresh Markowitz + BTF factor; measured slower on the real LPs (see below) |
 
+| `gtlu_verify_solves` | `0` | `gtlu_basis` debug cross-check (slow): `1` checks every FTRAN / BTRAN against B formed from the basis and the matrix, compares a failure with a fresh factor of the same basis and the dense solve, and reports on stderr (also from the MIP's LP solvers, whose log is off); `2` also writes the first failing basis and right-hand side to `$HIGHS_GTLU_VERIFY_DIR` (`gtlu_case_B.mtx`, `gtlu_case_rhs.txt`) |
+
 Environment overrides (useful for A/B benchmarks without editing `.opts`):
 `HIGHS_SIMPLEX_LU_BACKEND`, `HIGHS_CROSSOVER_LU_BACKEND`,
 `HIGHS_GTLU_ORDERING`, `HIGHS_GTLU_THRESHOLD_U`, `HIGHS_GTLU_UPDATE_MODE`,
-`HIGHS_GTLU_MAX_UPDATES`.
+`HIGHS_GTLU_MAX_UPDATES`, `HIGHS_GTLU_VERIFY`.
+
+HVectors longer than the basis (HiGHS keeps some at their old length after
+rows are deleted, e.g. the MIP's cut rows) are solved by `gtlu_basis`
+through a copy of the basis dimension; gtlu itself refuses, counts and (in
+debug builds) asserts on any vector of a size it cannot solve, never
+returning the right-hand side as a result.
 
 Example `.opts`:
 

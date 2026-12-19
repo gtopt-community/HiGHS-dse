@@ -12,11 +12,12 @@
 
 #ifdef HIGHS_WITH_GTLU
 
-#include <gtlu/basis_lu.hpp>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <gtlu/basis_lu.hpp>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -120,9 +121,102 @@ struct HighsGtluBasisBackend::Impl {
   // Scatter buffer of setInvert's column check (all zero between calls)
   std::vector<double> col_check_;
 
+  // Solves of HVectors longer than the basis (see solveHVector)
+  mutable gtlu::SparseVec fit_;
+
   mutable std::vector<gtlu::Index> col_buf_;
   mutable std::vector<gtlu::Index> row_buf_;
   mutable std::vector<gtlu::Index> basic_buf_;
+
+  // Debug cross-check (HIGHS_GTLU_VERIFY=1): every HVector solve is
+  // checked against B formed from basic_index_ and the current matrix
+  int verify_ = 0;
+  mutable long verify_count_ = 0;
+  mutable long verify_fail_ = 0;
+  mutable HighsInt updates_since_build_ = 0;
+  mutable std::vector<double> verify_rhs_;
+  mutable std::vector<double> verify_x_;
+  mutable std::vector<double> verify_r_;
+  mutable const HighsScale* solve_scale_ = nullptr;
+  mutable bool dumped_ = false;
+  // Writes B (MatrixMarket, column j = basic slot j, as the factor saw
+  // it: matrix pointers of the INVERT) and the right-hand side.
+  void dumpCase(const std::vector<double>& b, const bool transpose) const {
+    const char* dir = std::getenv("HIGHS_GTLU_VERIFY_DIR");
+    const std::string d = dir ? dir : ".";
+    const HighsInt n = num_row_;
+    const std::string mtx = d + "/gtlu_case_B.mtx";
+    FILE* f = std::fopen(mtx.c_str(), "w");
+    if (f == nullptr) return;
+    HighsInt nnz = 0;
+    for (HighsInt j = 0; j < n; j++)
+      forBasisColumn(basic_index_[j], [&](HighsInt, double) { nnz++; });
+    std::fprintf(f, "%%%%MatrixMarket matrix coordinate real general\n");
+    std::fprintf(f, "%d %d %d\n", (int)n, (int)n, (int)nnz);
+    for (HighsInt j = 0; j < n; j++)
+      forBasisColumn(basic_index_[j], [&](const HighsInt r, const double v) {
+        std::fprintf(f, "%d %d %.17g\n", (int)r + 1, (int)j + 1, v);
+      });
+    std::fclose(f);
+    const std::string rhs = d + "/gtlu_case_rhs.txt";
+    f = std::fopen(rhs.c_str(), "w");
+    if (f == nullptr) return;
+    std::fprintf(f, "%s\n", transpose ? "btran" : "ftran");
+    for (HighsInt i = 0; i < n; i++)
+      if (b[i] != 0.0) std::fprintf(f, "%d %.17g\n", (int)i, b[i]);
+    std::fclose(f);
+    std::fprintf(stderr, "gtlu_verify DUMP %s %s\n", mtx.c_str(), rhs.c_str());
+  }
+  double build_sum_ = 0.0;
+  const HighsInt* build_a_start_ = nullptr;
+  const double* build_a_value_ = nullptr;
+  HighsInt build_num_col_ = 0;
+  int build_kind_ = 0;  // 1 build, 2 setInvert
+
+  double basisChecksum() const {
+    double sum = 0.0;
+    for (HighsInt j = 0; j < num_row_; j++) {
+      const double w = 1.0 + 0.618 * static_cast<double>(j % 977);
+      forBasisColumn(basic_index_[j], [&](const HighsInt r, const double v) {
+        sum += w * v * (1.0 + 0.001 * static_cast<double>(r % 1009));
+      });
+    }
+    return sum;
+  }
+
+  void verifyAfterFactor(const int kind) {
+    if (!verify_) return;
+    build_kind_ = kind;
+    build_sum_ = basisChecksum();
+    build_a_start_ = a_start_;
+    build_a_value_ = a_value_;
+    build_num_col_ = num_col_;
+    const HighsInt n = num_row_;
+    std::vector<double> b(n, 0.0);
+    for (HighsInt i = 0; i < n; i++) b[i] = 1.0 + static_cast<double>(i % 7);
+    for (int t = 0; t < 2; t++) {
+      std::vector<double> y(b);
+      if (t)
+        basis_lu_.btran(std::span<double>(y.data(), n));
+      else
+        basis_lu_.ftran(std::span<double>(y.data(), n));
+      const double res = residual(b, y, t != 0);
+      if (!(res < 1e-9))
+        std::fprintf(stderr,
+                     "gtlu_verify POSTFACTOR kind=%d %s res=%.3e n=%d "
+                     "num_col=%d\n",
+                     kind, t ? "btran" : "ftran", res, (int)n, (int)num_col_);
+    }
+  }
+
+  ~Impl() {
+    if (verify_ && verify_count_ > 0)
+      std::fprintf(stderr,
+                   "gtlu_verify: %ld solves checked, %ld failed; %d fitted, "
+                   "%d refused\n",
+                   verify_count_, verify_fail_, (int)diag_.num_fitted_solves,
+                   (int)diag_.num_refused_solves);
+  }
 
   explicit Impl(const HighsLuConfig& config, const HighsLogOptions* log_options)
       : config_(config) {
@@ -142,6 +236,144 @@ struct HighsGtluBasisBackend::Impl {
     basis_opts_.update_fill_limit = ft ? 5.0 : 1.0;
     basis_opts_.drop_tolerance = kHighsTiny;
     setLogOptions(log_options);
+    verify_ = static_cast<int>(config_.verify);
+  }
+
+  // max_i |(B x - b)_i| / (1 + max|b| + max|B||x|) for ftran,
+  // the same with B^T for btran.  x, b dense of size n.
+  // With a solve scale the factor's matrix is either the scaled copy
+  // or the unscaled one: the smaller residual of the two readings.
+  double residual(const std::vector<double>& b, const std::vector<double>& x,
+                  const bool transpose) const {
+    const double r0 = residualOnce(b, x, transpose);
+    if (solve_scale_ == nullptr || !(r0 > 1e-9)) return r0;
+    const HighsScale* sc = solve_scale_;
+    solve_scale_ = nullptr;
+    const double r1 = residualOnce(b, x, transpose);
+    solve_scale_ = sc;
+    return std::min(r0, r1);
+  }
+
+  double residualOnce(const std::vector<double>& b,
+                      const std::vector<double>& x,
+                      const bool transpose) const {
+    const HighsInt n = num_row_;
+    double bmax = 0.0, ax = 0.0, rmax = 0.0;
+    for (HighsInt i = 0; i < n; i++) bmax = std::max(bmax, std::fabs(b[i]));
+    if (!transpose) {
+      verify_r_.assign(n, 0.0);
+      std::vector<double> absr(n, 0.0);
+      for (HighsInt j = 0; j < n; j++) {
+        const double xj = x[j];
+        if (xj == 0.0) continue;
+        forFactorColumn(basic_index_[j], [&](const HighsInt r, const double v) {
+          verify_r_[r] += v * xj;
+          absr[r] += std::fabs(v * xj);
+        });
+      }
+      for (HighsInt i = 0; i < n; i++) {
+        rmax = std::max(rmax, std::fabs(verify_r_[i] - b[i]));
+        ax = std::max(ax, absr[i]);
+      }
+    } else {
+      for (HighsInt j = 0; j < n; j++) {
+        double s = 0.0, a = 0.0;
+        forFactorColumn(basic_index_[j], [&](const HighsInt r, const double v) {
+          s += v * x[r];
+          a += std::fabs(v * x[r]);
+        });
+        rmax = std::max(rmax, std::fabs(s - b[j]));
+        ax = std::max(ax, a);
+      }
+    }
+    return rmax / (1.0 + bmax + ax);
+  }
+
+  void verifySolve(const std::vector<double>& b, const HVector& rhs,
+                   const bool transpose) const {
+    const HighsInt n = num_row_;
+    verify_x_.assign(n, 0.0);
+    if (rhs.count >= 0) {
+      // the index list must name every nonzero once
+      HighsInt dup = 0, bad = 0, missing = 0;
+      for (HighsInt k = 0; k < rhs.count; k++) {
+        const HighsInt i = rhs.index[k];
+        if (i < 0 || i >= n) {
+          bad++;
+          continue;
+        }
+        if (verify_x_[i] != 0.0 || std::signbit(verify_x_[i])) dup++;
+        verify_x_[i] = rhs.array[i] == 0.0 ? -0.0 : rhs.array[i];
+      }
+      for (HighsInt i = 0; i < n; i++) {
+        if (rhs.array[i] != 0.0 && verify_x_[i] == 0.0 &&
+            !std::signbit(verify_x_[i]))
+          missing++;
+        if (verify_x_[i] == 0.0) verify_x_[i] = 0.0;
+      }
+      if (dup || bad || missing) {
+        verify_fail_++;
+        diag_.num_verify_failures++;
+        std::fprintf(stderr,
+                     "gtlu_verify LIST #%ld/%ld %s dup=%d bad=%d missing=%d "
+                     "count=%d n=%d\n",
+                     verify_fail_, verify_count_, transpose ? "btran" : "ftran",
+                     (int)dup, (int)bad, (int)missing, (int)rhs.count, (int)n);
+      }
+    } else {
+      for (HighsInt i = 0; i < n; i++) verify_x_[i] = rhs.array[i];
+    }
+    verify_count_++;
+    diag_.num_verified_solves++;
+    const double res = residual(b, verify_x_, transpose);
+    if (!(res > 1e-9)) return;
+    verify_fail_++;
+    diag_.num_verify_failures++;
+    // Fresh factor of the same basis: tells a wrong factor/update state
+    // (fresh solve fine) from a gtlu factor/solve error (fresh bad too)
+    gtlu::BasisLu fresh(basis_opts_);
+    double fres = -1.0;
+    double dense_res = -1.0;
+    auto fr = fresh.factor(matrixView(), basicView());
+    if (fr) {
+      std::vector<double> y(b);
+      if (transpose)
+        fresh.btran(std::span<double>(y.data(), n));
+      else
+        fresh.ftran(std::span<double>(y.data(), n));
+      fres = residual(b, y, transpose);
+    }
+    if (verify_fail_ < 200) {
+      std::vector<double> y(b);
+      if (transpose)
+        basis_lu_.btran(std::span<double>(y.data(), n));
+      else
+        basis_lu_.ftran(std::span<double>(y.data(), n));
+      dense_res = residual(b, y, transpose);
+    }
+    if (res > 1e-3 && fres >= 0.0 && fres < 1e-12 && verify_ >= 2 && !dumped_) {
+      dumped_ = true;
+      dumpCase(b, transpose);
+    }
+    HighsInt nb = 0;
+    for (HighsInt i = 0; i < n; i++) nb += b[i] != 0.0;
+    HighsInt same = 0;
+    if (static_cast<HighsInt>(basis_order_.size()) == n)
+      for (HighsInt i = 0; i < n; i++)
+        same += basis_order_[i] == basic_index_[i];
+    if (verify_fail_ <= 200 || verify_fail_ % 1000 == 0)
+      std::fprintf(
+          stderr,
+          "gtlu_verify FAIL #%ld/%ld %s res=%.3e dense=%.3e "
+          "fresh=%.3e nnz(b)=%d count=%d n=%d upd=%d "
+          "slots_as_built=%d factored=%d kind=%d sum_changed=%d "
+          "ptr_changed=%d ncol_changed=%d\n",
+          verify_fail_, verify_count_, transpose ? "btran" : "ftran", res,
+          dense_res, fres, (int)nb, (int)rhs.count, (int)n,
+          (int)updates_since_build_, (int)same, (int)basis_lu_.factored(),
+          build_kind_, (int)(basisChecksum() != build_sum_),
+          (int)(build_a_start_ != a_start_ || build_a_value_ != a_value_),
+          (int)(build_num_col_ != num_col_));
   }
 
   void setLogOptions(const HighsLogOptions* log_options) {
@@ -164,6 +396,11 @@ struct HighsGtluBasisBackend::Impl {
 
   void logError(const char* fmt, const std::string& msg) const {
     highsLogUser(log_options_, HighsLogType::kError, fmt, msg.c_str());
+    if (verify_) {
+      std::fprintf(stderr, "gtlu_verify ERROR: ");
+      std::fprintf(stderr, fmt, msg.c_str());
+      std::fprintf(stderr, "\n");
+    }
   }
 
   bool isRowAvailableForRepair(const HighsInt r) const {
@@ -200,6 +437,21 @@ struct HighsGtluBasisBackend::Impl {
     }
     for (HighsInt k = a_start_[var]; k < a_start_[var + 1]; k++)
       if (a_value_[k] != 0.0) f(a_index_[k], a_value_[k]);
+  }
+
+  // Column `var` of the factor's [A | I]: scaled when the matrix has
+  // been unscaled in place since the INVERT (HSimplexNla::scale_).
+  template <typename F>
+  void forFactorColumn(const HighsInt var, F&& f) const {
+    const HighsScale* sc = solve_scale_;
+    if (sc == nullptr || var >= num_col_) {
+      forBasisColumn(var, f);
+      return;
+    }
+    const double cs = sc->col[var];
+    forBasisColumn(var, [&](const HighsInt r, const double v) {
+      f(r, v * cs * sc->row[r]);
+    });
   }
 
   // Starts a new INVERT: the basis entry count.
@@ -301,6 +553,11 @@ struct HighsGtluBasisBackend::Impl {
       if (res) {
         updateFactorStats();
         basis_order_.assign(basic_index_, basic_index_ + n);
+        updates_since_build_ = 0;
+        verifyAfterFactor(1);
+        if (verify_ && rank_deficiency_ > 0)
+          std::fprintf(stderr, "gtlu_verify NOTE build rank_deficiency=%d\n",
+                       (int)rank_deficiency_);
         if (rank_deficiency_ == 0) {
           refactor_info_.use = true;
           refactor_info_.build_synthetic_tick = build_synthetic_tick_;
@@ -334,6 +591,82 @@ struct HighsGtluBasisBackend::Impl {
     }
   }
 
+  // rhs's storage is exactly of the basis dimension (adoptable)
+  bool fitsBasis(const HVector& rhs) const {
+    const size_t n = static_cast<size_t>(num_row_);
+    return rhs.array.size() == n && rhs.index.size() >= n;
+  }
+
+  // Copies the first num_row entries of rhs into fit_ (of size num_row).
+  // False when rhs has a nonzero at or past num_row (not a vector of
+  // this basis): nothing is copied.
+  bool loadFitted(const HVector& rhs) const {
+    const HighsInt n = num_row_;
+    if (fit_.size != n) fit_.resize(n);
+    fit_.clear();
+    const HighsInt len = static_cast<HighsInt>(rhs.array.size());
+    if (rhs.count >= 0) {
+      for (HighsInt k = 0; k < rhs.count; k++) {
+        const HighsInt i = rhs.index[k];
+        if (i < 0 || i >= len) return false;
+        const double v = rhs.array[i];
+        if (v == 0.0) continue;
+        if (i >= n) {
+          fit_.clear();
+          return false;
+        }
+        if (fit_.array[i] == 0.0) fit_.push(i, v);
+      }
+    } else {
+      for (HighsInt i = n; i < len; i++)
+        if (rhs.array[i] != 0.0) return false;
+      for (HighsInt i = 0; i < std::min(n, len); i++)
+        fit_.array[i] = rhs.array[i];
+      fit_.count = -1;
+    }
+    return true;
+  }
+
+  // Writes fit_ back into rhs, whose storage and size stay.
+  void storeFitted(HVector& rhs) const {
+    const HighsInt n = num_row_;
+    if (rhs.count >= 0) {
+      for (HighsInt k = 0; k < rhs.count; k++) rhs.array[rhs.index[k]] = 0.0;
+    } else {
+      for (HighsInt i = 0; i < n; i++) rhs.array[i] = 0.0;
+    }
+    if (fit_.count < 0) fit_.rebuild_index();
+    if (static_cast<HighsInt>(rhs.index.size()) < fit_.count)
+      rhs.index.resize(fit_.count);
+    for (HighsInt k = 0; k < fit_.count; k++) {
+      const HighsInt i = fit_.index[k];
+      rhs.array[i] = fit_.array[i];
+      rhs.index[k] = i;
+    }
+    rhs.count = fit_.count;
+    fit_.clear();
+  }
+
+  void solveFitted(HVector& rhs, const bool transpose, const bool entering,
+                   const gtlu::SolveHint hint) const {
+    diag_.num_fitted_solves++;
+    if (!loadFitted(rhs)) {
+      // a nonzero past the basis dimension: no solve of this basis
+      // exists; never hand back the input as a result silently
+      logError("gtlu_basis: %s right-hand side longer than the basis",
+               transpose ? "BTRAN" : "FTRAN");
+      diag_.num_refused_solves++;
+      rhs.clear();
+      return;
+    }
+    if (transpose) {
+      basis_lu_.btran(fit_, hint);
+    } else {
+      basis_lu_.ftran(fit_, /*save_spike=*/entering, hint);
+    }
+    storeFitted(rhs);
+  }
+
   void solveHVector(HVector& rhs, const bool transpose,
                     const double expected_density = -1.0) const {
     const HighsInt n = num_row_;
@@ -354,8 +687,29 @@ struct HighsGtluBasisBackend::Impl {
     // record row_ep as the new basic column for getInvert().
     const bool entering = !transpose && rhs.packFlag;
     if (entering) last_in_valid_ = true;
-    gtlu::SparseVec sv;
-    adoptHVector(rhs, sv);
+    if (verify_) {
+      verify_rhs_.assign(n, 0.0);
+      if (rhs.count >= 0) {
+        for (HighsInt k = 0; k < rhs.count; k++)
+          verify_rhs_[rhs.index[k]] = rhs.array[rhs.index[k]];
+        HighsInt dirty = 0;
+        for (HighsInt i = 0; i < n; i++)
+          if (rhs.array[i] != 0.0 && verify_rhs_[i] == 0.0) dirty++;
+        if (dirty)
+          std::fprintf(stderr,
+                       "gtlu_verify DIRTY %s input: %d unlisted nonzeros, "
+                       "count=%d\n",
+                       transpose ? "btran" : "ftran", (int)dirty,
+                       (int)rhs.count);
+        if (static_cast<HighsInt>(rhs.array.size()) != n ||
+            static_cast<HighsInt>(rhs.index.size()) < n)
+          std::fprintf(stderr, "gtlu_verify SIZE %s array=%zu index=%zu n=%d\n",
+                       transpose ? "btran" : "ftran", rhs.array.size(),
+                       rhs.index.size(), (int)n);
+      } else {
+        for (HighsInt i = 0; i < n; i++) verify_rhs_[i] = rhs.array[i];
+      }
+    }
     // HEkk solves several kinds of right-hand side (row_ep, col_aq,
     // row_DSE, col_BFRT) of very different densities; one running
     // average inside BasisLu mixes the sparse entering-column FTRANs
@@ -366,16 +720,33 @@ struct HighsGtluBasisBackend::Impl {
     } else if (config_.density_mode == 2) {
       hint.stream = transpose ? 1 : (entering ? 2 : 3);
     }
-    if (transpose) {
-      basis_lu_.btran(sv, hint);
-    } else {
-      basis_lu_.ftran(sv, /*save_spike=*/entering, hint);
+    // An HVector may be longer than the basis: HiGHS keeps its work
+    // vectors at the old length after rows (cuts) are deleted, and
+    // HFactor solves the first num_row entries.  Moving such storage
+    // into a SparseVec makes a vector longer than BasisLu's m; solve a
+    // copy of length num_row instead.
+    bool solved = false;
+    if (fitsBasis(rhs)) {
+      gtlu::SparseVec sv;
+      adoptHVector(rhs, sv);
+      if (transpose) {
+        basis_lu_.btran(sv, hint);
+      } else {
+        basis_lu_.ftran(sv, /*save_spike=*/entering, hint);
+      }
+      solved = basis_lu_.last_solve_ok();
+      // refused (size): sv is unchanged, so rhs gets its input back
+      releaseHVector(sv, rhs);
     }
-    releaseHVector(sv, rhs);
+    if (!solved) solveFitted(rhs, transpose, entering, hint);
     // BasisLu lists exactly the entries above its drop tolerance
     // (kHighsTiny): HVector::tight() would find nothing to drop
     if (rhs.count < 0) rhs.tight();
     rhs.pack();
+    if (verify_) {
+      const std::vector<double> b = verify_rhs_;
+      verifySolve(b, rhs, transpose);
+    }
     const auto& st = basis_lu_.stats();
     rhs.synthetic_tick += static_cast<double>(st.last_solve_work);
     const double dt = elapsedSeconds(t0);
@@ -440,19 +811,75 @@ struct HighsGtluBasisBackend::Impl {
       }
     }
 
-    gtlu::SparseVec sv;
-    adoptHVector(*aq, sv);
-    const gtlu::UpdateStatus st = basis_lu_.update(sv, p);
-    releaseHVector(sv, *aq);
+    gtlu::UpdateStatus st = gtlu::UpdateStatus::invalid;
+    if (fitsBasis(*aq)) {
+      gtlu::SparseVec sv;
+      adoptHVector(*aq, sv);
+      st = basis_lu_.update(sv, p);
+      releaseHVector(sv, *aq);
+    } else if (loadFitted(*aq)) {
+      // aq longer than the basis (see solveHVector): update from a copy
+      diag_.num_fitted_solves++;
+      st = basis_lu_.update(fit_, p);
+      fit_.clear();
+    }
 
     switch (st) {
       case gtlu::UpdateStatus::ok:
       case gtlu::UpdateStatus::refactor_needed:
         diag_.num_updates++;
+        updates_since_build_++;
         // No entering-column FTRAN since the last update: the spike
         // BasisLu used is not this column's, so rebuild from
         // basic_index_ instead.
         if (!last_in_valid_ || st == gtlu::UpdateStatus::refactor_needed)
+          *hint = kRebuildReasonUpdateLimitReached;
+        break;
+      case gtlu::UpdateStatus::unstable:
+        diag_.num_repivots++;
+        *hint = kRebuildReasonPossiblySingularBasis;
+        break;
+      case gtlu::UpdateStatus::invalid:
+        *hint = kRebuildReasonPossiblySingularBasis;
+        break;
+    }
+    last_in_valid_ = false;
+    diag_.update_seconds += elapsedSeconds(t0);
+  }
+
+  // Forrest-Tomlin update from the pivot alone: the spike saved by the
+  // entering FTRAN, times entering_scale, is the entering column
+  void updateScaled(HVector* aq, HighsInt* iRow, HighsInt* hint,
+                    const double entering_scale) {
+    refactor_info_.clear();
+    *hint = kRebuildReasonNo;
+    const auto t0 = Clock::now();
+    const HighsInt p = *iRow;
+    if (p < 0 || p >= num_row_ || !basis_lu_.factored()) {
+      *hint = kRebuildReasonPossiblySingularBasis;
+      return;
+    }
+    if (config_.update_mode == HighsGtluUpdateMode::kRefactor ||
+        config_.update_mode == HighsGtluUpdateMode::kProductForm ||
+        aq->next != nullptr || !last_in_valid_) {
+      *hint = kRebuildReasonUpdateLimitReached;
+      last_in_valid_ = false;
+      return;
+    }
+    const double pivot = aq->array[p];
+    if (!std::isfinite(pivot) || std::fabs(pivot) < pivot_tolerance_ ||
+        !std::isfinite(entering_scale) || entering_scale == 0.0) {
+      *hint = kRebuildReasonPossiblySingularBasis;
+      last_in_valid_ = false;
+      return;
+    }
+    const gtlu::UpdateStatus st = basis_lu_.update(p, pivot, entering_scale);
+    switch (st) {
+      case gtlu::UpdateStatus::ok:
+      case gtlu::UpdateStatus::refactor_needed:
+        diag_.num_updates++;
+        updates_since_build_++;
+        if (st == gtlu::UpdateStatus::refactor_needed)
           *hint = kRebuildReasonUpdateLimitReached;
         break;
       case gtlu::UpdateStatus::unstable:
@@ -673,6 +1100,8 @@ struct HighsGtluBasisBackend::Impl {
       return false;
     }
     basis_order_.assign(basic_index_, basic_index_ + n);
+    updates_since_build_ = 0;
+    verifyAfterFactor(2);
     row_with_no_pivot_.clear();
     var_with_no_pivot_.clear();
     rank_deficiency_ = 0;
@@ -769,6 +1198,13 @@ void HighsGtluBasisBackend::update(HVector* aq, HVector* ep, HighsInt* iRow,
                                    HighsInt* hint) {
   (void)ep;
   impl_->update(aq, iRow, hint);
+}
+
+void HighsGtluBasisBackend::updateScaled(HVector* aq, HVector* ep,
+                                         HighsInt* iRow, HighsInt* hint,
+                                         const double entering_scale) {
+  (void)ep;
+  impl_->updateScaled(aq, iRow, hint, entering_scale);
 }
 
 HighsInt HighsGtluBasisBackend::solveOriginal(const bool transpose, double* x) {
@@ -872,6 +1308,10 @@ const HighsInt* HighsGtluBasisBackend::getAindex() const {
 
 const double* HighsGtluBasisBackend::getAvalue() const {
   return impl_->a_value_;
+}
+
+void HighsGtluBasisBackend::setSolveScale(const HighsScale* scale) const {
+  impl_->solve_scale_ = scale;
 }
 
 const HighsLuDiagnostics& HighsGtluBasisBackend::diagnostics() const {

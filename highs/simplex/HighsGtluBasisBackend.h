@@ -52,6 +52,8 @@ class HighsGtluBasisBackend : public HighsLuBackend {
   void btran(std::vector<double>& rhs) override;
   void update(HVector* aq, HVector* ep, HighsInt* iRow,
               HighsInt* hint) override;
+  void updateScaled(HVector* aq, HVector* ep, HighsInt* iRow, HighsInt* hint,
+                    double entering_scale) override;
 
   HighsInt solveOriginal(bool transpose, double* x) override;
   double condest() override;
@@ -80,6 +82,7 @@ class HighsGtluBasisBackend : public HighsLuBackend {
   const HighsInt* getAindex() const override;
   const double* getAvalue() const override;
   const HighsLuDiagnostics& diagnostics() const override;
+  void setSolveScale(const HighsScale* scale) const override;
 
  private:
   struct Impl;
