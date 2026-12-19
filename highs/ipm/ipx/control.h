@@ -82,6 +82,12 @@ public:
     double start_crossover_tol() const { return parameters_.start_crossover_tol; }
     double pfeasibility_tol() const { return parameters_.pfeasibility_tol; }
     double dfeasibility_tol() const { return parameters_.dfeasibility_tol; }
+    ipxint crossover_after_no_progress() const {
+        return parameters_.crossover_after_no_progress;
+    }
+    double no_progress_crossover_tol() const {
+        return parameters_.no_progress_crossover_tol;
+    }
     ipxint switchiter() const { return parameters_.switchiter; }
     ipxint stop_at_switch() const { return parameters_.stop_at_switch; }
     ipxint update_heuristic() const { return parameters_.update_heuristic; }

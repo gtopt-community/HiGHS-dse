@@ -26,6 +26,17 @@ a HiGHS basis after modifying the LP - can be carried over instead:
 Measured on SDDP warm re-solves from gtopt: −27..−93 % solve time, identical
 objectives and iteration counts.
 
+IPM "no progress" with crossover: upstream runs crossover only after an
+optimal or imprecise IPM, so when HiPO (and its IPX restart) or IPX stops
+with "no progress", the simplex clean-up starts without a basis. Runtime
+option `ipm_no_progress_crossover` (default **on**) runs IPX crossover from
+the final iterate when its relative primal and dual residuals are at most
+`ipm_no_progress_crossover_tolerance` (default 1e-3), and the clean-up
+starts from that basis; off restores the upstream behaviour. The log says
+which path ran ("IPM made no progress: ... running crossover from the final
+iterate" and "clean up with simplex from the crossover basis" / "without a
+basis").
+
 **ABI WARNING (intentional break):** the patch adds a member to
 `HighsOptionsStruct`, which changes `sizeof(Highs)`. This fork is NOT a
 drop-in `libhighs.so` for binaries/plugins compiled against upstream HiGHS

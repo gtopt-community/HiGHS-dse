@@ -61,6 +61,12 @@ Int LpSolver::Solve() {
     const bool run_crossover_on = control_.run_crossover() == 1;
     const bool run_crossover_choose = control_.run_crossover() == -1;
     const bool run_crossover_not_off = run_crossover_choose || run_crossover_on;
+    // gtopt fork: an IPM that stopped with no progress close to optimal
+    // still has a usable iterate. Without crossover the caller has no
+    // basis, so a simplex clean-up starts from scratch. Crossover from the
+    // final iterate gives it a vertex basis instead: the IPM status becomes
+    // "imprecise" for the rest of the solve.
+    const bool no_progress_crossover = NoProgressCrossover(run_crossover_not_off);
     const bool run_crossover =
       (info_.status_ipm == IPX_STATUS_optimal && run_crossover_on) ||
       (info_.status_ipm == IPX_STATUS_imprecise && run_crossover_not_off);
@@ -77,6 +83,16 @@ Int LpSolver::Solve() {
       }
       BuildCrossoverStartingPoint();
       RunCrossover();
+      if (no_progress_crossover &&
+          info_.status_crossover != IPX_STATUS_optimal &&
+          info_.status_crossover != IPX_STATUS_imprecise) {
+        // Crossover did not give a basis: report the IPM as it stopped.
+        // Only a time limit is kept, as callers handle it when stopped.
+        control_.hLog("Crossover after no progress gave no basis\n");
+        info_.status_ipm = IPX_STATUS_no_progress;
+        if (info_.status_crossover != IPX_STATUS_time_limit)
+          info_.status_crossover = IPX_STATUS_not_run;
+      }
     }
     RecordBasisStats();
     if (info_.status_ipm == IPX_STATUS_primal_infeas ||
@@ -105,6 +121,30 @@ Int LpSolver::Solve() {
     if (control_.reportBasisData())
       basis_->reportBasisData();
     return info_.status;
+}
+
+bool LpSolver::NoProgressCrossover(const bool run_crossover_not_off) {
+    if (info_.status_ipm != IPX_STATUS_no_progress) return false;
+    if (!run_crossover_not_off || !control_.crossover_after_no_progress())
+        return false;
+    if (!iterate_ || !basis_) return false;
+    std::stringstream h_logging_stream;
+    const double tol = control_.no_progress_crossover_tol();
+    const bool small_residuals = info_.rel_presidual <= tol &&
+                                 info_.rel_dresidual <= tol;
+    h_logging_stream << "IPM made no progress: relative residuals primal "
+                     << sci2(info_.rel_presidual) << ", dual "
+                     << sci2(info_.rel_dresidual) << ", objective gap "
+                     << sci2(info_.rel_objgap) << "; ";
+    if (small_residuals)
+        h_logging_stream << "running crossover from the final iterate\n";
+    else
+        h_logging_stream << "residuals above " << sci2(tol)
+                         << ", so crossover not run\n";
+    control_.hLog(h_logging_stream);
+    if (!small_residuals) return false;
+    info_.status_ipm = IPX_STATUS_imprecise;
+    return true;
 }
 
 Info LpSolver::GetInfo() const {

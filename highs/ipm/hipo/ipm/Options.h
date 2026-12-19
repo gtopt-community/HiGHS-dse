@@ -23,6 +23,10 @@ struct Options {
   double optimality_tol = kIpmTolDefault;
   double crossover_tol = kIpmTolDefault;
   bool refine_with_ipx = true;
+  // Crossover from the IPX refinement's final iterate when it stops with no
+  // progress (HighsOptions::ipm_no_progress_crossover[_tolerance])
+  bool no_progress_crossover = true;
+  double no_progress_crossover_tol = 1e-3;
   bool stop_if_no_memory = false;
   double time_limit = -1.0;
   Int block_size = 0;

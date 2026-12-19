@@ -412,3 +412,63 @@ TEST_CASE("test-hipo-serial-blas", "[highs_hipo]") {
   HighsExtras::blas::openblas_set_num_threads(initial_threads);
   highs.resetThreadScheduler(true);
 }
+
+// gtopt fork: HiPO stops with "no progress" (tolerances it cannot meet), its
+// IPX restart stops with no progress too. With ipm_no_progress_crossover
+// (default true) IPX crossover runs from the final iterate and the simplex
+// clean-up starts from that basis; with false the clean-up has no basis.
+static void solveHipoNoProgress(Highs& h, const std::string& model,
+                                const bool no_progress_crossover) {
+  h.clearModel();
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("threads", 1);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("run_crossover", kHighsOnString);
+  h.setOptionValue("solve_relaxation", true);
+  h.setOptionValue("primal_feasibility_tolerance", 1e-10);
+  h.setOptionValue("dual_feasibility_tolerance", 1e-10);
+  h.setOptionValue("ipm_optimality_tolerance", 1e-12);
+  h.setOptionValue("start_crossover_tolerance", 1e-12);
+  h.setOptionValue("ipm_no_progress_crossover", no_progress_crossover);
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/" + model;
+  REQUIRE(h.readModel(filename) == HighsStatus::kOk);
+  h.run();
+}
+
+TEST_CASE("hipo-no-progress-crossover", "[test_hipo]") {
+  Highs h;
+  const double optimal_objective = -1.4079979505e+06;
+  // 3015: crossover is imprecise, simplex cleans up from its basis
+  solveHipoNoProgress(h, "3015.mps", false);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().crossover_iteration_count == 0);
+  const HighsInt legacy_simplex_iterations =
+      h.getInfo().simplex_iteration_count;
+
+  solveHipoNoProgress(h, "3015.mps", true);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::abs(h.getInfo().objective_function_value - optimal_objective) <
+          1e-6 * std::abs(optimal_objective));
+  const HighsInt crossover_iterations = h.getInfo().crossover_iteration_count;
+  const HighsInt simplex_iterations = h.getInfo().simplex_iteration_count;
+  if (dev_run)
+    printf("3015: legacy %d simplex; fixed %d crossover + %d simplex\n",
+           int(legacy_simplex_iterations), int(crossover_iterations),
+           int(simplex_iterations));
+  REQUIRE(crossover_iterations > 0);
+  REQUIRE(simplex_iterations + crossover_iterations <
+          legacy_simplex_iterations);
+
+  // issue-3634: crossover from the stalled iterate is optimal, no clean-up
+  solveHipoNoProgress(h, "issue-3634.mps", true);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().basis_validity == kBasisValidityValid);
+  REQUIRE(h.getInfo().crossover_iteration_count > 0);
+  REQUIRE(h.getInfo().simplex_iteration_count == 0);
+  REQUIRE(std::abs(h.getInfo().objective_function_value - 5.4694658164e+06) <
+          1e-6 * 5.4694658164e+06);
+
+  h.resetThreadScheduler(true);
+}

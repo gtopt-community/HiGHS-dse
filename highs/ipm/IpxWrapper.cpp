@@ -158,6 +158,11 @@ HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
     parameters.start_crossover_tol = -1;
   }
 
+  parameters.crossover_after_no_progress =
+      options.ipm_no_progress_crossover ? 1 : 0;
+  parameters.no_progress_crossover_tol =
+      options.ipm_no_progress_crossover_tolerance;
+
   parameters.run_centring = options.run_centring ? 1 : 0;
   parameters.max_centring_steps = options.max_centring_steps;
   parameters.centring_ratio_tolerance = options.centring_ratio_tolerance;
