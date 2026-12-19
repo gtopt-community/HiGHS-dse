@@ -127,7 +127,8 @@ static void solveGreenbeaNoProgress(Highs& h, const bool no_progress_crossover,
 TEST_CASE("ipx-no-progress-crossover", "[highs_ipx]") {
   Highs h;
   solveGreenbeaNoProgress(h, false);
-  const HighsInt legacy_simplex_iterations = h.getInfo().simplex_iteration_count;
+  const HighsInt legacy_simplex_iterations =
+      h.getInfo().simplex_iteration_count;
   REQUIRE(h.getInfo().crossover_iteration_count == 0);
   REQUIRE(legacy_simplex_iterations > 0);
 

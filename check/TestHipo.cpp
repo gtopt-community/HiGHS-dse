@@ -444,7 +444,8 @@ TEST_CASE("hipo-no-progress-crossover", "[test_hipo]") {
   solveHipoNoProgress(h, "3015.mps", false);
   REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
   REQUIRE(h.getInfo().crossover_iteration_count == 0);
-  const HighsInt legacy_simplex_iterations = h.getInfo().simplex_iteration_count;
+  const HighsInt legacy_simplex_iterations =
+      h.getInfo().simplex_iteration_count;
 
   solveHipoNoProgress(h, "3015.mps", true);
   REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);

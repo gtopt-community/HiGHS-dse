@@ -366,8 +366,8 @@ void Solver::refineWithIpx() {
     // (ipm_no_progress_crossover) and then reports the IPM as imprecise, so
     // status2 may only be set when status1 allows it: a crossover that hit
     // the time limit after no progress is seen by the caller in ipx_info
-    const bool status1_allows_status2 = getStatus1() == kStatusOptimal ||
-                                        getStatus1() == kStatusImprecise;
+    const bool status1_allows_status2 =
+        getStatus1() == kStatusOptimal || getStatus1() == kStatusImprecise;
     const bool crossover_status_usable =
         status1_allows_status2 &&
         info_.ipx_info.status_crossover != IPX_STATUS_not_run &&
