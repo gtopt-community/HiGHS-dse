@@ -95,3 +95,58 @@ TEST_CASE("test-ipx", "[highs_ipx]") {
   Highs h;
   h.resetThreadScheduler(true);
 }
+
+// gtopt fork: with tolerances it cannot meet, IPX stops on greenbea with "no
+// progress" close to optimal. With ipm_no_progress_crossover (default true)
+// crossover runs from the final iterate, so the simplex clean-up starts from
+// its basis; with false there is no basis and the clean-up starts from
+// scratch.
+static void solveGreenbeaNoProgress(Highs& h, const bool no_progress_crossover,
+                                    const double tolerance = 1e-3) {
+  h.clearModel();
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("solver", kIpxString);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("run_crossover", kHighsOnString);
+  h.setOptionValue("primal_feasibility_tolerance", 1e-10);
+  h.setOptionValue("dual_feasibility_tolerance", 1e-10);
+  h.setOptionValue("ipm_optimality_tolerance", 1e-12);
+  h.setOptionValue("start_crossover_tolerance", 1e-12);
+  h.setOptionValue("ipm_no_progress_crossover", no_progress_crossover);
+  h.setOptionValue("ipm_no_progress_crossover_tolerance", tolerance);
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/greenbea.mps";
+  REQUIRE(h.readModel(filename) == HighsStatus::kOk);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  const double optimal_objective = -7.2555248130e+07;
+  REQUIRE(std::fabs(h.getInfo().objective_function_value - optimal_objective) <
+          1e-6 * std::fabs(optimal_objective));
+}
+
+TEST_CASE("ipx-no-progress-crossover", "[highs_ipx]") {
+  Highs h;
+  solveGreenbeaNoProgress(h, false);
+  const HighsInt legacy_simplex_iterations =
+      h.getInfo().simplex_iteration_count;
+  REQUIRE(h.getInfo().crossover_iteration_count == 0);
+  REQUIRE(legacy_simplex_iterations > 0);
+
+  solveGreenbeaNoProgress(h, true);
+  const HighsInt crossover_iterations = h.getInfo().crossover_iteration_count;
+  const HighsInt simplex_iterations = h.getInfo().simplex_iteration_count;
+  if (dev_run)
+    printf("greenbea: legacy %d simplex; fixed %d crossover + %d simplex\n",
+           int(legacy_simplex_iterations), int(crossover_iterations),
+           int(simplex_iterations));
+  REQUIRE(crossover_iterations > 0);
+  REQUIRE(simplex_iterations + crossover_iterations <
+          legacy_simplex_iterations);
+
+  // Residuals above ipm_no_progress_crossover_tolerance: no crossover
+  solveGreenbeaNoProgress(h, true, 1e-7);
+  REQUIRE(h.getInfo().crossover_iteration_count == 0);
+  REQUIRE(h.getInfo().simplex_iteration_count == legacy_simplex_iterations);
+
+  h.resetThreadScheduler(true);
+}

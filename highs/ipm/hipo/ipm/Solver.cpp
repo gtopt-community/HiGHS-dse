@@ -91,6 +91,9 @@ void Solver::setOptions(const HighsOptions& highs_options) {
 
   options_.max_iter = highs_options.ipm_iteration_limit;
   options_.crossover = highs_options.run_crossover;
+  options_.no_progress_crossover = highs_options.ipm_no_progress_crossover;
+  options_.no_progress_crossover_tol =
+      highs_options.ipm_no_progress_crossover_tolerance;
   options_.stop_if_no_memory = highs_options.hipo_stop_if_no_memory;
   options_.nla = highs_options.hipo_system;
   options_.ordering = highs_options.hipo_ordering;
@@ -299,6 +302,8 @@ isFailure Solver::prepareIpx() {
   ipx_param.time_limit = options_.time_limit;
   ipx_param.timeless_log = options_.timeless_log;
   ipx_param.ipm_maxiter = options_.max_iter - iter_;
+  ipx_param.crossover_after_no_progress = options_.no_progress_crossover;
+  ipx_param.no_progress_crossover_tol = options_.no_progress_crossover_tol;
   ipx_lps_.SetParameters(ipx_param);
 
   ipx_lps_.SetCallback(control_.callback());
@@ -357,7 +362,14 @@ void Solver::refineWithIpx() {
     info_.ipx_used = true;
     setStatus1(IpxToHipoStatus(info_.ipx_info.status_ipm));
 
+    // IPX runs crossover after its IPM stopped with no progress
+    // (ipm_no_progress_crossover) and then reports the IPM as imprecise, so
+    // status2 may only be set when status1 allows it: a crossover that hit
+    // the time limit after no progress is seen by the caller in ipx_info
+    const bool status1_allows_status2 =
+        getStatus1() == kStatusOptimal || getStatus1() == kStatusImprecise;
     const bool crossover_status_usable =
+        status1_allows_status2 &&
         info_.ipx_info.status_crossover != IPX_STATUS_not_run &&
         info_.ipx_info.status_crossover != IPX_STATUS_failed;
 

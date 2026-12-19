@@ -310,7 +310,11 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
           // ToDo: Check whether simplex can exploit the primal solution
           // returned by HiPO/IPX
           highsLogUser(options.log_options, HighsLogType::kWarning,
-                       "IPM solution is imprecise, so clean up with simplex\n");
+                       "IPM solution is imprecise, so clean up with simplex "
+                       "%s\n",
+                       solver_object.basis_.valid
+                           ? "from the crossover basis"
+                           : "without a basis (no crossover basis)");
           // The crossover basis is usually primal feasible with few dual
           // infeasibilities: dual simplex perturbs the costs and can face
           // a dual phase 1 from it, primal simplex continues from it

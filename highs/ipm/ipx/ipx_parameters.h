@@ -67,7 +67,14 @@ struct ipx_parameters {
     bool highs_logging;
     bool timeless_log;
     const HighsLogOptions* log_options;
-  
+
+    /* Crossover after an IPM that stopped with no progress (gtopt fork):
+       when nonzero and crossover is not off, crossover runs from the final
+       iterate if its relative primal and dual residuals are at most
+       no_progress_crossover_tol. Appended last to keep the layout of the
+       fields before it. */
+    ipxint crossover_after_no_progress;
+    double no_progress_crossover_tol;
 };
 
 #ifdef __cplusplus
