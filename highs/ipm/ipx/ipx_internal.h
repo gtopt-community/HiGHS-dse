@@ -59,6 +59,8 @@ struct Parameters : public ipx_parameters {
     highs_logging = false;
     timeless_log = false;
     log_options = nullptr;
+    crossover_after_no_progress = 1;
+    no_progress_crossover_tol = 1e-3;
   }
 
   Parameters(const ipx_parameters& p) : ipx_parameters(p) {}

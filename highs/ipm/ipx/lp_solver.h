@@ -176,6 +176,9 @@ private:
     void BuildStartingBasis();
     void RunMainIPM(IPM& ipm);
     void BuildCrossoverStartingPoint();
+    // gtopt fork: decides (and logs) whether crossover runs after an IPM
+    // that stopped with no progress; if so sets status_ipm to imprecise.
+    bool NoProgressCrossover(bool run_crossover_not_off);
     void RunCrossover();
     void RecordBasisStats();
     void PrintSummary();

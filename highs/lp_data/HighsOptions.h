@@ -399,6 +399,8 @@ struct HighsOptionsStruct {
   HighsInt simplex_strategy;
   HighsInt ipm_cleanup_simplex_strategy;
   double ipm_cleanup_near_optimal_max_primal_infeasibility;
+  bool ipm_no_progress_crossover;
+  double ipm_no_progress_crossover_tolerance;
   // Not an option: the near-optimal threshold of dual simplex, set from
   // ipm_cleanup_near_optimal_max_primal_infeasibility during the
   // clean-up after an imprecise IPM crossover
@@ -637,6 +639,8 @@ struct HighsOptionsStruct {
         simplex_strategy(0),
         ipm_cleanup_simplex_strategy(-1),
         ipm_cleanup_near_optimal_max_primal_infeasibility(1e-3),
+        ipm_no_progress_crossover(true),
+        ipm_no_progress_crossover_tolerance(1e-3),
         simplex_near_optimal_max_primal_infeasibility(1e-3),
         simplex_scale_strategy(0),
         simplex_crash_strategy(0),
@@ -1047,6 +1051,24 @@ class HighsOptions : public HighsOptionsStruct {
         "weights for the crossover basis (one BTRAN per row)",
         advanced, &ipm_cleanup_near_optimal_max_primal_infeasibility, 0.0, 1e-3,
         kHighsInf);
+    records.push_back(record_double);
+
+    record_bool = new OptionRecordBool(
+        "ipm_no_progress_crossover",
+        "When the IPM (HiPO, after its IPX restart, or IPX) stops with no "
+        "progress and run_crossover is not off, run crossover from its final "
+        "iterate if the relative residuals are at most "
+        "ipm_no_progress_crossover_tolerance, so that the simplex clean-up "
+        "starts from a vertex basis; false: no crossover, the clean-up starts "
+        "without a basis",
+        advanced, &ipm_no_progress_crossover, true);
+    records.push_back(record_bool);
+
+    record_double = new OptionRecordDouble(
+        "ipm_no_progress_crossover_tolerance",
+        "Largest relative primal and dual residual of the final IPM iterate "
+        "for which ipm_no_progress_crossover runs crossover",
+        advanced, &ipm_no_progress_crossover_tolerance, 0.0, 1e-3, kHighsInf);
     records.push_back(record_double);
 
     record_int = new OptionRecordInt(
