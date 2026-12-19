@@ -3202,6 +3202,82 @@ TEST_CASE("mip-simplex-scale-strategy-optimum", "[highs_test_mip_solver]") {
   }
 }
 
+TEST_CASE("mip-simplex-scale-strategy-lp-work", "[highs_test_mip_solver]") {
+  // The scaling reaches the LPs the MIP actually solves, not only the
+  // option value: scaling off changes the MIP's total LP iterations
+  // (scaling dependent), while the default and an explicit strategy 2 take
+  // the identical path (the default behaviour is unchanged)
+  auto mip_lp_work = [](const std::string& model, const HighsInt strategy,
+                        double& objective) {
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    h.setOptionValue("threads", 1);
+    if (strategy >= 0)
+      REQUIRE(h.setOptionValue("simplex_scale_strategy", strategy) ==
+              HighsStatus::kOk);
+    int64_t lp_iterations = 0;
+    h.setCallback(
+        [](int callback_type, const std::string&,
+           const HighsCallbackOutput* data_out, HighsCallbackInput*,
+           void* user_callback_data) {
+          if (callback_type != kCallbackMipInterrupt) return;
+          int64_t& count = *static_cast<int64_t*>(user_callback_data);
+          count = std::max(count, data_out->mip_total_lp_iterations);
+        },
+        &lp_iterations);
+    REQUIRE(h.startCallback(kCallbackMipInterrupt) == HighsStatus::kOk);
+    REQUIRE(h.readModel(std::string(HIGHS_DIR) + "/check/instances/" + model +
+                        ".mps") == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    objective = h.getInfo().objective_function_value;
+    return lp_iterations;
+  };
+  for (const std::string model : {"bell5", "dcmulti"}) {
+    double objective_default = 0;
+    double objective_2 = 0;
+    double objective_0 = 0;
+    const int64_t work_default = mip_lp_work(model, -1, objective_default);
+    const int64_t work_2 = mip_lp_work(model, 2, objective_2);
+    const int64_t work_0 = mip_lp_work(model, 0, objective_0);
+    if (dev_run)
+      printf("%s: LP iterations default %lld, scale 2 %lld, scale 0 %lld\n",
+             model.c_str(), (long long)work_default, (long long)work_2,
+             (long long)work_0);
+    REQUIRE(work_default > 0);
+    REQUIRE(work_default == work_2);
+    REQUIRE(objective_default == objective_2);
+    REQUIRE(work_0 != work_2);
+    REQUIRE(std::fabs(objective_0 - objective_2) <=
+            1e-6 * std::max(1.0, std::fabs(objective_2)));
+  }
+}
+
+TEST_CASE("mip-sub-mip-simplex-scale-strategy", "[highs_test_mip_solver]") {
+  // Sub-MIPs (RENS / RINS) copy the MIP's options, and their relaxation
+  // takes the scaling from them
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/egout.mps";
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  REQUIRE(highs.setOptionValue("simplex_scale_strategy", 0) ==
+          HighsStatus::kOk);
+  REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+  const HighsLp& lp = highs.getLp();
+  HighsCallback callback(&highs);
+  HighsOptions submip_options = highs.getOptions();
+  submip_options.mip_max_nodes = 10;
+  HighsSolution solution;
+  HighsMipSolver submip(callback, submip_options, lp, solution,
+                        /*submip=*/true, /*submip_level=*/1);
+  submip.mipdata_ =
+      std::unique_ptr<HighsMipSolverData>(new HighsMipSolverData(submip));
+  REQUIRE(submip.mipdata_->getLp()
+              .getLpSolver()
+              .getOptions()
+              .simplex_scale_strategy == 0);
+}
+
 TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
   // mip_root_max_separation_rounds caps the root cut loop of the main MIP
   // (-1 = automatic, 0 = none, N = at most N) and never changes the optimum.
