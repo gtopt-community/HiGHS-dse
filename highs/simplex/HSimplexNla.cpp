@@ -183,6 +183,7 @@ void HSimplexNla::btranInScaledSpace(
     HVector& rhs, const double expected_density,
     HighsTimerClock* factor_timer_clock_pointer) const {
   if (lu_backend_) {
+    lu_backend_->setSolveScale(scale_);
     lu_backend_->btran(rhs, expected_density, factor_timer_clock_pointer);
   } else {
     factor_.btranCall(rhs, expected_density, factor_timer_clock_pointer);
@@ -193,6 +194,7 @@ void HSimplexNla::ftranInScaledSpace(
     HVector& rhs, const double expected_density,
     HighsTimerClock* factor_timer_clock_pointer) const {
   if (lu_backend_) {
+    lu_backend_->setSolveScale(scale_);
     lu_backend_->ftran(rhs, expected_density, factor_timer_clock_pointer);
   } else {
     factor_.ftranCall(rhs, expected_density, factor_timer_clock_pointer);
@@ -205,9 +207,12 @@ void HSimplexNla::update(HVector* aq, HVector* ep, HighsInt* iRow,
   reportPackValue("  pack: ep Bf ", ep);
   if (lu_backend_) {
     if (scale_ != NULL) {
-      // transformForUpdate rescaled aq/ep for HFactor's FT layout; rebuild
-      // the pluggable backend directly from the scaled basis instead.
-      *hint = kRebuildReasonUpdateLimitReached;
+      // transformForUpdate made aq->array[*iRow] the pivot in the scaled
+      // space of the factor; the entering column there is the scale
+      // factor of the entering variable times the one the last entering
+      // FTRAN solved.  (Rebuilding here instead refactored on every
+      // iteration of an LP solved in its unscaled space.)
+      lu_backend_->updateScaled(aq, ep, iRow, hint, update_entering_scale_);
       return;
     }
     lu_backend_->update(aq, ep, iRow, hint);
@@ -288,6 +293,7 @@ void HSimplexNla::transformForUpdate(HVector* aq, HVector* ep,
   //
   reportPackValue("pack aq Bf ", aq);
   double cq_scale_factor = variableScaleFactor(variable_in);
+  update_entering_scale_ = cq_scale_factor;
 
   for (HighsInt ix = 0; ix < aq->packCount; ix++)
     aq->packValue[ix] *= cq_scale_factor;

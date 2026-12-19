@@ -58,6 +58,8 @@ struct HighsLuConfig {
   double reinvert_tick_scale = 8.0;
   bool reuse_pivots = false;
   HighsInt density_mode = 0;
+  // gtlu_basis debug cross-check of the solves (gtlu_verify_solves)
+  HighsInt verify = 0;
 };
 
 struct HighsLuDiagnostics {
@@ -76,6 +78,13 @@ struct HighsLuDiagnostics {
   double ftran_seconds = 0.0;
   double btran_seconds = 0.0;
   double update_seconds = 0.0;
+  // HVector solves / updates whose storage was longer than the basis
+  // (solved through a copy of the basis dimension), and those refused
+  HighsInt num_fitted_solves = 0;
+  HighsInt num_refused_solves = 0;
+  // gtlu_verify_solves: solves checked, and those that failed the check
+  HighsInt num_verified_solves = 0;
+  HighsInt num_verify_failures = 0;
 };
 
 class HighsOptions;
@@ -125,6 +134,13 @@ class HighsLuBackend {
   virtual void btran(std::vector<double>& rhs) = 0;
   virtual void update(HVector* aq, HVector* ep, HighsInt* iRow,
                       HighsInt* hint) = 0;
+  // Update when HSimplexNla solves in the unscaled space of a scaled
+  // factor (scale_ set): aq has been through transformForUpdate, so
+  // aq->array[*iRow] is the pivot in the factor's space of the entering
+  // column, which is entering_scale times the column of the last
+  // entering FTRAN.  Default: no update, rebuild.
+  virtual void updateScaled(HVector* aq, HVector* ep, HighsInt* iRow,
+                            HighsInt* hint, const double entering_scale);
 
   // Dense in-place solves in the caller's original (unpermuted) coordinates,
   // used by the standalone LU C API on a square CSC matrix.
@@ -160,6 +176,9 @@ class HighsLuBackend {
   virtual const HighsInt* getAindex() const = 0;
   virtual const double* getAvalue() const = 0;
   virtual const HighsLuDiagnostics& diagnostics() const = 0;
+  // Debug cross-checks only: the scaling HSimplexNla applies around the
+  // next solves (null when the matrix is in the factor's space)
+  virtual void setSolveScale(const HighsScale* /*scale*/) const {}
 };
 
 // Wraps HiGHS's native HFactor without altering its behaviour.

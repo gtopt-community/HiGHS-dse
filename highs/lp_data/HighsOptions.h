@@ -355,6 +355,7 @@ const string kGtluUpdateModeString = "gtlu_update_mode";
 const string kGtluReinvertTickScaleString = "gtlu_reinvert_tick_scale";
 const string kGtluReusePivotsString = "gtlu_reuse_pivots";
 const string kGtluDensityModeString = "gtlu_density_mode";
+const string kGtluVerifySolvesString = "gtlu_verify_solves";
 const string kHighsLuBackendString = "highs";
 const string kGtluLuBackendString = "gtlu";
 const string kGtluBasisLuBackendString = "gtlu_basis";
@@ -420,6 +421,7 @@ struct HighsOptionsStruct {
   double gtlu_reinvert_tick_scale;
   bool gtlu_reuse_pivots;
   HighsInt gtlu_density_mode;
+  HighsInt gtlu_verify_solves;
 
   std::string log_file;
   // Three bools are deprecated: remove in V2.0
@@ -650,6 +652,7 @@ struct HighsOptionsStruct {
         gtlu_reinvert_tick_scale(0.0),
         gtlu_reuse_pivots(false),
         gtlu_density_mode(0),
+        gtlu_verify_solves(0),
         log_file(""),
         write_model_to_file(false),
         write_presolved_model_to_file(false),
@@ -1172,6 +1175,19 @@ class HighsOptions : public HighsOptionsStruct {
         "running average per kind of solve (BTRAN, entering-column FTRAN, "
         "other FTRANs)",
         advanced, &gtlu_density_mode, 0, 0, 2);
+    records.push_back(record_int);
+
+    record_int = new OptionRecordInt(
+        kGtluVerifySolvesString,
+        "gtlu_basis debug cross-check (slow; for tests and bug hunts): "
+        "0 => off; 1 => every FTRAN / BTRAN is checked against B formed "
+        "from the basis and the matrix, and a failure is compared with a "
+        "fresh factor of the same basis (reported on stderr, also in the "
+        "MIP's LP solvers, whose log is off); 2 => as 1, and the first "
+        "failing basis and right-hand side are written to "
+        "$HIGHS_GTLU_VERIFY_DIR (default .) as gtlu_case_B.mtx / "
+        "gtlu_case_rhs.txt.  HIGHS_GTLU_VERIFY overrides it",
+        advanced, &gtlu_verify_solves, 0, 0, 2);
     records.push_back(record_int);
 
     record_bool =

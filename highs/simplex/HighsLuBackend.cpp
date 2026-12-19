@@ -18,6 +18,7 @@
 #include <stdexcept>
 
 #include "lp_data/HighsOptions.h"
+#include "simplex/SimplexConst.h"
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -192,6 +193,16 @@ bool resolveHighsLuConfig(const HighsOptions& options,
   config.reinvert_tick_scale = options.gtlu_reinvert_tick_scale;
   config.reuse_pivots = options.gtlu_reuse_pivots;
   config.density_mode = options.gtlu_density_mode;
+  config.verify = options.gtlu_verify_solves;
+  if (envValue("HIGHS_GTLU_VERIFY", env_str)) {
+    char* end = nullptr;
+    const long parsed = std::strtol(env_str.c_str(), &end, 10);
+    if (end == env_str.c_str() || *end != '\0' || parsed < 0 || parsed > 2) {
+      error_message = "Invalid HIGHS_GTLU_VERIFY=\"" + env_str + "\"";
+      return false;
+    }
+    config.verify = static_cast<HighsInt>(parsed);
+  }
   if (config.max_updates < 1) {
     error_message = "gtlu_max_updates must be >= 1";
     return false;
@@ -517,3 +528,12 @@ std::unique_ptr<HighsLuBackend> createHighsGtluBasisBackend(
       "HIGHS_WITH_GTLU");
 }
 #endif
+
+void HighsLuBackend::updateScaled(HVector* aq, HVector* ep, HighsInt* iRow,
+                                  HighsInt* hint, const double entering_scale) {
+  (void)aq;
+  (void)ep;
+  (void)iRow;
+  (void)entering_scale;
+  *hint = kRebuildReasonUpdateLimitReached;
+}

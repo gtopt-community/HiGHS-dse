@@ -196,6 +196,7 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
                            options.gtlu_reinvert_tick_scale);
   lp_solver.setOptionValue("gtlu_reuse_pivots", options.gtlu_reuse_pivots);
   lp_solver.setOptionValue("gtlu_density_mode", options.gtlu_density_mode);
+  lp_solver.setOptionValue("gtlu_verify_solves", options.gtlu_verify_solves);
   lp_solver.setOptionValue("ipm_cleanup_simplex_strategy",
                            options.ipm_cleanup_simplex_strategy);
   lp_solver.setOptionValue(
