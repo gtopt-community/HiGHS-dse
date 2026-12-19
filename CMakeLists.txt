@@ -174,9 +174,10 @@ if(HIGHS_WITH_GTLU)
     FetchContent_Declare(
       gtopt_lu
       GIT_REPOSITORY https://github.com/gtopt-community/gtopt-lu.git
-      # Pinned commit (perf/hypersparse-solve, after v0.2.0): the backends use
-      # Numeric::solve_sparse and BasisLu SolveHint, which v0.2.0 lacks.
-      GIT_TAG 36839397f63114264ac749056358ee6977592a21
+      # Pinned commit (fix/basis-lu-wrong-bound, after v0.2.0): the backends
+      # use Numeric::solve_sparse, BasisLu SolveHint and
+      # BasisLu::last_solve_ok, which v0.2.0 lacks.
+      GIT_TAG c97895317cd7ce7539a74eee7ef8b0af461d21e2
     )
     FetchContent_MakeAvailable(gtopt_lu)
   endif()
