@@ -3866,3 +3866,109 @@ TEST_CASE("LP-delete-rows-dse-weight-carryover",
             1e-9 * std::max(1.0, std::fabs(objective)));
   }
 }
+
+// The initial dual steepest edge weights of a dual simplex solve from
+// an advanced (non-logical) basis set on a freshly passed LP (option
+// "dual_steepest_edge_initial_weights"): computed exactly - one BTRAN
+// per row, the default - or replaced by unit weights or by Devex. The
+// LP is 25fv47 with an objective cut that cuts off its optimum, and
+// the advanced basis is the optimal basis of 25fv47 with the cut row
+// basic, so the basis is dual feasible but far from primal feasible
+// (not near-optimal, which would select Devex anyway). Every choice
+// must reach the optimum of the cold solve, and the log (detailed
+// level) must name the choice made
+TEST_CASE("LP-dse-initial-weights-advanced-basis",
+          "[highs_test_lp_modification]") {
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  Highs base;
+  base.setOptionValue("output_flag", dev_run);
+  REQUIRE(base.readModel(model_file) != HighsStatus::kError);
+  REQUIRE(base.run() == HighsStatus::kOk);
+  REQUIRE(base.getModelStatus() == HighsModelStatus::kOptimal);
+  const double base_objective = base.getInfo().objective_function_value;
+  HighsBasis basis = base.getBasis();
+  REQUIRE(basis.valid);
+  HighsLp lp = base.getLp();
+  // Objective cut c^T x >= base_objective + delta (25fv47 minimizes)
+  REQUIRE(lp.sense_ == ObjSense::kMinimize);
+  const double delta = 1e-2 * std::max(1.0, std::fabs(base_objective));
+  std::vector<HighsInt> cut_index;
+  std::vector<double> cut_value;
+  for (HighsInt iCol = 0; iCol < lp.num_col_; iCol++) {
+    if (lp.col_cost_[iCol] == 0) continue;
+    cut_index.push_back(iCol);
+    cut_value.push_back(lp.col_cost_[iCol]);
+  }
+  REQUIRE(!cut_index.empty());
+  Highs cut_lp;
+  cut_lp.setOptionValue("output_flag", dev_run);
+  REQUIRE(cut_lp.passModel(lp) == HighsStatus::kOk);
+  REQUIRE(cut_lp.addRow(base_objective - lp.offset_ + delta, kHighsInf,
+                        HighsInt(cut_index.size()), cut_index.data(),
+                        cut_value.data()) == HighsStatus::kOk);
+  lp = cut_lp.getLp();
+  REQUIRE(cut_lp.run() == HighsStatus::kOk);
+  REQUIRE(cut_lp.getModelStatus() == HighsModelStatus::kOptimal);
+  const double cold_objective = cut_lp.getInfo().objective_function_value;
+  REQUIRE(cold_objective >= base_objective + 0.5 * delta);
+  basis.row_status.push_back(HighsBasisStatus::kBasic);
+
+  const std::vector<std::string> expected_log = {
+      "Basis is not logical, so compute steepest edge weights",
+      "Basis is not logical, so use unit initial steepest edge weights",
+      "Basis is not logical, so use Devex rather than compute steepest edge "
+      "weights (dual_steepest_edge_initial_weights)"};
+  for (HighsInt initial_weights = kDualSteepestEdgeInitialWeightsMin;
+       initial_weights <= kDualSteepestEdgeInitialWeightsMax;
+       initial_weights++) {
+    const std::string log_file =
+        "dse-initial-weights-" + std::to_string(int(initial_weights)) + ".log";
+    std::remove(log_file.c_str());
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("log_file", log_file);
+    highs.setOptionValue("log_dev_level", kHighsLogDevLevelDetailed);
+    REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_strategy", kSimplexStrategyDual) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("dual_steepest_edge_initial_weights",
+                                 initial_weights) == HighsStatus::kOk);
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    REQUIRE(highs.setBasis(basis) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(highs.getInfo().simplex_iteration_count > 0);
+    const double objective = highs.getInfo().objective_function_value;
+    REQUIRE(std::fabs(objective - cold_objective) <=
+            1e-8 * std::max(1.0, std::fabs(cold_objective)));
+
+    std::ifstream log_stream(log_file);
+    REQUIRE(log_stream.is_open());
+    HighsInt num_expected = 0;
+    HighsInt num_exact = 0;
+    std::string line;
+    while (std::getline(log_stream, line)) {
+      if (line.find(expected_log[initial_weights]) != std::string::npos)
+        num_expected++;
+      if (line.find(expected_log[0]) != std::string::npos) num_exact++;
+    }
+    log_stream.close();
+    REQUIRE(num_expected == 1);
+    // Only the exact choice computes the weights
+    REQUIRE(num_exact == (initial_weights == 0 ? 1 : 0));
+    std::remove(log_file.c_str());
+  }
+  // Values outside 0..2 are rejected
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  REQUIRE(highs.setOptionValue("dual_steepest_edge_initial_weights",
+                               kDualSteepestEdgeInitialWeightsMax + 1) ==
+          HighsStatus::kError);
+  HighsInt value = -1;
+  REQUIRE(highs.getOptionValue("dual_steepest_edge_initial_weights", value) ==
+          HighsStatus::kOk);
+  REQUIRE(value == kDualSteepestEdgeInitialWeightsExact);
+}
