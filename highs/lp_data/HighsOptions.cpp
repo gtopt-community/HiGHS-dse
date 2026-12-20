@@ -193,6 +193,16 @@ bool optionHipoOrderingOk(const HighsLogOptions& report_log_options,
   return false;
 }
 
+bool optionHipoEngineOk(const HighsLogOptions& report_log_options,
+                        const string& value) {
+  if (value == kHipoEngineAdaptive || value == kHipoEngineV1) return true;
+  highsLogUser(report_log_options, HighsLogType::kError,
+               "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
+               kHipoEngineString.c_str(),
+               joinOptionValues({kHipoEngineAdaptive, kHipoEngineV1}).c_str());
+  return false;
+}
+
 bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
                         const string& value) {
   if (value == kHipoFactorMultifrontal || value == kHipoFactorUplooking ||
@@ -491,6 +501,9 @@ OptionStatus checkOptionValue(const HighsLogOptions& report_log_options,
       return OptionStatus::kIllegalValue;
   } else if (option.name == kHipoOrderingString) {
     if (!optionHipoOrderingOk(report_log_options, value))
+      return OptionStatus::kIllegalValue;
+  } else if (option.name == kHipoEngineString) {
+    if (!optionHipoEngineOk(report_log_options, value))
       return OptionStatus::kIllegalValue;
   } else if (option.name == kHipoFactorString) {
     if (!optionHipoFactorOk(report_log_options, value))

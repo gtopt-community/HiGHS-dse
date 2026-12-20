@@ -13,9 +13,6 @@
 extern "C" {
 #endif
 
-// Version of HiGHS, as "major.minor.patch"
-const char* FactorHighs_version(void);
-
 // Initialise and create/destroy objects
 HighsInt FactorHighs_initialise(HighsInt threads);
 void FactorHighs_terminate(void);
@@ -63,7 +60,6 @@ void FactorHighs_setParallel(void* FH, HighsInt tree, HighsInt node);
 // Parallel forward, backward and diagonal solves.
 void FactorHighs_setParallelSolve(void* FH, HighsInt forward, HighsInt backward,
                                   HighsInt diag);
-
 // Extract information
 void FactorHighs_getRegularisation(void* FH, double* reg);
 void FactorHighs_iperm(void* FH, void* S, HighsInt* ip);
@@ -73,7 +69,7 @@ int64_t FactorHighs_getFactorNz(void* S);
 
 // Other
 void FactorHighs_symbolic_print(void* FH, void* S, HighsInt verbose);
-void FactorHighs_newIter(void* FH);
+const char* FactorHighs_version(void);
 
 #ifdef __cplusplus
 }

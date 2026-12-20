@@ -1,10 +1,10 @@
-#ifndef FACTORHIGHS_DGEMM_PARALLEL_H
-#define FACTORHIGHS_DGEMM_PARALLEL_H
+#ifndef HIPO_V1_FACTORHIGHS_DGEMM_PARALLEL_H
+#define HIPO_V1_FACTORHIGHS_DGEMM_PARALLEL_H
 
 #include "DataCollector.h"
-#include "ipm/hipo/auxiliary/IntConfig.h"
+#include "ipm/hipo_v1/auxiliary/IntConfig.h"
 
-namespace hipo {
+namespace hipo_v1 {
 
 // parallelise dgemm for use within factorisation
 // Performs Q <- Q - R P^T in hybrid format.
@@ -27,6 +27,6 @@ class dgemmParalleliser {
 void dgemmParallel(const double* P, const double* R, double* Q, Int col, Int jb,
                    Int row, Int nb, double beta, DataCollector& data);
 
-}  // namespace hipo
+}  // namespace hipo_v1
 
 #endif

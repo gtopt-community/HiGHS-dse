@@ -4,7 +4,7 @@
 #include "FactorHighsSettings.h"
 #include "parallel/HighsParallel.h"
 
-namespace hipo {
+namespace hipo_v1 {
 
 dgemmParalleliser::dgemmParalleliser(const double* P, const double* R,
                                      double* Q, Int col, Int jb,
@@ -35,4 +35,4 @@ void dgemmParallel(const double* P, const double* R, double* Q, Int col, Int jb,
   }
 }
 
-}  // namespace hipo
+}  // namespace hipo_v1

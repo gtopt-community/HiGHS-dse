@@ -2,9 +2,9 @@
 
 #include "CallAndTimeBlas.h"
 #include "DenseFact.h"
-#include "ipm/hipo/auxiliary/Auxiliary.h"
+#include "ipm/hipo_v1/auxiliary/Auxiliary.h"
 
-namespace hipo {
+namespace hipo_v1 {
 
 FormatHandler::FormatHandler(const Symbolic& S, Int sn,
                              std::vector<double>& frontal, double* clique_ptr,
@@ -43,4 +43,4 @@ void FormatHandler::terminate(std::vector<double>& clique,
   // locations within total_reg, sn_columns and schur_contribution.
 }
 
-}  // namespace hipo
+}  // namespace hipo_v1

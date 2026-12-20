@@ -534,4 +534,9 @@ enum class ParallelTechnique {
 };
 }
 
+// The HiPO engine of HiGHS 1.16.1 (option hipo_engine = "v1")
+namespace hipo_v1 {
+using hipo::ParallelTechnique;
+}
+
 #endif /* LP_DATA_HCONST_H_ */

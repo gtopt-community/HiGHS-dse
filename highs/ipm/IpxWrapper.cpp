@@ -436,6 +436,17 @@ HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
   return return_status;
 }
 
+HighsStatus solveHipo(const HighsOptions& options, HighsTimer& timer,
+                      const HighsLp& lp, const HighsHessian& Q,
+                      HighsBasis& highs_basis, HighsSolution& highs_solution,
+                      HighsModelStatus& model_status, HighsInfo& highs_info,
+                      HighsCallback& callback) {
+  return (options.hipo_engine == kHipoEngineV1 ? solveHipoV1
+                                               : solveHipoAdaptive)(
+      options, timer, lp, Q, highs_basis, highs_solution, model_status,
+      highs_info, callback);
+}
+
 HighsStatus solveLpHipo(HighsLpSolverObject& solver_object) {
   return solveHipo(solver_object.options_, solver_object.timer_,
                    solver_object.lp_, HighsHessian{}, solver_object.basis_,
@@ -451,7 +462,7 @@ HighsStatus solveQpHipo(HighsQpSolverObject& solver_object) {
                    solver_object.callback_);
 }
 
-static HighsInt prepareOpenBLAS(const HighsOptions& options) {
+HighsInt prepareOpenBLAS(const HighsOptions& options) {
   // OpenBLAS threads are a process-wide setting, so the user can opt out of
   // changing them
   if (!options.hipo_serial_blas) return 0;
@@ -466,242 +477,6 @@ static HighsInt prepareOpenBLAS(const HighsOptions& options) {
     return 1;
   }
   return 0;
-}
-
-HighsStatus solveHipo(const HighsOptions& options, HighsTimer& timer,
-                      const HighsLp& lp, const HighsHessian& Q,
-                      HighsBasis& highs_basis, HighsSolution& highs_solution,
-                      HighsModelStatus& model_status, HighsInfo& highs_info,
-                      HighsCallback& callback) {
-  // Use HiPO
-  //
-  // Can return HighsModelStatus (HighsStatus) values:
-  //
-  // 1. kSolveError (kError) if various unlikely solution errors occur
-  //
-  // 2. kTimeLimit (kWarning) if time limit is reached
-  //
-  // 3. kIterationLimit (kWarning) if iteration limit is reached
-  //
-  // 4. kUnknown (kWarning) if HiPO makes no progress or if
-  // IPM/crossover are imprecise
-  //
-  // 5. kInfeasible (kOk) if HiPO identifies primal infeasibility
-  //
-  // 6. kUnboundedOrInfeasible (kOk) if HiPO identifies dual
-  // infeasibility
-  //
-  // kOptimal (kOk) if HiPO/crossover identify optimality
-  //
-  // With a non-error return, if just HiPO has been run then a
-  // non-vertex primal solution is obtained; if crossover has been run
-  // then a basis and primal+dual solution are obtained.
-  //
-  //
-  // Indicate that there is no valid primal solution, dual solution or basis
-  highs_basis.valid = false;
-  highs_solution.value_valid = false;
-  highs_solution.dual_valid = false;
-  // Indicate that no imprecise solution has (yet) been found
-  resetModelStatusAndHighsInfo(model_status, highs_info);
-
-  if (prepareOpenBLAS(options)) {
-    model_status = HighsModelStatus::kSolveError;
-    return HighsStatus::kError;
-  }
-
-  // Create solver instance
-  hipo::Solver hipo{};
-  // This creates ipx::LpSolver ipx_lps_, in case HiPO has to switch
-  // to IPX, so use the current HiGHS time as an offset for the
-  // ipx_lps.control_ elapsed time
-  hipo.setIpxTimerOffset(timer.read());
-
-  if (options.kkt_tolerance != kDefaultKktTolerance) {
-    highsLogUser(options.log_options, HighsLogType::kInfo,
-                 "IpxWrapper: feasibility_tol = %g; optimality_tol = %g; "
-                 "crossover_tol = %g\n",
-                 options.kkt_tolerance, 1e-1 * options.kkt_tolerance,
-                 1e-1 * options.kkt_tolerance);
-  }
-
-  hipo.setOptions(options);
-  hipo.setTimer(timer);
-  hipo.setCallback(callback);
-
-  // Load the problem
-  hipo::Int load_status = hipo.load(lp, Q);
-  if (load_status) {
-    model_status = HighsModelStatus::kSolveError;
-    return HighsStatus::kError;
-  }
-
-  // This information about the problem loaded into HiPO is needed for later
-  HighsInt num_row, num_col;
-  hipo.getOriginalDims(num_row, num_col);
-  std::vector<double> rhs;
-  std::vector<char> constraints;
-  fillInRhsAndConstraints(lp, rhs, constraints);
-
-  hipo.solve();
-
-  // const bool report_solve_data =
-  //    kHighsAnalysisLevelSolverSummaryData & options.highs_analysis_level;
-
-  // hipo.solved(), hipo.stopped(), hipo.failed() can be used to query if the
-  // status belongs to the solved, stopped or failed group.
-
-  // Get solver and solution information.
-  const hipo::Info hipo_info = hipo.getInfo();
-  hipo::Status solve_status = hipo_info.status;
-  highs_info.ipm_iteration_count +=
-      hipo_info.ipm_iter + hipo_info.ipx_info.iter;
-  highs_info.crossover_iteration_count += hipo_info.ipx_info.updates_crossover;
-
-  // Report hipo status
-  const HighsStatus solve_return_status =
-      reportHipoStatus(options, solve_status, hipo);
-  if (solve_return_status == HighsStatus::kError) {
-    model_status = HighsModelStatus::kSolveError;
-    return HighsStatus::kError;
-  }
-
-  // Report crossover status
-  const HighsStatus crossover_return_status = reportHipoCrossoverStatus(
-      options, hipo_info.ipx_info.status_crossover, !Q.empty());
-  if (crossover_return_status == HighsStatus::kError) {
-    model_status = HighsModelStatus::kSolveError;
-    return HighsStatus::kError;
-  }
-
-  // Failures should have been handled. Status should be stopped or solved.
-  if (ipxStatusError(!hipo.solved() && !hipo.stopped(), options, "Hipo",
-                     "status should be solved or stopped but value is",
-                     solve_status))
-    return HighsStatus::kError;
-
-  if (hipo.stopped()) {
-    const HighsModelStatus local_model_status = HighsModelStatus::kUnknown;
-
-    getHipoNonVertexSolution(options, lp, num_col, num_row, rhs, constraints,
-                             hipo, local_model_status, highs_solution);
-
-    // For crossover
-    if (illegalIpxStoppedCrossoverStatus(hipo_info.ipx_info, options))
-      return HighsStatus::kError;
-    // Can stop and reach time limit
-    if (hipo_info.ipx_info.status_crossover == IPX_STATUS_time_limit) {
-      model_status = HighsModelStatus::kTimeLimit;
-      return HighsStatus::kWarning;
-    }
-
-    // if crossover didn't time out, then solver can only stop as follows
-    if (solve_status == hipo::kStatusUserInterrupt) {
-      model_status = HighsModelStatus::kInterrupt;
-      return HighsStatus::kWarning;
-    } else if (solve_status == hipo::kStatusTimeLimit) {
-      model_status = HighsModelStatus::kTimeLimit;
-      return HighsStatus::kWarning;
-    } else if (solve_status == hipo::kStatusMaxIter) {
-      model_status = HighsModelStatus::kIterationLimit;
-      return HighsStatus::kWarning;
-    } else if (solve_status == hipo::kStatusNoProgress) {
-      reportHipoNoProgress(options, hipo_info);
-      model_status = HighsModelStatus::kUnknown;
-      return HighsStatus::kWarning;
-    } else {
-      assert(1 == 0);
-    }
-  }
-
-  // Stopped status should have been handled. Status should be solved.
-  if (ipxStatusError(!hipo.solved(), options, "Hipo",
-                     "status should be solved but value is", solve_status))
-    return HighsStatus::kError;
-
-  // primal/dual infeasible
-  if (solve_status == hipo::kStatusPrimalInfeasible ||
-      solve_status == hipo::kStatusDualInfeasible) {
-    if (solve_status == hipo::kStatusPrimalInfeasible)
-      model_status = HighsModelStatus::kInfeasible;
-    else
-      model_status = HighsModelStatus::kUnboundedOrInfeasible;
-
-    getHipoNonVertexSolution(options, lp, num_col, num_row, rhs, constraints,
-                             hipo, model_status, highs_solution);
-
-    return HighsStatus::kOk;
-  }
-
-  // Status should be optimal or imprecise
-  if (ipxStatusError(solve_status != hipo::kStatusOptimal &&
-                         solve_status != hipo::kStatusImprecise,
-                     options, "Hipo",
-                     "status should be optimal or imprecise but value is",
-                     solve_status))
-    return HighsStatus::kError;
-
-  const bool have_basic_solution =
-      hipo_info.ipx_info.status_crossover != IPX_STATUS_not_run;
-
-  const bool imprecise_solution =
-      hipo_info.status == hipo::kStatusImprecise ||
-      hipo_info.ipx_info.status_crossover == IPX_STATUS_imprecise;
-
-  if (have_basic_solution) {
-    IpxSolution hipo_solution;
-    hipo_solution.num_col = num_col;
-    hipo_solution.num_row = num_row;
-    hipo_solution.ipx_col_value.resize(num_col);
-    hipo_solution.ipx_row_value.resize(num_row);
-    hipo_solution.ipx_col_dual.resize(num_col);
-    hipo_solution.ipx_row_dual.resize(num_row);
-    hipo_solution.ipx_row_status.resize(num_row);
-    hipo_solution.ipx_col_status.resize(num_col);
-
-    hipo::Int errflag = hipo.getBasicSolution(
-        hipo_solution.ipx_col_value, hipo_solution.ipx_row_value,
-        hipo_solution.ipx_row_dual, hipo_solution.ipx_col_dual,
-        hipo_solution.ipx_row_status.data(),
-        hipo_solution.ipx_col_status.data());
-
-    if (errflag) {
-      highsLogUser(options.log_options, HighsLogType::kError,
-                   "IPX crossover getting basic solution: flag = %d\n",
-                   (int)errflag);
-      return HighsStatus::kError;
-    }
-    // Convert the IPX basic solution to a HiGHS basic solution
-    HighsStatus status = ipxBasicSolutionToHighsBasicSolution(
-        options.log_options, lp, rhs, constraints, hipo_solution, highs_basis,
-        highs_solution);
-    if (status != HighsStatus::kOk) {
-      highsLogUser(
-          options.log_options, HighsLogType::kError,
-          "Failed to convert IPX basic solution to Highs basic solution\n");
-      return HighsStatus::kError;
-    }
-  } else {
-    const HighsModelStatus local_model_status =
-        imprecise_solution ? HighsModelStatus::kUnknown
-                           : HighsModelStatus::kOptimal;
-    getHipoNonVertexSolution(options, lp, num_col, num_row, rhs, constraints,
-                             hipo, local_model_status, highs_solution);
-    assert(!highs_basis.valid);
-  }
-
-  highs_info.basis_validity =
-      highs_basis.valid ? kBasisValidityValid : kBasisValidityInvalid;
-
-  HighsStatus return_status;
-  if (imprecise_solution) {
-    model_status = HighsModelStatus::kUnknown;
-    return_status = HighsStatus::kWarning;
-  } else {
-    model_status = HighsModelStatus::kOptimal;
-    return_status = HighsStatus::kOk;
-  }
-  return return_status;
 }
 
 void fillInIpxData(const HighsLp& lp, ipx::Int& num_col, ipx::Int& num_row,
@@ -1177,19 +952,6 @@ void reportIpmNoProgress(const HighsOptions& options,
                ipx_info.abs_dresidual);
 }
 
-void reportHipoNoProgress(const HighsOptions& options,
-                          const hipo::Info& hipo_info) {
-  highsLogUser(options.log_options, HighsLogType::kWarning,
-               "No progress: primal objective value       = %11.4g\n",
-               hipo_info.p_obj);
-  highsLogUser(options.log_options, HighsLogType::kWarning,
-               "No progress: max absolute primal residual = %11.4g\n",
-               hipo_info.p_res_abs);
-  highsLogUser(options.log_options, HighsLogType::kWarning,
-               "No progress: max absolute   dual residual = %11.4g\n",
-               hipo_info.d_res_abs);
-}
-
 void getHighsNonVertexSolution(const HighsOptions& options, const HighsLp& lp,
                                const ipx::Int num_col, const ipx::Int num_row,
                                const std::vector<double>& rhs,
@@ -1212,26 +974,6 @@ void getHighsNonVertexSolution(const HighsOptions& options, const HighsLp& lp,
   lps.GetInteriorSolution(x.data(), xl.data(), xu.data(), slack.data(),
                           y.data(), zl.data(), zu.data());
 
-  ipxSolutionToHighsSolution(options, lp, rhs, constraint_type, num_col,
-                             num_row, x, slack, y, zl, zu, highs_solution);
-}
-
-void getHipoNonVertexSolution(const HighsOptions& options, const HighsLp& lp,
-                              const hipo::Int num_col, const hipo::Int num_row,
-                              const std::vector<double>& rhs,
-                              const std::vector<char>& constraint_type,
-                              const hipo::Solver& hipo,
-                              const HighsModelStatus model_status,
-                              HighsSolution& highs_solution) {
-  std::vector<double> x(num_col);
-  std::vector<double> xl(num_col);
-  std::vector<double> xu(num_col);
-  std::vector<double> zl(num_col);
-  std::vector<double> zu(num_col);
-  std::vector<double> slack(num_row);
-  std::vector<double> y(num_row);
-
-  hipo.getInteriorSolution(x, xl, xu, slack, y, zl, zu);
   ipxSolutionToHighsSolution(options, lp, rhs, constraint_type, num_col,
                              num_row, x, slack, y, zl, zu, highs_solution);
 }
@@ -1437,26 +1179,6 @@ void reportSolveData(const HighsLogOptions& log_options,
   highsLogDev(log_options, HighsLogType::kInfo,
               "    Volume increase      = %11.4g\n\n",
               ipx_info.volume_increase);
-}
-
-HighsStatus reportHipoStatus(const HighsOptions& options,
-                             const hipo::Int status, const hipo::Solver& hipo) {
-  if (hipo.solved()) {
-    highsLogUser(options.log_options, HighsLogType::kInfo, "Hipo: Solved\n");
-    return HighsStatus::kOk;
-  }
-
-  else if (hipo.stopped()) {
-    highsLogUser(options.log_options, HighsLogType::kWarning, "Hipo: %s\n",
-                 hipo::statusString((hipo::Status)status).c_str());
-    return HighsStatus::kWarning;
-  }
-
-  else if (hipo.failed()) {
-    highsLogUser(options.log_options, HighsLogType::kError, "Hipo: %s\n",
-                 hipo::statusString((hipo::Status)status).c_str());
-  }
-  return HighsStatus::kError;
 }
 
 HighsStatus reportHipoCrossoverStatus(const HighsOptions& options,

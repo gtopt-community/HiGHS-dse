@@ -47,7 +47,18 @@ without cost perturbation when the basis is dual feasible with fewer than
 1000 primal infeasibilities. On an LP with more than 1M rows the clean-up
 goes from 228 s to 4 s (total solve 965 s -> 739 s, mean of two runs each).
 
-**ABI WARNING (intentional break):** the patch adds a member to
+HiPO engine: option `hipo_engine` (default **adaptive**) selects the HiPO
+implementation. `adaptive` is the one of upstream HiGHS after 1.16.1 (commit
+cc72ec558a, December 2026, `highs/ipm/hipo`), adapted to this fork; `v1` is
+the one of HiGHS 1.16.1 (`highs/ipm/hipo_v1`). The static primal
+regularisation of `v1`, 1e-12, is too small once the scaling of nearly free
+columns exceeds about 1e13: the normal equations lose the small entries by
+cancellation, the Newton directions are wrong and the steps collapse, so
+HiPO stops with "no progress" and IPX has to finish. `adaptive` raises the
+regularisation only for the columns and at the iterations that need it.
+METIS orderings stay serial, as in 1.16.1.
+
+**ABI WARNING (intentional break):** the patch adds members to
 `HighsOptionsStruct`, which changes `sizeof(Highs)`. This fork is NOT a
 drop-in `libhighs.so` for binaries/plugins compiled against upstream HiGHS
 headers (heap corruption reproduced: `free(): invalid pointer`). Consume by

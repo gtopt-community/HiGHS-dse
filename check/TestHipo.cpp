@@ -36,8 +36,8 @@ void runHipoTest(
 
   if (expected_model_status == HighsModelStatus::kOptimal) {
     const double actual_obj = highs.getObjectiveValue();
-    REQUIRE(std::abs(actual_obj - expected_obj) / std::abs(expected_obj) <
-            1e-4);
+    const double scale = expected_obj == 0 ? 1.0 : std::abs(expected_obj);
+    REQUIRE(std::abs(actual_obj - expected_obj) / scale < 1e-4);
   }
 }
 
@@ -259,6 +259,59 @@ TEST_CASE("issue-3749", "[highs_hipo]") {
   }
 }
 
+TEST_CASE("issue-3718", "[highs_hipo]") {
+  // HiPO was stagnating, kktCheck accepted the solution anyway, but the
+  // tolerance was slightly violated.
+
+  Highs highs;
+  highs.setOptionValue("solve_relaxation", true);
+  highs.setOptionValue("run_crossover", kHighsOffString);
+  runHipoTest(highs, "3015.mps", -1.407998e+06);
+  REQUIRE(highs.getInfo().primal_dual_objective_error < 1e-7);
+  highs.resetThreadScheduler(true);
+}
+
+TEST_CASE("issue-3736", "[highs_hipo]") {
+  // HiPO was stopping with a nan when using the uplooking factorisation.
+
+  Highs highs;
+  highs.setOptionValue("run_crossover", kHighsOffString);
+  highs.setOptionValue(kHipoFactorString, kHipoFactorUplooking);
+  runHipoTest(highs, "3736.mps", 8, HighsModelStatus::kOptimal,
+              kHighsOffString);
+  highs.resetThreadScheduler(true);
+}
+
+TEST_CASE("issue-3746", "[highs_hipo]") {
+  // HiPO was reporting infeasible for these models
+
+  Highs highs;
+  runHipoTest(highs, "3746-small.mps", 0, HighsModelStatus::kOptimal,
+              kHighsOffString);
+  runHipoTest(highs, "3746.mps", 0, HighsModelStatus::kOptimal,
+              kHighsOffString);
+  highs.resetThreadScheduler(true);
+}
+
+TEST_CASE("issue-3747", "[highs_hipo]") {
+  // HiPO was not running the QP kkt check, so the optimal status was changed to
+  // unknown.
+
+  Highs highs;
+  runHipoTest(highs, "3747.mps", 1.05e11);
+  highs.resetThreadScheduler(true);
+}
+
+TEST_CASE("issue-3864", "[highs_hipo]") {
+  // Artificial bounds of large free variables moved at every iteration and
+  // HiPO ended Unknown.
+
+  Highs highs;
+  highs.setOptionValue("run_crossover", kHighsOffString);
+  runHipoTest(highs, "3864.mps", -2.7527395840e+09);
+  highs.resetThreadScheduler(true);
+}
+
 // A stop callback that returns nonzero stops the METIS and AMD orderings,
 // which then fail. HiPO uses this for its time limit. The matrix is a grid
 // Laplacian, large enough that both orderings check the callback
@@ -431,6 +484,8 @@ static void solveHipoNoProgress(Highs& h, const std::string& model,
   h.setOptionValue("ipm_optimality_tolerance", 1e-12);
   h.setOptionValue("start_crossover_tolerance", 1e-12);
   h.setOptionValue("ipm_no_progress_crossover", no_progress_crossover);
+  // The adaptive engine converges on 3015 even with these tolerances
+  h.setOptionValue("hipo_engine", kHipoEngineV1);
   const std::string filename =
       std::string(HIGHS_DIR) + "/check/instances/" + model;
   REQUIRE(h.readModel(filename) == HighsStatus::kOk);
@@ -471,4 +526,28 @@ TEST_CASE("hipo-no-progress-crossover", "[test_hipo]") {
           1e-6 * 5.4694658164e+06);
 
   h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-engine", "[highs_hipo]") {
+  // Both HiPO engines solve LPs and QPs, with and without crossover
+  Highs highs;
+  REQUIRE(highs.setOptionValue("hipo_engine", "unknown") ==
+          HighsStatus::kError);
+  std::string engine;
+  highs.getOptionValue("hipo_engine", engine);
+  REQUIRE(engine == kHipoEngineAdaptive);
+
+  for (const std::string& value : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    REQUIRE(highs.setOptionValue("hipo_engine", value) == HighsStatus::kOk);
+    for (const std::string& crossover : {kHighsOnString, kHighsOffString}) {
+      highs.setOptionValue("run_crossover", crossover);
+      runHipoTest(highs, "afiro.mps", -4.647531e+02);
+      runHipoTest(highs, "25fv47.mps", 5.501846e+03);
+      runHipoTest(highs, "80bau3b.mps", 9.872242e+05);
+      runHipoTest(highs, "greenbea.mps", -7.255525e+07);
+    }
+    highs.setOptionValue("run_crossover", kHighsOffString);
+    runHipoTest(highs, "qjh.lp", -5.25);
+  }
+  highs.resetThreadScheduler(true);
 }

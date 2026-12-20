@@ -787,10 +787,11 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
   REQUIRE(h.setOptionValue("ipm_cleanup_near_optimal_max_primal_infeasibility",
                            -1.0) == HighsStatus::kError);
 #ifdef HIPO
-  // HiPO's crossover on these relaxations is imprecise, so HiGHS cleans
-  // up with simplex: every clean-up strategy, with the default and with a
-  // large near-optimal threshold of the dual simplex, must reach the same
-  // optimum and leave simplex_strategy as it was
+  // The crossover of HiPO's v1 engine on these relaxations is imprecise, so
+  // HiGHS cleans up with simplex: every clean-up strategy, with the default
+  // and with a large near-optimal threshold of the dual simplex, must reach
+  // the same optimum and leave simplex_strategy as it was.
+  //
   // threads = 1 below: an earlier test may have left the scheduler with
   // more threads, which makes run() refuse the option
   Highs::resetThreadScheduler();
@@ -805,6 +806,7 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
         Highs highs;
         highs.setOptionValue("output_flag", dev_run);
         highs.setOptionValue("solver", kHipoString);
+        highs.setOptionValue("hipo_engine", kHipoEngineV1);
         highs.setOptionValue("presolve", kHighsOffString);
         highs.setOptionValue("threads", 1);
         highs.setOptionValue("solve_relaxation", true);

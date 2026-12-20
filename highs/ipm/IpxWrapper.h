@@ -15,7 +15,6 @@
 #include <cassert>
 
 #include "ipm/IpxSolution.h"
-#include "ipm/hipo/ipm/Solver.h"
 #include "ipm/ipx/ipx_status.h"
 #include "ipm/ipx/lp_solver.h"
 #include "lp_data/HighsQpSolverObject.h"
@@ -39,22 +38,25 @@ HighsStatus solveHipo(const HighsOptions& options, HighsTimer& timer,
                       HighsModelStatus& model_status, HighsInfo& highs_info,
                       HighsCallback& callback);
 
-HighsStatus reportHipoStatus(const HighsOptions& options,
-                             const hipo::Int status, const hipo::Solver& hipo);
+// HiPO with each value of option hipo_engine
+HighsStatus solveHipoAdaptive(const HighsOptions& options, HighsTimer& timer,
+                              const HighsLp& lp, const HighsHessian& Q,
+                              HighsBasis& highs_basis,
+                              HighsSolution& highs_solution,
+                              HighsModelStatus& model_status,
+                              HighsInfo& highs_info, HighsCallback& callback);
+
+HighsStatus solveHipoV1(const HighsOptions& options, HighsTimer& timer,
+                        const HighsLp& lp, const HighsHessian& Q,
+                        HighsBasis& highs_basis, HighsSolution& highs_solution,
+                        HighsModelStatus& model_status, HighsInfo& highs_info,
+                        HighsCallback& callback);
+
+// Return nonzero if OpenBLAS can't be prepared for HiPO
+HighsInt prepareOpenBLAS(const HighsOptions& options);
 
 HighsStatus reportHipoCrossoverStatus(const HighsOptions& options,
                                       const ipx::Int status, bool is_qp);
-
-void reportHipoNoProgress(const HighsOptions& options,
-                          const hipo::Info& hipo_info);
-
-void getHipoNonVertexSolution(const HighsOptions& options, const HighsLp& lp,
-                              const hipo::Int num_col, const hipo::Int num_row,
-                              const std::vector<double>& rhs,
-                              const std::vector<char>& constraint_type,
-                              const hipo::Solver& hipo,
-                              const HighsModelStatus model_status,
-                              HighsSolution& highs_solution);
 
 void fillInIpxData(const HighsLp& lp, ipx::Int& num_col, ipx::Int& num_row,
                    double& offset, std::vector<double>& obj,
@@ -97,6 +99,28 @@ void getHighsNonVertexSolution(const HighsOptions& options, const HighsLp& lp,
                                const ipx::LpSolver& lps,
                                const HighsModelStatus model_status,
                                HighsSolution& highs_solution);
+
+// HipoSolver is the Solver of either HiPO engine
+template <typename HipoSolver>
+void getHipoNonVertexSolution(const HighsOptions& options, const HighsLp& lp,
+                              const HighsInt num_col, const HighsInt num_row,
+                              const std::vector<double>& rhs,
+                              const std::vector<char>& constraint_type,
+                              const HipoSolver& hipo,
+                              const HighsModelStatus model_status,
+                              HighsSolution& highs_solution) {
+  std::vector<double> x(num_col);
+  std::vector<double> xl(num_col);
+  std::vector<double> xu(num_col);
+  std::vector<double> zl(num_col);
+  std::vector<double> zu(num_col);
+  std::vector<double> slack(num_row);
+  std::vector<double> y(num_row);
+
+  hipo.getInteriorSolution(x, xl, xu, slack, y, zl, zu);
+  ipxSolutionToHighsSolution(options, lp, rhs, constraint_type, num_col,
+                             num_row, x, slack, y, zl, zu, highs_solution);
+}
 
 void reportSolveData(const HighsLogOptions& log_options,
                      const ipx::Info& ipx_info);

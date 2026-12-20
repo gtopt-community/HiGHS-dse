@@ -145,6 +145,9 @@ bool optionHipoSystemOk(const HighsLogOptions& report_log_options,
                         const string& value);
 bool optionHipoOrderingOk(const HighsLogOptions& report_log_options,
                           const string& value);
+bool optionHipoEngineOk(const HighsLogOptions& report_log_options,
+                        const string& value);
+
 bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
                         const string& value);
 bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
@@ -341,6 +344,9 @@ const string kHipoMetisString = "metis";
 const string kHipoAmdString = "amd";
 const string kHipoRcmString = "rcm";
 
+const string kHipoEngineString = "hipo_engine";
+const string kHipoEngineAdaptive = "adaptive";
+const string kHipoEngineV1 = "v1";
 const string kHipoFactorString = "hipo_factor";
 const string kHipoFactorMultifrontal = "multifrontal";
 const string kHipoFactorUplooking = "uplooking";
@@ -456,6 +462,7 @@ struct HighsOptionsStruct {
   HighsInt hipo_parallel_forbid;
   bool hipo_serial_blas;
   bool hipo_stop_if_no_memory;
+  std::string hipo_engine;
 
   // Options for PDLP solver
   HighsInt pdlp_features_off;
@@ -688,6 +695,7 @@ struct HighsOptionsStruct {
         hipo_parallel_forbid(0),
         hipo_serial_blas(true),
         hipo_stop_if_no_memory(false),
+        hipo_engine(""),
         pdlp_features_off(0),
         pdlp_iteration_limit(0),
         pdlp_scaling_mode(0),
@@ -1676,6 +1684,15 @@ class HighsOptions : public HighsOptionsStruct {
         "Stop HiPO if its predicted memory use exceeds what is available",
         now_advanced, &hipo_stop_if_no_memory, false);
     records.push_back(record_bool);
+
+    record_string = new OptionRecordString(
+        kHipoEngineString,
+        "HiPO engine: \"adaptive\" (regularisation adapted to the accuracy "
+        "of the Newton system and to nearly free columns, as HiGHS after "
+        "1.16.1) or \"v1\" (that of HiGHS 1.16.1, with fixed "
+        "regularisation)",
+        advanced, &hipo_engine, kHipoEngineAdaptive);
+    records.push_back(record_string);
 
     record_bool = new OptionRecordBool(
         "hipo_serial_blas",

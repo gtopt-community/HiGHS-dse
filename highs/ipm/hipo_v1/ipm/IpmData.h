@@ -1,11 +1,11 @@
-#ifndef HIPO_IPM_DATA_H
-#define HIPO_IPM_DATA_H
+#ifndef HIPO_V1_IPM_DATA_H
+#define HIPO_V1_IPM_DATA_H
 
 #include <vector>
 
-#include "ipm/hipo/auxiliary/IntConfig.h"
+#include "ipm/hipo_v1/auxiliary/IntConfig.h"
 
-namespace hipo {
+namespace hipo_v1 {
 
 // structs to collect data during the ipm iterations
 
@@ -30,6 +30,6 @@ struct IpmData {
   IpmIterData& back();
 };
 
-}  // namespace hipo
+}  // namespace hipo_v1
 
 #endif

@@ -27,7 +27,8 @@ struct Options {
   // progress (HighsOptions::ipm_no_progress_crossover[_tolerance])
   bool no_progress_crossover = true;
   double no_progress_crossover_tol = 1e-3;
-  bool stop_if_no_memory = false;
+  bool limit_to_available_memory = false;
+  double memory_limit = kHighsInf;
   double time_limit = -1.0;
   Int block_size = 0;
   Int random_seed = 0;
