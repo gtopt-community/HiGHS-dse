@@ -401,9 +401,12 @@ struct HighsOptionsStruct {
   double ipm_cleanup_near_optimal_max_primal_infeasibility;
   bool ipm_no_progress_crossover;
   double ipm_no_progress_crossover_tolerance;
+  double postsolve_cleanup_near_optimal_max_primal_infeasibility;
   // Not an option: the near-optimal threshold of dual simplex, set from
   // ipm_cleanup_near_optimal_max_primal_infeasibility during the
-  // clean-up after an imprecise IPM crossover
+  // clean-up after an imprecise IPM crossover, and from
+  // postsolve_cleanup_near_optimal_max_primal_infeasibility during the
+  // clean-up of the original LP after postsolve
   double simplex_near_optimal_max_primal_infeasibility;
   HighsInt simplex_scale_strategy;
   HighsInt simplex_crash_strategy;
@@ -641,6 +644,7 @@ struct HighsOptionsStruct {
         ipm_cleanup_near_optimal_max_primal_infeasibility(1e-3),
         ipm_no_progress_crossover(true),
         ipm_no_progress_crossover_tolerance(1e-3),
+        postsolve_cleanup_near_optimal_max_primal_infeasibility(1e3),
         simplex_near_optimal_max_primal_infeasibility(1e-3),
         simplex_scale_strategy(0),
         simplex_crash_strategy(0),
@@ -1069,6 +1073,18 @@ class HighsOptions : public HighsOptionsStruct {
         "Largest relative primal and dual residual of the final IPM iterate "
         "for which ipm_no_progress_crossover runs crossover",
         advanced, &ipm_no_progress_crossover_tolerance, 0.0, 1e-3, kHighsInf);
+    records.push_back(record_double);
+
+    record_double = new OptionRecordDouble(
+        "postsolve_cleanup_near_optimal_max_primal_infeasibility",
+        "In the simplex clean-up of the original LP after postsolve, dual "
+        "simplex from a dual feasible basis with fewer than 1000 primal "
+        "infeasibilities, all below this value, is near-optimal: no cost "
+        "perturbation, and Devex rather than computing dual steepest edge "
+        "weights for the postsolve basis (one BTRAN per row of the original "
+        "LP)",
+        advanced, &postsolve_cleanup_near_optimal_max_primal_infeasibility,
+        0.0, 1e3, kHighsInf);
     records.push_back(record_double);
 
     record_int = new OptionRecordInt(

@@ -2333,6 +2333,12 @@ bool Highs::lpCleanupOriginal(OptimizeModelContext& context,
     if (lp_state.factor_pivot_threshold > 0)
       options_undo.set(options_.factor_pivot_threshold,
                        lp_state.factor_pivot_threshold);
+    // The postsolve basis is usually near-optimal: its own threshold
+    // decides whether dual simplex skips the cost perturbation and uses
+    // Devex instead of one BTRAN per row for the initial DSE weights
+    options_undo.set(
+        options_.simplex_near_optimal_max_primal_infeasibility,
+        options_.postsolve_cleanup_near_optimal_max_primal_infeasibility);
     // The basis returned from postsolve is just basic/nonbasic
     // and EKK expects a refined basis, so set it up now
     refineBasis(incumbent_lp, solution_, basis_);
