@@ -150,3 +150,34 @@ TEST_CASE("ipx-no-progress-crossover", "[highs_ipx]") {
 
   h.resetThreadScheduler(true);
 }
+
+// gtopt fork: postsolve_cleanup_near_optimal_max_primal_infeasibility sets the
+// near-optimal threshold of the dual simplex clean-up of the original LP
+// after postsolve (Devex rather than one BTRAN per row for the initial DSE
+// weights, no cost perturbation). The optimum is unchanged.
+TEST_CASE("postsolve-cleanup-near-optimal", "[highs_ipx]") {
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  double objective[2] = {0, 0};
+  const double threshold[2] = {1e-3, 1e3};
+  for (int k = 0; k < 2; k++) {
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    h.setOptionValue("solver", "ipx");
+    h.setOptionValue("run_crossover", kHighsOnString);
+    REQUIRE(h.setOptionValue(
+                "postsolve_cleanup_near_optimal_max_primal_infeasibility",
+                threshold[k]) == HighsStatus::kOk);
+    REQUIRE(h.readModel(filename) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    objective[k] = h.getInfo().objective_function_value;
+  }
+  REQUIRE(std::abs(objective[0] - objective[1]) <
+          1e-8 * (1 + std::abs(objective[0])));
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  REQUIRE(h.setOptionValue(
+              "postsolve_cleanup_near_optimal_max_primal_infeasibility",
+              -1.0) == HighsStatus::kError);
+}
