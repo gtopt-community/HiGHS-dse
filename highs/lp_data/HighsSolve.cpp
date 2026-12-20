@@ -1180,6 +1180,16 @@ HighsStatus solveMip(HighsMipSolverObject& solver_object,
   }
   HighsMipSolver solver(callback, options, mip, solution);
   solver.setProfiling(profiling);
+  // A user basis of the original model seeds the first root LP. It is
+  // mapped through MIP presolve as the basis of a sub-MIP (basisTransfer),
+  // so it must be in the space of the model the MIP solver is given: not
+  // when semi-variables have added columns
+  if (solver_object.root_basis_ &&
+      static_cast<HighsInt>(solver_object.root_basis_->col_status.size()) ==
+          mip.num_col_ &&
+      static_cast<HighsInt>(solver_object.root_basis_->row_status.size()) ==
+          mip.num_row_)
+    solver.rootbasis = solver_object.root_basis_;
   profiling->start(kSubSolverMip);
   solveCatchCall(options.log_options, "MIP solver", solver.modelstatus_, [&] {
     solver.run();

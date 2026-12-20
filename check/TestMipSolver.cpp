@@ -3334,6 +3334,70 @@ TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
           HighsStatus::kError);
 }
 
+TEST_CASE("mip-root-user-basis", "[highs_test_mip_solver]") {
+  // mip_root_user_basis: the optimal basis of the relaxation, set with
+  // setBasis (after setSolution, which clears it), seeds the first root
+  // LP. The optimum is unchanged; the log says which path was taken.
+  for (const std::string model : {"egout", "flugpl", "lseu", "rgn"}) {
+    const std::string model_file =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    // The relaxation and its optimal basis
+    Highs relax;
+    relax.setOptionValue("output_flag", dev_run);
+    relax.setOptionValue("threads", 1);
+    REQUIRE(relax.readModel(model_file) == HighsStatus::kOk);
+    REQUIRE(relax.setOptionValue("solve_relaxation", true) == HighsStatus::kOk);
+    REQUIRE(relax.run() == HighsStatus::kOk);
+    REQUIRE(relax.getModelStatus() == HighsModelStatus::kOptimal);
+    const HighsBasis basis = relax.getBasis();
+    REQUIRE(basis.valid);
+    const std::vector<double> relax_value = relax.getSolution().col_value;
+
+    double objective0 = 0;
+    for (const int variant : {0, 1, 2, 3}) {
+      // 0: no option; 1: option + basis; 2: option + start then basis;
+      // 3: option without a basis (solved from scratch)
+      const bool use_option = variant > 0;
+      const bool set_basis = variant == 1 || variant == 2;
+      HighsInt from_user = 0;
+      HighsInt no_basis = 0;
+      Highs h;
+      h.setOptionValue("output_flag", true);
+      h.setOptionValue("log_to_console", dev_run);
+      h.setOptionValue("threads", 1);
+      h.setCallback([&](int type, const std::string& message,
+                        const HighsCallbackOutput*, HighsCallbackInput*,
+                        void*) {
+        if (type != kCallbackLogging) return;
+        if (message.find("starts from the user basis") != std::string::npos)
+          ++from_user;
+        if (message.find("no valid basis of the model") != std::string::npos)
+          ++no_basis;
+      });
+      h.startCallback(kCallbackLogging);
+      REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+      REQUIRE(h.setOptionValue("mip_root_user_basis", use_option) ==
+              HighsStatus::kOk);
+      if (variant == 2) {
+        // A (fractional) start, then the basis: setSolution clears a basis
+        HighsSolution start;
+        start.col_value = relax_value;
+        start.value_valid = true;
+        h.setSolution(start);
+      }
+      if (set_basis) REQUIRE(h.setBasis(basis) == HighsStatus::kOk);
+      REQUIRE(h.run() == HighsStatus::kOk);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(from_user == (set_basis ? 1 : 0));
+      REQUIRE(no_basis == (variant == 3 ? 1 : 0));
+      const double objective = h.getInfo().objective_function_value;
+      if (variant == 0) objective0 = objective;
+      REQUIRE(std::fabs(objective - objective0) <=
+              1e-6 * std::max(1.0, std::fabs(objective0)));
+    }
+  }
+}
+
 TEST_CASE("mip-restart-root-basis", "[highs_test_mip_solver]") {
   // mip_restart_root_basis chooses the starting basis of the root LP after a
   // restart (0 = first root LP basis, 1 = none, 2 = last root LP basis): it

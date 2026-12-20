@@ -37,6 +37,9 @@ class HighsMipSolverObject {
   HighsOptions& options_;
   HighsTimer& timer_;
   HighsProfiling* profiling_ = nullptr;
+  // Basis of the original model (integrality relaxed) for the first root
+  // LP, or null: option mip_root_user_basis
+  const HighsBasis* root_basis_ = nullptr;
   HighsModelStatus model_status_ = HighsModelStatus::kNotset;
   void setProfiling(HighsProfiling* profiling) {
     assert(profiling);

@@ -563,6 +563,7 @@ struct HighsOptionsStruct {
   bool mip_detect_symmetry;
   bool mip_allow_restart;
   HighsInt mip_restart_root_basis;
+  bool mip_root_user_basis;
   HighsInt mip_max_nodes;
   HighsInt mip_max_stall_nodes;
   HighsInt mip_max_start_nodes;
@@ -764,6 +765,7 @@ struct HighsOptionsStruct {
         mip_detect_symmetry(false),
         mip_allow_restart(false),
         mip_restart_root_basis(0),
+        mip_root_user_basis(false),
         mip_max_nodes(0),
         mip_max_stall_nodes(0),
         mip_max_start_nodes(0),
@@ -1374,6 +1376,15 @@ class HighsOptions : public HighsOptionsStruct {
         "restart, mapped to the restarted model",
         advanced, &mip_restart_root_basis, 0, 0, 2);
     records.push_back(record_int);
+
+    record_bool = new OptionRecordBool(
+        "mip_root_user_basis",
+        "Whether a basis of the model with integrality relaxed, set with "
+        "setBasis before run, seeds the first root LP of the MIP: it is "
+        "mapped through MIP presolve and the root LP is solved by simplex "
+        "from it, instead of from scratch with mip_lp_solver",
+        advanced, &mip_root_user_basis, false);
+    records.push_back(record_bool);
 
     record_int = new OptionRecordInt("mip_max_nodes",
                                      "MIP solver max number of nodes", advanced,

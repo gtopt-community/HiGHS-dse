@@ -4739,7 +4739,14 @@ HighsStatus Highs::completeSolutionFromDiscreteAssignment() {
     // mip_max_nodes...
     HighsUndoStack options_undo;
     options_undo.set(options_.mip_max_nodes, options_.mip_max_start_nodes);
-    // Solve the model
+    // Solve the model. A basis for the root LP of the MIP
+    // (mip_root_user_basis) is kept for that MIP, not used here: the
+    // model solved here has (some) discrete variables fixed
+    HighsBasis user_root_basis;
+    const bool keep_user_root_basis =
+        options_.mip_root_user_basis && basis_.valid;
+    if (keep_user_root_basis) user_root_basis = basis_;
+    options_undo.set(options_.mip_root_user_basis, false);
     basis_.clear();
     if (this->profiling_) {
       // Should not already be a sub-MIP, as handling a user-supplied
@@ -4751,6 +4758,7 @@ HighsStatus Highs::completeSolutionFromDiscreteAssignment() {
     if (this->profiling_) this->resetProfiling();
     // ... remembering to recover the original value of mip_max_nodes
     options_undo.reset();
+    if (keep_user_root_basis) basis_ = std::move(user_root_basis);
   }
   // Recover the column bounds and integrality
   lp.col_lower_ = save_col_lower;
@@ -4787,6 +4795,23 @@ HighsStatus Highs::callSolveLp(HighsLp& lp, const std::string& message) {
 
 // The method below runs calls solveMip for the given MIP
 HighsStatus Highs::callSolveMip(HighsLp& lp, const std::string& message) {
+  // mip_root_user_basis: a valid basis of this model, set by the user
+  // (setBasis after any setSolution, which clears the basis), seeds the
+  // first root LP. Saved before invalidateSolverData() clears it
+  HighsBasis user_root_basis;
+  const bool use_user_root_basis = options_.mip_root_user_basis &&
+                                   this->basis_.valid &&
+                                   isBasisRightSize(lp, this->basis_);
+  if (use_user_root_basis) {
+    user_root_basis = this->basis_;
+    highsLogUser(options_.log_options, HighsLogType::kInfo,
+                 "MIP root LP starts from the user basis "
+                 "(mip_root_user_basis)\n");
+  } else if (options_.mip_root_user_basis) {
+    highsLogUser(options_.log_options, HighsLogType::kInfo,
+                 "mip_root_user_basis: no valid basis of the model is set, "
+                 "so the root LP is solved from scratch\n");
+  }
   // Need to call invalidateSolverData() - why? - so save any valid
   // previous solution
   HighsSolution previous_solution;
@@ -4812,6 +4837,7 @@ HighsStatus Highs::callSolveMip(HighsLp& lp, const std::string& message) {
                                      saved_objective_and_solution_, info_,
                                      callback_, options_, timer_);
   solver_object.setProfiling(this->profiling_);
+  if (use_user_root_basis) solver_object.root_basis_ = &user_root_basis;
 
   // Solve the MIP
   return_status = solveMip(solver_object, message);
