@@ -78,6 +78,10 @@ class HighsMipSolver {
   HighsInt submip_level;
   HighsInt max_submip_level;
   const HighsBasis* rootbasis;
+  // Dual bound of the original model known before solving (the optimal
+  // objective of its LP relaxation: option mip_root_user_basis), including
+  // the offset, and scaled by the sense, as for minimization
+  double user_root_bound_ = -kHighsInf;
   const HighsPseudocostInitialization* pscostinit;
   const HighsCliqueTable* clqtableinit;
   const HighsImplications* implicinit;
@@ -92,6 +96,12 @@ class HighsMipSolver {
   HighsTerminator terminator_;
 
   void run();
+
+  // Set the dual bound known before solving, from a relaxation objective
+  void setUserRootBound(const double relaxation_objective);
+  // Whether the start solution is optimal, within the gap tolerances, by
+  // the dual bound known before solving
+  bool startSolvesMip();
 
   HighsInt numCol() const { return model_->num_col_; }
 

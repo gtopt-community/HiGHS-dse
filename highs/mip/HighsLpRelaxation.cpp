@@ -1299,7 +1299,20 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
           mipsolver.submip ? "sub-" : "");
     mipsolver.profiling_->setSubMip(profiling_submip);
     mipsolver.profiling_->solveCall("LP2", mipsolver.submip);
+    const double simplex_start_time = mipsolver.timer_.read();
     callstatus = lpsolver.optimizeLp();
+    // The first root LP from a basis (a user basis, mip_root_user_basis):
+    // say how it went, since a failure falls back to a solve from scratch
+    if (valid_basis && !this->solved_first_lp && !mipsolver.submip &&
+        mipsolver.options_mip_->mip_root_user_basis > 1)
+      highsLogUser(
+          mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+          "LP relaxation solved by simplex from the user basis in %.1fs: "
+          "%s, %d simplex iterations%s\n",
+          mipsolver.timer_.read() - simplex_start_time,
+          lpsolver.modelStatusToString(lpsolver.getModelStatus()).c_str(),
+          int(info.simplex_iteration_count),
+          callstatus == HighsStatus::kError ? " (error: solved again)" : "");
   }
   if (use_choose)
     highsLogDev(mipsolver.options_mip_->log_options, HighsLogType::kInfo,

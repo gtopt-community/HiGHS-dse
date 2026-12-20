@@ -4745,7 +4745,14 @@ HighsStatus Highs::completeSolutionFromDiscreteAssignment() {
     // mip_max_nodes...
     HighsUndoStack options_undo;
     options_undo.set(options_.mip_max_nodes, options_.mip_max_start_nodes);
-    // Solve the model
+    // Solve the model. A basis for the root LP of the MIP
+    // (mip_root_user_basis) is kept for that MIP, not used here: the
+    // model solved here has (some) discrete variables fixed
+    HighsBasis user_root_basis;
+    const bool keep_user_root_basis =
+        options_.mip_root_user_basis && basis_.valid;
+    if (keep_user_root_basis) user_root_basis = basis_;
+    options_undo.set(options_.mip_root_user_basis, HighsInt{0});
     basis_.clear();
     if (this->profiling_) {
       // Should not already be a sub-MIP, as handling a user-supplied
@@ -4757,6 +4764,7 @@ HighsStatus Highs::completeSolutionFromDiscreteAssignment() {
     if (this->profiling_) this->resetProfiling();
     // ... remembering to recover the original value of mip_max_nodes
     options_undo.reset();
+    if (keep_user_root_basis) basis_ = std::move(user_root_basis);
   }
   // Recover the column bounds and integrality
   lp.col_lower_ = save_col_lower;
@@ -4791,8 +4799,73 @@ HighsStatus Highs::callSolveLp(HighsLp& lp, const std::string& message) {
   return return_status;
 }
 
+// Solve the LP relaxation of the MIP from a basis that is expected to be
+// (close to) optimal for it. Returns true, with the objective, only if it
+// is solved to optimality: then the objective is a dual bound of the MIP
+bool Highs::mipRootBoundFromBasis(const HighsLp& lp, const HighsBasis& basis,
+                                  double& bound) const {
+  // This is a check of a basis, not a way to solve the relaxation
+  const HighsInt kIterationLimit = 1000;
+  // A separate instance with the options that matter: others, such as file
+  // names, must not act here
+  Highs relaxation;
+  relaxation.setOptionValue("output_flag", false);
+  relaxation.setOptionValue("threads", options_.threads);
+  relaxation.setOptionValue("time_limit", options_.time_limit);
+  relaxation.setOptionValue("small_matrix_value", options_.small_matrix_value);
+  relaxation.setOptionValue("infinite_cost", options_.infinite_cost);
+  relaxation.setOptionValue("infinite_bound", options_.infinite_bound);
+  relaxation.setOptionValue("primal_feasibility_tolerance",
+                            options_.primal_feasibility_tolerance);
+  relaxation.setOptionValue("dual_feasibility_tolerance",
+                            options_.dual_feasibility_tolerance);
+  relaxation.setOptionValue("solver", kSimplexString);
+  relaxation.setOptionValue("simplex_iteration_limit", kIterationLimit);
+  HighsLp relaxed_lp = lp;
+  relaxed_lp.integrality_.clear();
+  const bool solved =
+      relaxation.passModel(std::move(relaxed_lp)) != HighsStatus::kError &&
+      relaxation.setBasis(basis) == HighsStatus::kOk &&
+      relaxation.run() != HighsStatus::kError &&
+      relaxation.getModelStatus() == HighsModelStatus::kOptimal;
+  const HighsInfo& info = relaxation.getInfo();
+  if (solved) {
+    bound = info.objective_function_value;
+    highsLogUser(options_.log_options, HighsLogType::kInfo,
+                 "LP relaxation solved from the user basis in %.1fs and %d "
+                 "simplex iterations: dual bound %.12g\n",
+                 relaxation.getRunTime(), int(info.simplex_iteration_count),
+                 bound);
+  } else {
+    highsLogUser(options_.log_options, HighsLogType::kInfo,
+                 "LP relaxation not solved from the user basis (%s): no dual "
+                 "bound from it\n",
+                 modelStatusToString(relaxation.getModelStatus()).c_str());
+  }
+  return solved;
+}
+
 // The method below runs calls solveMip for the given MIP
 HighsStatus Highs::callSolveMip(HighsLp& lp, const std::string& message) {
+  // mip_root_user_basis: a valid basis of this model, set by the user
+  // (setBasis after any setSolution, which clears the basis). Saved
+  // before invalidateSolverData() clears it. Not used with
+  // semi-variables, since the MIP solver is then given another model
+  HighsBasis user_root_basis;
+  double user_root_bound = 0;
+  bool has_user_root_bound = false;
+  const bool use_user_root_basis =
+      options_.mip_root_user_basis > 0 && this->basis_.valid &&
+      isBasisRightSize(lp, this->basis_) && !lp.hasSemiVariables();
+  if (use_user_root_basis) {
+    user_root_basis = this->basis_;
+    has_user_root_bound =
+        mipRootBoundFromBasis(lp, user_root_basis, user_root_bound);
+  } else if (options_.mip_root_user_basis > 0) {
+    highsLogUser(options_.log_options, HighsLogType::kInfo,
+                 "mip_root_user_basis: no valid basis of the model is set, "
+                 "so it has no effect\n");
+  }
   // Need to call invalidateSolverData() - why? - so save any valid
   // previous solution
   HighsSolution previous_solution;
@@ -4818,6 +4891,10 @@ HighsStatus Highs::callSolveMip(HighsLp& lp, const std::string& message) {
                                      saved_objective_and_solution_, info_,
                                      callback_, options_, timer_);
   solver_object.setProfiling(this->profiling_);
+  if (use_user_root_basis && options_.mip_root_user_basis > 1)
+    solver_object.root_basis_ = &user_root_basis;
+  solver_object.has_root_bound_ = has_user_root_bound;
+  solver_object.root_bound_ = user_root_bound;
 
   // Solve the MIP
   return_status = solveMip(solver_object, message);

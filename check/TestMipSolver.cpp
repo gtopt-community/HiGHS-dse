@@ -3334,6 +3334,107 @@ TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
           HighsStatus::kError);
 }
 
+TEST_CASE("mip-root-user-basis", "[highs_test_mip_solver]") {
+  // mip_root_user_basis: the optimal basis of the relaxation, set with
+  // setBasis (after setSolution, which clears it), gives a dual bound
+  // (1 and 2) and starts the first root LP (2). The optimum is unchanged,
+  // for both senses; the log says which path was taken.
+  for (const std::string model : {"egout", "flugpl", "lseu", "rgn"}) {
+    for (const bool maximize : {false, true}) {
+      const std::string model_file =
+          std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+      Highs relax;
+      relax.setOptionValue("output_flag", dev_run);
+      relax.setOptionValue("threads", 1);
+      REQUIRE(relax.readModel(model_file) == HighsStatus::kOk);
+      HighsLp lp = relax.getLp();
+      // A nonzero offset checks that it is in the bound exactly once
+      lp.offset_ += 100;
+      if (maximize) {
+        lp.sense_ = ObjSense::kMaximize;
+        lp.offset_ = -lp.offset_;
+        for (double& cost : lp.col_cost_) cost = -cost;
+      }
+      REQUIRE(relax.passModel(lp) == HighsStatus::kOk);
+      REQUIRE(relax.setOptionValue("solve_relaxation", true) ==
+              HighsStatus::kOk);
+      REQUIRE(relax.run() == HighsStatus::kOk);
+      REQUIRE(relax.getModelStatus() == HighsModelStatus::kOptimal);
+      const HighsBasis basis = relax.getBasis();
+      REQUIRE(basis.valid);
+      const double relax_objective = relax.getInfo().objective_function_value;
+      const HighsSolution relax_solution = relax.getSolution();
+
+      double objective0 = 0;
+      HighsSolution optimal;
+      // 0: no option; 1, 2: that option value + basis; 3: 2 + fractional
+      // start then basis; 4: option without a basis; 5: 1 + optimal start
+      // and a gap that it meets; 6: 1 + optimal start and zero gap
+      for (const int variant : {0, 1, 2, 3, 4, 5, 6}) {
+        const bool set_basis = variant > 0 && variant != 4;
+        const HighsInt option_value = variant == 0                     ? 0
+                                      : (variant == 2 || variant == 3) ? 2
+                                                                       : 1;
+        HighsInt bound_from_user = 0;
+        HighsInt no_basis = 0;
+        HighsInt start_solves = 0;
+        Highs h;
+        h.setOptionValue("output_flag", true);
+        h.setOptionValue("log_to_console", dev_run);
+        h.setOptionValue("threads", 1);
+        h.setOptionValue("mip_rel_gap", 0.0);
+        h.setCallback([&](int type, const std::string& message,
+                          const HighsCallbackOutput*, HighsCallbackInput*,
+                          void*) {
+          if (type != kCallbackLogging) return;
+          if (message.find("relaxation solved from the user basis") !=
+              std::string::npos)
+            ++bound_from_user;
+          if (message.find("no valid basis of the model") != std::string::npos)
+            ++no_basis;
+          if (message.find("start solution is within the gap") !=
+              std::string::npos)
+            ++start_solves;
+        });
+        h.startCallback(kCallbackLogging);
+        REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+        REQUIRE(h.setOptionValue("mip_root_user_basis", option_value) ==
+                HighsStatus::kOk);
+        if (variant == 3) {
+          HighsSolution start;
+          start.col_value = relax_solution.col_value;
+          start.value_valid = true;
+          h.setSolution(start);
+        }
+        if (variant >= 5) REQUIRE(h.setSolution(optimal) == HighsStatus::kOk);
+        const double gap = std::fabs(objective0 - relax_objective);
+        if (variant == 5) h.setOptionValue("mip_abs_gap", 1.01 * gap + 1e-3);
+        if (set_basis) REQUIRE(h.setBasis(basis) == HighsStatus::kOk);
+        REQUIRE(h.run() == HighsStatus::kOk);
+        REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+        REQUIRE(bound_from_user == (set_basis ? 1 : 0));
+        REQUIRE(no_basis == (variant == 4 ? 1 : 0));
+        REQUIRE(start_solves == (variant == 5 ? 1 : 0));
+        const HighsInfo& info = h.getInfo();
+        const double objective = info.objective_function_value;
+        if (variant == 0) {
+          objective0 = objective;
+          optimal.col_value = h.getSolution().col_value;
+          optimal.value_valid = true;
+          // Otherwise variant 6 does not test that the MIP is still solved
+          REQUIRE(std::fabs(objective0 - relax_objective) > 1e-3);
+        }
+        const double tol = 1e-6 * std::max(1.0, std::fabs(objective0));
+        REQUIRE(std::fabs(objective - objective0) <= tol);
+        if (variant == 5)
+          REQUIRE(std::fabs(info.mip_dual_bound - relax_objective) <= tol);
+        if (variant == 6)
+          REQUIRE(std::fabs(info.mip_dual_bound - objective0) <= tol);
+      }
+    }
+  }
+}
+
 TEST_CASE("mip-restart-root-basis", "[highs_test_mip_solver]") {
   // mip_restart_root_basis chooses the starting basis of the root LP after a
   // restart (0 = first root LP basis, 1 = none, 2 = last root LP basis): it
