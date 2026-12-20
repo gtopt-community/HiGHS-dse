@@ -37,6 +37,15 @@ which path ran ("IPM made no progress: ... running crossover from the final
 iterate" and "clean up with simplex from the crossover basis" / "without a
 basis").
 
+Clean-up after postsolve: the simplex clean-up of the original LP starts from
+a basis that is usually dual feasible with a handful of primal
+infeasibilities, yet upstream computes exact dual steepest edge weights for
+it (one BTRAN per row of the original LP) unless every infeasibility is below
+1e-3. Option `postsolve_cleanup_near_optimal_max_primal_infeasibility`
+(default **1e3**; 1e-3 restores upstream) lets that clean-up use Devex
+without cost perturbation when the basis is dual feasible with fewer than
+1000 primal infeasibilities. On an LP with 1.16M rows: 405 s -> 4.5 s.
+
 **ABI WARNING (intentional break):** the patch adds a member to
 `HighsOptionsStruct`, which changes `sizeof(Highs)`. This fork is NOT a
 drop-in `libhighs.so` for binaries/plugins compiled against upstream HiGHS
