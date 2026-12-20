@@ -73,6 +73,10 @@ class Solver {
   HighsSolution prev_point_;
   bool prev_point_valid_ = false;
 
+  // used by refine, kept to avoid allocating them at each linear system
+  NewtonDir correction_{0, 0};
+  NewtonDir refined_{0, 0};
+
   // infeasibilities of each iteration, for stuckInfeasible
   std::vector<double> pinf_window_;
   std::vector<double> dinf_window_;

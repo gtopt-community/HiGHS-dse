@@ -47,6 +47,8 @@ class Model {
   std::vector<double> lower_{};
   std::vector<double> upper_{};
   HighsSparseMatrix A_{};
+  // row-wise copy of A_, for parallel products; empty if A_ is small
+  HighsSparseMatrix A_rowwise_{};
   HighsHessian Q_{};
   std::vector<char> constraints_{};
 
@@ -117,6 +119,8 @@ class Model {
   bool qp() const { return !Q_.empty(); }
   bool nonSeparableQp() const { return qp() && !Q_.isDiagonal(); }
   const HighsSparseMatrix& A() const { return A_; }
+  const HighsSparseMatrix& ARowwise() const { return A_rowwise_; }
+  bool hasARowwise() const { return A_rowwise_.isRowwise(); }
   const HighsHessian& Q() const { return Q_; }
   const std::vector<double>& b() const { return b_; }
   const std::vector<double>& c() const { return c_; }

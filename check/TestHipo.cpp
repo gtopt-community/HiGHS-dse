@@ -690,3 +690,31 @@ TEST_CASE("test-hipo-infeasible-network", "[highs_hipo]") {
     }
   }
 }
+
+TEST_CASE("test-hipo-parallel-vectors", "[highs_hipo]") {
+  // Long enough for the vector operations to be split among threads, which
+  // must not change the result
+  const HighsLp lp = networkLp(200, 100, -2000.0, 1e7);
+  REQUIRE(lp.num_col_ > hipo::kVectorParallelMin);
+  HighsSolution solution[2];
+  HighsInt iterations[2];
+  for (HighsInt k = 0; k < 2; k++) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    highs.setOptionValue("hipo_engine", "adaptive");
+    highs.setOptionValue("run_crossover", kHighsOffString);
+    highs.setOptionValue("presolve", kHighsOffString);
+    highs.resetThreadScheduler(true);
+    highs.setOptionValue("threads", k == 0 ? 2 : 4);
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    solution[k] = highs.getSolution();
+    iterations[k] = highs.getInfo().ipm_iteration_count;
+    highs.resetThreadScheduler(true);
+  }
+  REQUIRE(iterations[0] == iterations[1]);
+  REQUIRE(solution[0].col_value == solution[1].col_value);
+  REQUIRE(solution[0].row_dual == solution[1].row_dual);
+}

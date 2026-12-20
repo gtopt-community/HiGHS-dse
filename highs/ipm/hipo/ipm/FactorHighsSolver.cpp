@@ -220,8 +220,15 @@ Int FactorHighsSolver::solveAS(const std::vector<double>& rhs_x,
 
   Clock clock;
   as_buffer_.resize(rhs_x.size() + rhs_y.size());
-  std::copy(rhs_x.begin(), rhs_x.end(), as_buffer_.begin());
-  std::copy(rhs_y.begin(), rhs_y.end(), as_buffer_.begin() + n);
+  const Int m = rhs_y.size();
+  forVector(n, [&](Int start, Int end) {
+    std::copy(rhs_x.begin() + start, rhs_x.begin() + end,
+              as_buffer_.begin() + start);
+  });
+  forVector(m, [&](Int start, Int end) {
+    std::copy(rhs_y.begin() + start, rhs_y.begin() + end,
+              as_buffer_.begin() + n + start);
+  });
   info_.times[kInsertSplitTime] += clock.stop();
 
   clock.start();
@@ -232,8 +239,16 @@ Int FactorHighsSolver::solveAS(const std::vector<double>& rhs_x,
   history_.back().num_solves++;
 
   clock.start();
-  lhs_x.assign(as_buffer_.begin(), as_buffer_.begin() + n);
-  lhs_y.assign(as_buffer_.begin() + n, as_buffer_.end());
+  lhs_x.resize(n);
+  lhs_y.resize(m);
+  forVector(n, [&](Int start, Int end) {
+    std::copy(as_buffer_.begin() + start, as_buffer_.begin() + end,
+              lhs_x.begin() + start);
+  });
+  forVector(m, [&](Int start, Int end) {
+    std::copy(as_buffer_.begin() + n + start, as_buffer_.begin() + n + end,
+              lhs_y.begin() + start);
+  });
   info_.times[kInsertSplitTime] += clock.stop();
 
   return kOk;
@@ -800,8 +815,7 @@ void FactorHighsSolver::printParallel() const {
       << textline("Parallelism:")
       << (options_.getParallel(ParallelTechnique::kAnalyse) ? "A" : "_")
       << (options_.getParallel(ParallelTechnique::kOrderNE) ? "O" : "_")
-      << (options_.getParallel(ParallelTechnique::kOrderAS) ? "O" : "_")
-      << "|"
+      << (options_.getParallel(ParallelTechnique::kOrderAS) ? "O" : "_") << "|"
       << (options_.getParallel(ParallelTechnique::kNEStruct) ? "S" : "_")
       << (options_.getParallel(ParallelTechnique::kNEValues) ? "V" : "_") << "|"
       << (options_.getParallel(ParallelTechnique::kTree) ? "T" : "_")

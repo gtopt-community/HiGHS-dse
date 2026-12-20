@@ -1,3 +1,5 @@
+#include <functional>
+
 #include "Solver.h"
 
 // Iterative refinement on the 6x6 system
@@ -10,8 +12,13 @@ void Solver::refine(NewtonDir& delta) {
   // Refinement is driven by the blockwise error; the componentwise error of
   // the final direction is computed at the end, as a check.
 
-  NewtonDir correction(m_, n_);
-  NewtonDir temp(m_, n_);
+  NewtonDir& correction = correction_;
+  NewtonDir& temp = refined_;
+  if (static_cast<Int>(temp.x.size()) != n_ ||
+      static_cast<Int>(temp.y.size()) != m_) {
+    correction = NewtonDir(m_, n_);
+    temp = NewtonDir(m_, n_);
+  }
 
   // compute the residuals of the linear system in it_->ires
   clock.start();
@@ -30,8 +37,7 @@ void Solver::refine(NewtonDir& delta) {
     correction.clear();
     solve6x6(correction, it_->ires);
 
-    temp = delta;
-    temp.add(correction);
+    temp.setSum(delta, correction);
 
     clock.start();
     it_->residuals6x6(temp, false);
@@ -45,7 +51,7 @@ void Solver::refine(NewtonDir& delta) {
 
     // accept the correction if the error decreased
     if (error < old_error) {
-      delta = temp;
+      delta.swap(temp);
     } else {
       error = old_error;
       break;
@@ -102,19 +108,21 @@ double Solver::computeBlockwiseError(const NewtonDir& delta) const {
   // norms of diagonal blocks
   double norm_Rd{}, norm_Rp{}, norm_xl{}, norm_xu{}, norm_zl{}, norm_zu{};
   assert((Int)it_->Rp.size() == n_ && (Int)it_->Rd.size() == m_);
-  for (Int i = 0; i < m_; ++i)
-    norm_Rd = std::max(norm_Rd, std::abs(it_->Rd[i]));
-  for (Int i = 0; i < n_; ++i) {
-    norm_Rp = std::max(norm_Rp, std::abs(it_->Rp[i]));
-    if (model_.hasLb(i)) {
-      norm_xl = std::max(norm_xl, std::abs(it_->xl[i]));
-      norm_zl = std::max(norm_zl, std::abs(it_->zl[i]));
-    }
-    if (model_.hasUb(i)) {
-      norm_xu = std::max(norm_xu, std::abs(it_->xu[i]));
-      norm_zu = std::max(norm_zu, std::abs(it_->zu[i]));
-    }
-  }
+  norm_Rd = infNorm(it_->Rd);
+  norm_Rp = infNorm(it_->Rp);
+  auto normIfBound = [&](const std::vector<double>& v, bool lower) {
+    return maxVector(n_, [&](Int start, Int end) {
+      double norm{};
+      for (Int i = start; i < end; ++i)
+        if (lower ? model_.hasLb(i) : model_.hasUb(i))
+          norm = std::max(norm, std::abs(v[i]));
+      return norm;
+    });
+  };
+  norm_xl = normIfBound(it_->xl, true);
+  norm_zl = normIfBound(it_->zl, true);
+  norm_xu = normIfBound(it_->xu, false);
+  norm_zu = normIfBound(it_->zu, false);
 
   double eta{};
 
@@ -194,79 +202,111 @@ double Solver::computeComponentwiseError(const NewtonDir& delta) const {
 
   assert((Int)it_->Rp.size() == n_ && (Int)it_->Rd.size() == m_);
 
+  // add the contribution of the rows of a block to omega_1 and omega_2
+  auto forBlock =
+      [&](Int size, const std::function<void(Int, Int, double&, double&)>& f) {
+        const Int chunks = size > 0 ? (size - 1) / kVectorChunk + 1 : 0;
+        std::vector<double> w1(chunks), w2(chunks);
+        auto run = [&](Int first, Int last) {
+          for (Int c = first; c < last; ++c)
+            f(c * kVectorChunk, std::min(size, (c + 1) * kVectorChunk), w1[c],
+              w2[c]);
+        };
+        if (parallelVector(size))
+          highs::parallel::for_each(0, chunks, run);
+        else
+          run(0, chunks);
+        for (Int c = 0; c < chunks; ++c) {
+          omega_1 = std::max(omega_1, w1[c]);
+          omega_2 = std::max(omega_2, w2[c]);
+        }
+      };
+
   // First block
-  for (Int i = 0; i < m_; ++i) {
-    updateOmega(
-        tau_const, omega_1, omega_2,
-        // numerator
-        std::abs(it_->ires.r1[i]),
-        // denominators
-        it_->iabs.r1[i], std::abs(it_->res.r1[i]),
-        (model_.oneNormRows(i) + std::abs(it_->Rd[i])) * inf_norm_delta);
-  }
+  forBlock(m_, [&](Int start, Int end, double& omega_1, double& omega_2) {
+    for (Int i = start; i < end; ++i) {
+      updateOmega(
+          tau_const, omega_1, omega_2,
+          // numerator
+          std::abs(it_->ires.r1[i]),
+          // denominators
+          it_->iabs.r1[i], std::abs(it_->res.r1[i]),
+          (model_.oneNormRows(i) + std::abs(it_->Rd[i])) * inf_norm_delta);
+    }
+  });
 
   // Second block
-  for (Int i = 0; i < n_; ++i) {
-    if (model_.hasLb(i)) {
-      updateOmega(tau_const, omega_1, omega_2,
-                  // numerator
-                  std::abs(it_->ires.r2[i]),
-                  // denominators
-                  it_->iabs.r2[i], std::abs(it_->res.r2[i]),
-                  2 * inf_norm_delta);
+  forBlock(n_, [&](Int start, Int end, double& omega_1, double& omega_2) {
+    for (Int i = start; i < end; ++i) {
+      if (model_.hasLb(i)) {
+        updateOmega(tau_const, omega_1, omega_2,
+                    // numerator
+                    std::abs(it_->ires.r2[i]),
+                    // denominators
+                    it_->iabs.r2[i], std::abs(it_->res.r2[i]),
+                    2 * inf_norm_delta);
+      }
     }
-  }
+  });
 
   // Third block
-  for (Int i = 0; i < n_; ++i) {
-    if (model_.hasUb(i)) {
-      updateOmega(tau_const, omega_1, omega_2,
-                  // numerator
-                  std::abs(it_->ires.r3[i]),
-                  // denominators
-                  it_->iabs.r3[i], std::abs(it_->res.r3[i]),
-                  2 * inf_norm_delta);
+  forBlock(n_, [&](Int start, Int end, double& omega_1, double& omega_2) {
+    for (Int i = start; i < end; ++i) {
+      if (model_.hasUb(i)) {
+        updateOmega(tau_const, omega_1, omega_2,
+                    // numerator
+                    std::abs(it_->ires.r3[i]),
+                    // denominators
+                    it_->iabs.r3[i], std::abs(it_->res.r3[i]),
+                    2 * inf_norm_delta);
+      }
     }
-  }
+  });
 
   // Fourth block
-  for (Int i = 0; i < n_; ++i) {
-    double one_norm_row = model_.oneNormCols(i) + 2 + std::abs(it_->Rp[i]);
-    if (model_.qp()) one_norm_row += model_.oneNormQ(i);
+  forBlock(n_, [&](Int start, Int end, double& omega_1, double& omega_2) {
+    for (Int i = start; i < end; ++i) {
+      double one_norm_row = model_.oneNormCols(i) + 2 + std::abs(it_->Rp[i]);
+      if (model_.qp()) one_norm_row += model_.oneNormQ(i);
 
-    updateOmega(tau_const, omega_1, omega_2,
-                // numerator
-                std::abs(it_->ires.r4[i]),
-                // denominators
-                it_->iabs.r4[i], std::abs(it_->res.r4[i]),
-                one_norm_row * inf_norm_delta);
-  }
+      updateOmega(tau_const, omega_1, omega_2,
+                  // numerator
+                  std::abs(it_->ires.r4[i]),
+                  // denominators
+                  it_->iabs.r4[i], std::abs(it_->res.r4[i]),
+                  one_norm_row * inf_norm_delta);
+    }
+  });
 
   // Fifth block
-  for (Int i = 0; i < n_; ++i) {
-    if (model_.hasLb(i)) {
-      updateOmega(
-          tau_const, omega_1, omega_2,
-          // numerator
-          std::abs(it_->ires.r5[i]),
-          // denominators
-          it_->iabs.r5[i], std::abs(it_->res.r5[i]),
-          (std::abs(it_->zl[i]) + std::abs(it_->xl[i])) * inf_norm_delta);
+  forBlock(n_, [&](Int start, Int end, double& omega_1, double& omega_2) {
+    for (Int i = start; i < end; ++i) {
+      if (model_.hasLb(i)) {
+        updateOmega(
+            tau_const, omega_1, omega_2,
+            // numerator
+            std::abs(it_->ires.r5[i]),
+            // denominators
+            it_->iabs.r5[i], std::abs(it_->res.r5[i]),
+            (std::abs(it_->zl[i]) + std::abs(it_->xl[i])) * inf_norm_delta);
+      }
     }
-  }
+  });
 
   // Sixth block
-  for (Int i = 0; i < n_; ++i) {
-    if (model_.hasUb(i)) {
-      updateOmega(
-          tau_const, omega_1, omega_2,
-          // numerator
-          std::abs(it_->ires.r6[i]),
-          // denominators
-          it_->iabs.r6[i], std::abs(it_->res.r6[i]),
-          (std::abs(it_->zu[i]) + std::abs(it_->xu[i])) * inf_norm_delta);
+  forBlock(n_, [&](Int start, Int end, double& omega_1, double& omega_2) {
+    for (Int i = start; i < end; ++i) {
+      if (model_.hasUb(i)) {
+        updateOmega(
+            tau_const, omega_1, omega_2,
+            // numerator
+            std::abs(it_->ires.r6[i]),
+            // denominators
+            it_->iabs.r6[i], std::abs(it_->res.r6[i]),
+            (std::abs(it_->zu[i]) + std::abs(it_->xu[i])) * inf_norm_delta);
+      }
     }
-  }
+  });
 
   return omega_1 + omega_2;
 }

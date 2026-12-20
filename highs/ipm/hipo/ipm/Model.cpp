@@ -6,9 +6,9 @@
 #include "Parameters.h"
 #include "Status.h"
 #include "ipm/IpxWrapper.h"
-#include "ipm/hipo/auxiliary/VectorOperations.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
 #include "ipm/hipo/auxiliary/Logger.h"
+#include "ipm/hipo/auxiliary/VectorOperations.h"
 #include "model/HighsHessianUtils.h"
 
 namespace hipo {
@@ -18,12 +18,14 @@ Int64 Model::heldBytes() const {
          vectorBytes(c_) + vectorBytes(b_) + vectorBytes(lower_) +
          vectorBytes(upper_) + vectorBytes(A_.start_) + vectorBytes(A_.p_end_) +
          vectorBytes(A_.index_) + vectorBytes(A_.value_) +
-         vectorBytes(Q_.start_) + vectorBytes(Q_.index_) +
-         vectorBytes(Q_.value_) + vectorBytes(constraints_) +
-         vectorBytes(colscale_) + vectorBytes(rowscale_) +
-         vectorBytes(one_norm_rows_) + vectorBytes(one_norm_cols_) +
-         vectorBytes(one_norm_Q_) + vectorBytes(free_variables_) +
-         vectorBytes(best_lower_) + vectorBytes(best_upper_);
+         vectorBytes(A_rowwise_.start_) + vectorBytes(A_rowwise_.index_) +
+         vectorBytes(A_rowwise_.value_) + vectorBytes(Q_.start_) +
+         vectorBytes(Q_.index_) + vectorBytes(Q_.value_) +
+         vectorBytes(constraints_) + vectorBytes(colscale_) +
+         vectorBytes(rowscale_) + vectorBytes(one_norm_rows_) +
+         vectorBytes(one_norm_cols_) + vectorBytes(one_norm_Q_) +
+         vectorBytes(free_variables_) + vectorBytes(best_lower_) +
+         vectorBytes(best_upper_);
 }
 
 Int Model::init(const HighsLp& lp, const HighsHessian& Q) {
@@ -54,6 +56,10 @@ Int Model::init(const HighsLp& lp, const HighsHessian& Q) {
 
   // double transpose to sort indices of each column
   A_.ensureRowwise();
+  if (parallelVector(m_) && parallelVector(n_))
+    A_rowwise_ = A_;
+  else
+    A_rowwise_.clear();
   A_.ensureColwise();
 
   if (checkData()) return kErrorModel;

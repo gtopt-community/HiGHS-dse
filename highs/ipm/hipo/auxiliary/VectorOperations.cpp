@@ -7,27 +7,27 @@ namespace hipo {
 
 void vectorAdd(std::vector<double>& v1, double alpha,
                const std::vector<double>& v2, double beta) {
-  for (Int i = 0; i < static_cast<Int>(v1.size()); ++i) {
-    v1[i] = alpha * v1[i] + beta * v2[i];
-  }
+  forVector(static_cast<Int>(v1.size()), [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) v1[i] = alpha * v1[i] + beta * v2[i];
+  });
 }
 
 void vectorAdd(std::vector<double>& v1, const double alpha) {
-  for (Int i = 0; i < static_cast<Int>(v1.size()); ++i) {
-    v1[i] += alpha;
-  }
+  forVector(static_cast<Int>(v1.size()), [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) v1[i] += alpha;
+  });
 }
 
 void vectorDivide(std::vector<double>& v1, const std::vector<double>& v2) {
-  for (Int i = 0; i < static_cast<Int>(v1.size()); ++i) {
-    v1[i] /= v2[i];
-  }
+  forVector(static_cast<Int>(v1.size()), [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) v1[i] /= v2[i];
+  });
 }
 
 void vectorScale(std::vector<double>& v1, double alpha) {
-  for (Int i = 0; i < static_cast<Int>(v1.size()); ++i) {
-    v1[i] *= alpha;
-  }
+  forVector(static_cast<Int>(v1.size()), [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) v1[i] *= alpha;
+  });
 }
 
 double dotProd(const std::vector<double>& v1, const std::vector<double>& v2) {
@@ -47,11 +47,11 @@ double norm2(const std::vector<double>& x) {
 }
 
 double infNorm(const std::vector<double>& x) {
-  double norm{};
-  for (Int i = 0; i < static_cast<Int>(x.size()); ++i) {
-    norm = std::max(norm, std::fabs(x[i]));
-  }
-  return norm;
+  return maxVector(static_cast<Int>(x.size()), [&](Int start, Int end) {
+    double norm{};
+    for (Int i = start; i < end; ++i) norm = std::max(norm, std::fabs(x[i]));
+    return norm;
+  });
 }
 
 bool isNanVector(const std::vector<double>& x) {

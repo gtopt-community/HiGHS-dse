@@ -24,6 +24,9 @@ struct NewtonDir {
   NewtonDir(Int m, Int n);
   void clear();
   void add(const NewtonDir& d);
+  // *this = a + b
+  void setSum(const NewtonDir& a, const NewtonDir& b);
+  void swap(NewtonDir& d);
 };
 
 struct Residuals {

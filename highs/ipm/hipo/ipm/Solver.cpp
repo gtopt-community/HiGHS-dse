@@ -615,24 +615,28 @@ void Solver::recoverDirection(NewtonDir& delta, const Residuals& rhs) {
   const std::vector<double>& res5 = rhs.r5;
   const std::vector<double>& res6 = rhs.r6;
 
-  for (Int i = 0; i < n_; ++i) {
-    if (model_.hasLb(i)) {
-      delta.xl[i] = delta.x[i] - res2[i];
-      delta.zl[i] = (res5[i] - zl[i] * delta.xl[i]) / xl[i];
-    } else {
-      delta.xl[i] = 0.0;
-      delta.zl[i] = 0.0;
+  forVector(n_, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      if (model_.hasLb(i)) {
+        delta.xl[i] = delta.x[i] - res2[i];
+        delta.zl[i] = (res5[i] - zl[i] * delta.xl[i]) / xl[i];
+      } else {
+        delta.xl[i] = 0.0;
+        delta.zl[i] = 0.0;
+      }
     }
-  }
-  for (Int i = 0; i < n_; ++i) {
-    if (model_.hasUb(i)) {
-      delta.xu[i] = res3[i] - delta.x[i];
-      delta.zu[i] = (res6[i] - zu[i] * delta.xu[i]) / xu[i];
-    } else {
-      delta.xu[i] = 0.0;
-      delta.zu[i] = 0.0;
+  });
+  forVector(n_, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      if (model_.hasUb(i)) {
+        delta.xu[i] = res3[i] - delta.x[i];
+        delta.zu[i] = (res6[i] - zu[i] * delta.xu[i]) / xu[i];
+      } else {
+        delta.xu[i] = 0.0;
+        delta.zu[i] = 0.0;
+      }
     }
-  }
+  });
 
   info_.times[kRecoverTime] += clock.stop();
 }
@@ -738,20 +742,48 @@ double Solver::stepToBoundary(const std::vector<double>& x,
 
   const double damp = 1.0 - 1e3 * std::numeric_limits<double>::epsilon();
 
-  double alpha = 1.0;
-  Int bl = -1;
-
-  for (Int i = 0; i < n_; ++i) {
-    if ((lo && model_.hasLb(i)) || (!lo && model_.hasUb(i))) {
-      double c = (cor ? (*cor)[i] * weight : 0.0);
-      if (x[i] + alpha * (dx[i] + c) < 0.0) {
-        alpha = -(x[i] * damp) / (dx[i] + c);
-        bl = i;
+  // Each chunk computes its own step; the smallest one is returned, with ties
+  // broken by the index. Chunks are used also in serial, so that the result
+  // does not depend on the number of threads.
+  struct Step {
+    double alpha = 1.0;
+    Int block = -1;
+  };
+  auto chunkStep = [&](Int start, Int end) {
+    Step step;
+    for (Int i = start; i < end; ++i) {
+      if ((lo && model_.hasLb(i)) || (!lo && model_.hasUb(i))) {
+        const double c = (cor ? (*cor)[i] * weight : 0.0);
+        if (x[i] + step.alpha * (dx[i] + c) < 0.0) {
+          step.alpha = -(x[i] * damp) / (dx[i] + c);
+          step.block = i;
+        }
       }
     }
+    return step;
+  };
+
+  Step best;
+  if (n_ < kVectorParallelMin) {
+    best = chunkStep(0, n_);
+  } else {
+    const Int chunks = (n_ - 1) / kVectorChunk + 1;
+    std::vector<Step> steps(chunks);
+    auto run = [&](Int first, Int last) {
+      for (Int c = first; c < last; ++c)
+        steps[c] =
+            chunkStep(c * kVectorChunk, std::min(n_, (c + 1) * kVectorChunk));
+    };
+    if (parallelVector(n_))
+      highs::parallel::for_each(0, chunks, run);
+    else
+      run(0, chunks);
+    for (const Step& step : steps)
+      if (step.block >= 0 && (best.block < 0 || step.alpha < best.alpha))
+        best = step;
   }
-  if (block) *block = bl;
-  return alpha;
+  if (block) *block = best.block;
+  return best.alpha;
 }
 
 void Solver::stepsToBoundary(double& alpha_primal, double& alpha_dual,

@@ -4,8 +4,8 @@
 
 #include "Parameters.h"
 #include "ipm/IpxWrapper.h"
-#include "ipm/hipo/auxiliary/VectorOperations.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
+#include "ipm/hipo/auxiliary/VectorOperations.h"
 #include "ipm/hipo/factorhighs/FactorHighsSettings.h"
 #include "model/HighsHessianUtils.h"
 
@@ -32,12 +32,34 @@ NewtonDir::NewtonDir(Int m, Int n)
     : x(n, 0.0), y(m, 0.0), xl(n, 0.0), xu(n, 0.0), zl(n, 0.0), zu(n, 0.0) {}
 
 void NewtonDir::clear() {
-  std::fill(x.begin(), x.end(), 0.0);
-  std::fill(y.begin(), y.end(), 0.0);
-  std::fill(xl.begin(), xl.end(), 0.0);
-  std::fill(xu.begin(), xu.end(), 0.0);
-  std::fill(zl.begin(), zl.end(), 0.0);
-  std::fill(zu.begin(), zu.end(), 0.0);
+  for (std::vector<double>* v : {&x, &y, &xl, &xu, &zl, &zu})
+    forVector(static_cast<Int>(v->size()), [&](Int start, Int end) {
+      std::fill(v->begin() + start, v->begin() + end, 0.0);
+    });
+}
+
+void NewtonDir::setSum(const NewtonDir& a, const NewtonDir& b) {
+  auto sum = [](std::vector<double>& v, const std::vector<double>& va,
+                const std::vector<double>& vb) {
+    forVector(static_cast<Int>(v.size()), [&](Int start, Int end) {
+      for (Int i = start; i < end; ++i) v[i] = va[i] + vb[i];
+    });
+  };
+  sum(x, a.x, b.x);
+  sum(y, a.y, b.y);
+  sum(xl, a.xl, b.xl);
+  sum(xu, a.xu, b.xu);
+  sum(zl, a.zl, b.zl);
+  sum(zu, a.zu, b.zu);
+}
+
+void NewtonDir::swap(NewtonDir& d) {
+  x.swap(d.x);
+  y.swap(d.y);
+  xl.swap(d.xl);
+  xu.swap(d.xu);
+  zl.swap(d.zl);
+  zu.swap(d.zu);
 }
 
 void NewtonDir::add(const NewtonDir& d) {
@@ -287,11 +309,14 @@ void Iterate::residual56(double sigma) {
 }
 
 std::vector<double> Iterate::residual7(const Residuals& r) const {
-  std::vector<double> res7(r.r4);
-  for (Int i = 0; i < model.n(); ++i) {
-    if (model.hasLb(i)) res7[i] -= ((r.r5[i] + zl[i] * r.r2[i]) / xl[i]);
-    if (model.hasUb(i)) res7[i] += ((r.r6[i] - zu[i] * r.r3[i]) / xu[i]);
-  }
+  std::vector<double> res7(model.n());
+  forVector(model.n(), [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      res7[i] = r.r4[i];
+      if (model.hasLb(i)) res7[i] -= ((r.r5[i] + zl[i] * r.r2[i]) / xl[i]);
+      if (model.hasUb(i)) res7[i] += ((r.r6[i] - zu[i] * r.r3[i]) / xu[i]);
+    }
+  });
   return res7;
 }
 std::vector<double> Iterate::residual8(const Residuals& r,
@@ -555,53 +580,88 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
   const HighsSparseMatrix& A = model.A();
   assert(A.isColwise());
 
-  for (Int i = 0; i < m; ++i) ires.r1[i] = res.r1[i] - Rd[i] * dy[i];
-
-  if (compute_abs) {
-    for (Int i = 0; i < m; ++i) iabs.r1[i] = std::abs(Rd[i]) * std::abs(dy[i]);
-
-    for (Int col = 0; col < n; ++col) {
-      const double dx_col = dx[col];
-      const double abs_dx_col = std::abs(dx_col);
-      double prod = 0.0;
-      double abs_prod = 0.0;
-      for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el) {
-        const Int row = A.index_[el];
-        const double val = A.value_[el];
-        const double abs_val = std::abs(val);
-        ires.r1[row] -= val * dx_col;
-        iabs.r1[row] += abs_val * abs_dx_col;
-        prod += val * dy[row];
-        abs_prod += abs_val * std::abs(dy[row]);
+  if (model.hasARowwise() && parallelVector(m) && parallelVector(n)) {
+    // Each entry is computed by one task, in the order of the loops below, so
+    // the result is the same.
+    const HighsSparseMatrix& AR = model.ARowwise();
+    forVector(m, [&](Int start, Int end) {
+      for (Int row = start; row < end; ++row) {
+        double sum = res.r1[row] - Rd[row] * dy[row];
+        for (Int el = AR.start_[row]; el < AR.start_[row + 1]; ++el)
+          sum -= AR.value_[el] * dx[AR.index_[el]];
+        ires.r1[row] = sum;
+        if (!compute_abs) continue;
+        double abs_sum = std::abs(Rd[row]) * std::abs(dy[row]);
+        for (Int el = AR.start_[row]; el < AR.start_[row + 1]; ++el)
+          abs_sum += std::abs(AR.value_[el]) * std::abs(dx[AR.index_[el]]);
+        iabs.r1[row] = abs_sum;
       }
-      ires.r4[col] = res.r4[col] - prod;
-      iabs.r4[col] = abs_prod;
-    }
+    });
+    forVector(n, [&](Int start, Int end) {
+      for (Int col = start; col < end; ++col) {
+        double prod = 0.0;
+        for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el)
+          prod += A.value_[el] * dy[A.index_[el]];
+        ires.r4[col] = res.r4[col] - prod;
+        if (!compute_abs) continue;
+        double abs_prod = 0.0;
+        for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el)
+          abs_prod += std::abs(A.value_[el]) * std::abs(dy[A.index_[el]]);
+        iabs.r4[col] = abs_prod;
+      }
+    });
   } else {
-    for (Int col = 0; col < n; ++col) {
-      const double dx_col = dx[col];
-      double prod = 0.0;
-      for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el) {
-        const Int row = A.index_[el];
-        const double val = A.value_[el];
-        ires.r1[row] -= val * dx_col;
-        prod += val * dy[row];
-      }
-      ires.r4[col] = res.r4[col] - prod;
-    }
-  }
-
-  for (Int i = 0; i < n; ++i) {
-    if (model.hasLb(i)) ires.r4[i] -= dzl[i];
-    if (model.hasUb(i)) ires.r4[i] += dzu[i];
-    ires.r4[i] += Rp[i] * dx[i];
+    for (Int i = 0; i < m; ++i) ires.r1[i] = res.r1[i] - Rd[i] * dy[i];
 
     if (compute_abs) {
-      if (model.hasLb(i)) iabs.r4[i] += std::abs(dzl[i]);
-      if (model.hasUb(i)) iabs.r4[i] += std::abs(dzu[i]);
-      iabs.r4[i] += std::abs(Rp[i]) * std::abs(dx[i]);
+      for (Int i = 0; i < m; ++i)
+        iabs.r1[i] = std::abs(Rd[i]) * std::abs(dy[i]);
+
+      for (Int col = 0; col < n; ++col) {
+        const double dx_col = dx[col];
+        const double abs_dx_col = std::abs(dx_col);
+        double prod = 0.0;
+        double abs_prod = 0.0;
+        for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el) {
+          const Int row = A.index_[el];
+          const double val = A.value_[el];
+          const double abs_val = std::abs(val);
+          ires.r1[row] -= val * dx_col;
+          iabs.r1[row] += abs_val * abs_dx_col;
+          prod += val * dy[row];
+          abs_prod += abs_val * std::abs(dy[row]);
+        }
+        ires.r4[col] = res.r4[col] - prod;
+        iabs.r4[col] = abs_prod;
+      }
+    } else {
+      for (Int col = 0; col < n; ++col) {
+        const double dx_col = dx[col];
+        double prod = 0.0;
+        for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el) {
+          const Int row = A.index_[el];
+          const double val = A.value_[el];
+          ires.r1[row] -= val * dx_col;
+          prod += val * dy[row];
+        }
+        ires.r4[col] = res.r4[col] - prod;
+      }
     }
   }
+
+  forVector(n, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      if (model.hasLb(i)) ires.r4[i] -= dzl[i];
+      if (model.hasUb(i)) ires.r4[i] += dzu[i];
+      ires.r4[i] += Rp[i] * dx[i];
+
+      if (compute_abs) {
+        if (model.hasLb(i)) iabs.r4[i] += std::abs(dzl[i]);
+        if (model.hasUb(i)) iabs.r4[i] += std::abs(dzu[i]);
+        iabs.r4[i] += std::abs(Rp[i]) * std::abs(dx[i]);
+      }
+    }
+  });
 
   if (model.qp()) {
     // Q is stored as lower triangle
@@ -635,55 +695,63 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
 
   // ires2 = res2 - dx + dxl
   // iabs2 = |dx| + |dxl|
-  for (Int i = 0; i < n; ++i) {
-    if (model.hasLb(i)) {
-      ires.r2[i] = res.r2[i] - dx[i] + dxl[i];
-      if (compute_abs) iabs.r2[i] = std::abs(dx[i]) + std::abs(dxl[i]);
-    } else {
-      ires.r2[i] = 0.0;
-      if (compute_abs) iabs.r2[i] = 0.0;
+  forVector(n, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      if (model.hasLb(i)) {
+        ires.r2[i] = res.r2[i] - dx[i] + dxl[i];
+        if (compute_abs) iabs.r2[i] = std::abs(dx[i]) + std::abs(dxl[i]);
+      } else {
+        ires.r2[i] = 0.0;
+        if (compute_abs) iabs.r2[i] = 0.0;
+      }
     }
-  }
+  });
 
   // ires3 = res3 - dx - dxu
   // iabs3 = |dx| + |dxu|
-  for (Int i = 0; i < n; ++i) {
-    if (model.hasUb(i)) {
-      ires.r3[i] = res.r3[i] - dx[i] - dxu[i];
-      if (compute_abs) iabs.r3[i] = std::abs(dx[i]) + std::abs(dxu[i]);
-    } else {
-      ires.r3[i] = 0.0;
-      if (compute_abs) iabs.r3[i] = 0.0;
+  forVector(n, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      if (model.hasUb(i)) {
+        ires.r3[i] = res.r3[i] - dx[i] - dxu[i];
+        if (compute_abs) iabs.r3[i] = std::abs(dx[i]) + std::abs(dxu[i]);
+      } else {
+        ires.r3[i] = 0.0;
+        if (compute_abs) iabs.r3[i] = 0.0;
+      }
     }
-  }
+  });
 
   // ires5 = res5 - zl * dxl - xl * dzl
   // iabs5 = |zl| * |dxl| + |xl| * |dzl|
-  for (Int i = 0; i < n; ++i) {
-    if (model.hasLb(i)) {
-      ires.r5[i] = res.r5[i] - zl[i] * dxl[i] - xl[i] * dzl[i];
-      if (compute_abs)
-        iabs.r5[i] = std::abs(zl[i]) * std::abs(dxl[i]) +
-                     std::abs(xl[i]) * std::abs(dzl[i]);
-    } else {
-      ires.r5[i] = 0.0;
-      if (compute_abs) iabs.r5[i] = 0.0;
+  forVector(n, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      if (model.hasLb(i)) {
+        ires.r5[i] = res.r5[i] - zl[i] * dxl[i] - xl[i] * dzl[i];
+        if (compute_abs)
+          iabs.r5[i] = std::abs(zl[i]) * std::abs(dxl[i]) +
+                       std::abs(xl[i]) * std::abs(dzl[i]);
+      } else {
+        ires.r5[i] = 0.0;
+        if (compute_abs) iabs.r5[i] = 0.0;
+      }
     }
-  }
+  });
 
   // ires6 = res6 - zu * dxu - xu * dzu
   // iabs6 = |zu| * |dxu| + |xu| * |dzu|
-  for (Int i = 0; i < n; ++i) {
-    if (model.hasUb(i)) {
-      ires.r6[i] = res.r6[i] - zu[i] * dxu[i] - xu[i] * dzu[i];
-      if (compute_abs)
-        iabs.r6[i] = std::abs(zu[i]) * std::abs(dxu[i]) +
-                     std::abs(xu[i]) * std::abs(dzu[i]);
-    } else {
-      ires.r6[i] = 0.0;
-      if (compute_abs) iabs.r6[i] = 0.0;
+  forVector(n, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      if (model.hasUb(i)) {
+        ires.r6[i] = res.r6[i] - zu[i] * dxu[i] - xu[i] * dzu[i];
+        if (compute_abs)
+          iabs.r6[i] = std::abs(zu[i]) * std::abs(dxu[i]) +
+                       std::abs(xu[i]) * std::abs(dzu[i]);
+      } else {
+        ires.r6[i] = 0.0;
+        if (compute_abs) iabs.r6[i] = 0.0;
+      }
     }
-  }
+  });
 }
 
 void Iterate::assertConsistency(Int n, Int m) const {

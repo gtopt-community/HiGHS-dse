@@ -82,7 +82,11 @@ Int Numeric::solve(double* x) const {
 
   // permute rhs
   HIPO_TIME_BEGIN(*data_, kTimeSolvePermute);
-  for (Int i = 0; i < n; ++i) y[iperm[i]] = x[i];
+  // y is owned by this thread: the tasks use its pointer
+  double* y_ptr = y.data();
+  forVector(n, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) y_ptr[iperm[i]] = x[i];
+  });
   HIPO_TIME_END(*data_);
 
   SH_->forwardSolve(y.data());
@@ -91,7 +95,9 @@ Int Numeric::solve(double* x) const {
 
   // unpermute solution
   HIPO_TIME_BEGIN(*data_, kTimeSolvePermute);
-  for (Int i = 0; i < n; ++i) x[i] = y[iperm[i]];
+  forVector(n, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) x[i] = y_ptr[iperm[i]];
+  });
   HIPO_TIME_END(*data_);
 
   HIPO_CLOCK_STOP(1, *data_, kTimeSolveWall);
