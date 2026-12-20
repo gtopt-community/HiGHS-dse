@@ -264,6 +264,7 @@ TEST_CASE("issue-3718", "[highs_hipo]") {
   // tolerance was slightly violated.
 
   Highs highs;
+  highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
   highs.setOptionValue("solve_relaxation", true);
   highs.setOptionValue("run_crossover", kHighsOffString);
   runHipoTest(highs, "3015.mps", -1.407998e+06);
@@ -275,6 +276,7 @@ TEST_CASE("issue-3736", "[highs_hipo]") {
   // HiPO was stopping with a nan when using the uplooking factorisation.
 
   Highs highs;
+  highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
   highs.setOptionValue("run_crossover", kHighsOffString);
   highs.setOptionValue(kHipoFactorString, kHipoFactorUplooking);
   runHipoTest(highs, "3736.mps", 8, HighsModelStatus::kOptimal,
@@ -286,6 +288,7 @@ TEST_CASE("issue-3746", "[highs_hipo]") {
   // HiPO was reporting infeasible for these models
 
   Highs highs;
+  highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
   runHipoTest(highs, "3746-small.mps", 0, HighsModelStatus::kOptimal,
               kHighsOffString);
   runHipoTest(highs, "3746.mps", 0, HighsModelStatus::kOptimal,
@@ -298,6 +301,7 @@ TEST_CASE("issue-3747", "[highs_hipo]") {
   // unknown.
 
   Highs highs;
+  highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
   runHipoTest(highs, "3747.mps", 1.05e11);
   highs.resetThreadScheduler(true);
 }
@@ -307,6 +311,7 @@ TEST_CASE("issue-3864", "[highs_hipo]") {
   // HiPO ended Unknown.
 
   Highs highs;
+  highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
   highs.setOptionValue("run_crossover", kHighsOffString);
   runHipoTest(highs, "3864.mps", -2.7527395840e+09);
   highs.resetThreadScheduler(true);
@@ -535,7 +540,7 @@ TEST_CASE("test-hipo-engine", "[highs_hipo]") {
           HighsStatus::kError);
   std::string engine;
   highs.getOptionValue("hipo_engine", engine);
-  REQUIRE(engine == kHipoEngineAdaptive);
+  REQUIRE(engine == kHipoEngineV1);
 
   for (const std::string& value : {kHipoEngineV1, kHipoEngineAdaptive}) {
     REQUIRE(highs.setOptionValue("hipo_engine", value) == HighsStatus::kOk);

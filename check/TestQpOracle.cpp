@@ -461,8 +461,6 @@ TEST_CASE("hessian-oracle-primal1", "[qp-oracle]") {
                         &square_hessian) == HighsStatus::kOk);
   double optimal_obective_value = kHighsInf;
   std::vector<double> solution;
-  // Solutions are compared by entry, so HiPO needs a tight tolerance
-  h.setOptionValue("ipm_optimality_tolerance", 1e-11);
   for (auto& solver : solvers) {
     h.setOptionValue("solver", solver);
     h.run();

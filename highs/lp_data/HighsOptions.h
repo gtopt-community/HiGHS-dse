@@ -1687,11 +1687,11 @@ class HighsOptions : public HighsOptionsStruct {
 
     record_string = new OptionRecordString(
         kHipoEngineString,
-        "HiPO engine: \"adaptive\" (regularisation adapted to the accuracy "
-        "of the Newton system and to nearly free columns, as HiGHS after "
-        "1.16.1) or \"v1\" (that of HiGHS 1.16.1, with fixed "
-        "regularisation)",
-        advanced, &hipo_engine, kHipoEngineAdaptive);
+        "HiPO engine: \"v1\" (that of HiGHS 1.16.1, with fixed "
+        "regularisation) or \"adaptive\" (regularisation adapted to the "
+        "accuracy of the Newton system and to nearly free columns, as HiGHS "
+        "after 1.16.1)",
+        advanced, &hipo_engine, kHipoEngineV1);
     records.push_back(record_string);
 
     record_bool = new OptionRecordBool(
