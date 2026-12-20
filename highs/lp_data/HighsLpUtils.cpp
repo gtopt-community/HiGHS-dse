@@ -1620,6 +1620,9 @@ HighsStatus changeLpIntegrality(HighsLp& lp,
   const vector<HighsInt>& col_set = index_collection.set_;
   const vector<HighsInt>& col_mask = index_collection.mask_;
 
+  // Whether assignNewIntegrality set any column non-continuous: the LP is
+  // then a MIP, so the O(num_col) isMip() scan below is not needed
+  bool assigned_non_continuous = false;
   auto passThroughNewIntegrality = [&](const bool find_non_continuous) {
     HighsInt lp_col;
     HighsInt usr_col = -1;
@@ -1640,6 +1643,8 @@ HighsStatus changeLpIntegrality(HighsLp& lp,
         if (new_integrality[usr_col] != HighsVarType::kContinuous) return true;
       } else {
         lp.integrality_[col] = new_integrality[usr_col];
+        if (new_integrality[usr_col] != HighsVarType::kContinuous)
+          assigned_non_continuous = true;
       }
     }
     return false;
@@ -1663,8 +1668,11 @@ HighsStatus changeLpIntegrality(HighsLp& lp,
   assignNewIntegrality();
 
   // If integrality_ now contains only HighsVarType::kContinuous then
-  // clear it
-  if (!lp.isMip()) lp.integrality_.clear();
+  // clear it. When a column was just set non-continuous the LP is a MIP:
+  // skip the isMip() scan, otherwise n calls setting single columns to
+  // HighsVarType::kInteger (after the first integer column at position
+  // p) cost O(n p)
+  if (!assigned_non_continuous && !lp.isMip()) lp.integrality_.clear();
   return return_status;
 }
 
