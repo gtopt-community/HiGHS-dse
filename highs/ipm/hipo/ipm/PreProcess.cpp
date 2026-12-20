@@ -110,6 +110,15 @@ void PreprocessEmptyRows::undo(PreprocessorPoint& point, const Model& model,
   point.assertConsistency(n_pre, m_pre);
 }
 
+void PreprocessEmptyRows::applyPoint(std::vector<double>& x,
+                                     std::vector<double>& y) const {
+  if (empty_rows == 0) return;
+  Int pos = 0;
+  for (Int i = 0; i < m_pre; ++i)
+    if (rows_shift[i] != -1) y[pos++] = y[i];
+  y.resize(m_post);
+}
+
 void PreprocessEmptyRows::print(std::stringstream& stream) const {
   if (empty_rows > 0) stream << "Removed " << empty_rows << " empty rows\n";
 }
@@ -285,6 +294,15 @@ void PreprocessFixedVars::undo(PreprocessorPoint& point, const Model& model,
   point.assertConsistency(n_pre, m_pre);
 }
 
+void PreprocessFixedVars::applyPoint(std::vector<double>& x,
+                                     std::vector<double>& y) const {
+  if (fixed_vars == 0) return;
+  Int pos = 0;
+  for (Int j = 0; j < n_pre; ++j)
+    if (!std::isfinite(fixed_at[j])) x[pos++] = x[j];
+  x.resize(n_post);
+}
+
 void PreprocessFixedVars::print(std::stringstream& stream) const {
   if (fixed_vars > 0)
     stream << "Removed " << fixed_vars << " fixed variables\n";
@@ -414,6 +432,7 @@ void PreprocessScaling::apply(Model& model) {
   }
 
   scaled = true;
+  model_scaled = &model;
 
   // *********************************************************************
   // Adjust scaling
@@ -506,6 +525,13 @@ void PreprocessScaling::undo(PreprocessorPoint& point, const Model& model,
   point.assertConsistency(n_pre, m_pre);
 }
 
+void PreprocessScaling::applyPoint(std::vector<double>& x,
+                                   std::vector<double>& y) const {
+  if (!scaled) return;
+  for (Int j = 0; j < n_post; ++j) x[j] /= model_scaled->colScale(j);
+  for (Int i = 0; i < m_post; ++i) y[i] /= model_scaled->rowScale(i);
+}
+
 void PreprocessScaling::print(std::stringstream& stream) const {}
 
 void PreprocessFormulation::apply(Model& model) {
@@ -521,6 +547,8 @@ void PreprocessFormulation::apply(Model& model) {
 
   n_pre = n;
   m_pre = m;
+
+  model_slacks = &model;
 
   Int Annz = A.numNz();
 
@@ -629,6 +657,19 @@ void PreprocessFormulation::undo(PreprocessorPoint& point, const Model& model,
   point.assertConsistency(n_pre, m_pre);
 }
 
+void PreprocessFormulation::applyPoint(std::vector<double>& x,
+                                       std::vector<double>& y) const {
+  // each slack takes the value that satisfies its row
+  std::vector<double> row_slack(model_slacks->b());
+  const HighsSparseMatrix& A = model_slacks->A();
+  for (Int j = 0; j < n_pre; ++j)
+    for (Int el = A.start_[j]; el < A.start_[j + 1]; ++el)
+      row_slack[A.index_[el]] -= A.value_[el] * x[j];
+  x.reserve(n_post);
+  for (Int i = 0; i < m_pre; ++i)
+    if (model_slacks->constraint(i) != '=') x.push_back(row_slack[i]);
+}
+
 void PreprocessFormulation::print(std::stringstream& stream) const {
   stream << "Added " << n_post - n_pre << " slacks\n";
 }
@@ -678,6 +719,13 @@ void Preprocessor::undo(PreprocessorPoint& point, const Model& model,
                         const Iterate& it) const {
   for (auto iterator = stack.rbegin(); iterator != stack.rend(); ++iterator) {
     (*iterator)->undo(point, model, it);
+  }
+}
+
+void Preprocessor::applyPoint(std::vector<double>& x,
+                              std::vector<double>& y) const {
+  for (auto iterator = stack.begin(); iterator != stack.end(); ++iterator) {
+    (*iterator)->applyPoint(x, y);
   }
 }
 

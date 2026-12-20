@@ -74,6 +74,15 @@ static HighsStatus solveHipoWithEngine(
   // then a basis and primal+dual solution are obtained.
   //
   //
+  // Starting point for the IPM, taken before the solution is invalidated
+  std::vector<double> start_x, start_y;
+  if (options.hipo_warm_start && Q.empty() && highs_solution.value_valid &&
+      highs_solution.dual_valid &&
+      highs_solution.col_value.size() == static_cast<size_t>(lp.num_col_) &&
+      highs_solution.row_dual.size() == static_cast<size_t>(lp.num_row_)) {
+    start_x = highs_solution.col_value;
+    start_y = highs_solution.row_dual;
+  }
   // Indicate that there is no valid primal solution, dual solution or basis
   highs_basis.valid = false;
   highs_solution.value_valid = false;
@@ -111,6 +120,8 @@ static HighsStatus solveHipoWithEngine(
     model_status = HighsModelStatus::kSolveError;
     return HighsStatus::kError;
   }
+
+  if (!start_x.empty()) hipo.setStart(start_x, start_y);
 
   // This information about the problem loaded into HiPO is needed for later
   HighsInt num_row, num_col;

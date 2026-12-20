@@ -11,6 +11,10 @@ const double kIpmTolDefault = 1e-8;
 const Int kMaxBadIter = 5;
 const double kDivergeTol = 1e3;
 
+// parameters for warm start
+const Int kWarmStartTrialIter = 3;
+const double kWarmStartMinStep = 1e-2;
+
 // parameters for correctors
 const double kGammaCorrector = 0.1;
 const double kSigmaAffine = 0.01;

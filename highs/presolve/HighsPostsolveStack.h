@@ -956,6 +956,62 @@ class HighsPostsolveStack {
     return true;
   }
 
+  // Map a primal-dual point of the original LP to the presolved LP, so that it
+  // can be used as a starting point. Reductions that transfer the dual of a row
+  // to another row are applied; the other ones leave the duals of the remaining
+  // rows unchanged. Fourier-Motzkin reductions are not considered.
+  void getReducedSolutionEstimate(std::vector<double>& col_value,
+                                  std::vector<double>& row_dual) {
+    if (static_cast<HighsInt>(col_value.size()) != origNumCol ||
+        static_cast<HighsInt>(row_dual.size()) != origNumRow)
+      return;
+    col_value = getReducedPrimalSolution(col_value);
+
+    std::vector<double> dual = row_dual;
+    for (HighsInt row : origRowIndex)
+      if (row >= static_cast<HighsInt>(dual.size())) dual.resize(row + 1, 0.0);
+    const HighsInt num_dual = static_cast<HighsInt>(dual.size());
+    std::vector<Nonzero> eq_row, target_rows;
+    for (const std::pair<ReductionType, size_t>& reduction : reductions) {
+      reductionValues.setPosition(reduction.second);
+      switch (reduction.first) {
+        case ReductionType::kEqualityRowAddition: {
+          EqualityRowAddition addition;
+          reductionValues.pop(eq_row);
+          reductionValues.pop(addition);
+          if (addition.row < num_dual && addition.addedEqRow < num_dual)
+            dual[addition.addedEqRow] -=
+                addition.eqRowScale * dual[addition.row];
+          break;
+        }
+        case ReductionType::kEqualityRowAdditions: {
+          EqualityRowAdditions additions;
+          reductionValues.pop(target_rows);
+          reductionValues.pop(eq_row);
+          reductionValues.pop(additions);
+          if (additions.addedEqRow >= num_dual) break;
+          for (const Nonzero& target : target_rows)
+            if (target.index < num_dual)
+              dual[additions.addedEqRow] -= target.value * dual[target.index];
+          break;
+        }
+        case ReductionType::kDuplicateRow: {
+          DuplicateRow duplicate;
+          reductionValues.pop(duplicate);
+          if (duplicate.row < num_dual && duplicate.duplicateRow < num_dual)
+            dual[duplicate.row] +=
+                dual[duplicate.duplicateRow] / duplicate.duplicateRowScale;
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    row_dual.resize(origRowIndex.size());
+    for (size_t i = 0; i < origRowIndex.size(); ++i)
+      row_dual[i] = dual[origRowIndex[i]];
+  }
+
   std::vector<double> getReducedPrimalSolution(
       const std::vector<double>& origPrimalSolution) {
     std::vector<double> reducedSolution = origPrimalSolution;

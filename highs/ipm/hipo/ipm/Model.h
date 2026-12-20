@@ -88,6 +88,11 @@ class Model {
                    std::vector<double>& y, std::vector<double>& zl,
                    std::vector<double>& zu, const Iterate& it) const;
 
+  // map primal and dual values x and y of the loaded LP to the reformulated one
+  void preprocessPoint(std::vector<double>& x, std::vector<double>& y) const {
+    preprocessor_.applyPoint(x, y);
+  }
+
   double normScaledRhs() const { return norm_scaled_rhs_; }
   double normScaledObj() const { return norm_scaled_obj_; }
   double normUnscaledObj() const { return norm_unscaled_obj_; }

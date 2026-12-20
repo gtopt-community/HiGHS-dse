@@ -71,6 +71,10 @@ struct Iterate {
   // memory held, in bytes
   Int64 heldBytes() const;
 
+  // forget the best iterate and the progress made, when a new starting point is
+  // used
+  void forgetHistory(Int iter);
+
   // clear existing data
   void clearIter();
   void clearRes();

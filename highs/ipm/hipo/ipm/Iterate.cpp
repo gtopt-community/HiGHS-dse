@@ -312,6 +312,14 @@ std::vector<double> Iterate::residual8(const Residuals& r,
   return res8;
 }
 
+void Iterate::forgetHistory(Int iter) {
+  min_mu = 0.0;
+  best_mu = 0.0;
+  best_violation = kHighsInf;
+  best_violation_magnitude = kHighsInf;
+  best_iter = -1;
+  diagnostics.clear(iter);
+}
 void Iterate::clearIter() {
   x.assign(model.n(), 0.0);
   xl.assign(model.n(), 0.0);

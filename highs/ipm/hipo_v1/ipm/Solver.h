@@ -54,6 +54,11 @@ class Solver {
   // status).
   Status status_phase1 = kStatusNotSet;
 
+  // starting point in the loaded LP, empty if there is none
+  std::vector<double> start_x_, start_y_;
+  bool warm_start_on_trial_ = false;
+  double warm_start_max_step_ = 0.0;
+
   // Status of ipm iterations after pd feas solution found, or status of
   // crossover if it is run, in which case ipx status_crossover is converted to
   // hipo status.
@@ -78,6 +83,10 @@ class Solver {
   // ===================================================================================
   void setOptions(const HighsOptions& highs_options);
   void setCallback(HighsCallback& callback);
+
+  // Values of the columns and row duals of the loaded LP used to start the IPM
+  void setStart(const std::vector<double>& col_value,
+                const std::vector<double>& row_dual);
   void setTimer(const HighsTimer& timer);
 
   // ===================================================================================
@@ -223,6 +232,13 @@ class Solver {
   // This requires to solve two linear systems with matrix A*A^T.
   // ===================================================================================
   isFailure startingPoint();
+
+  // Starting point from the values passed to setStart, re-centred so that the
+  // complementarity gap is options_.warm_start_gap relative to the objective
+  void warmStartingPoint();
+
+  // Replace a warm start that doesn't allow reasonable steps by startingPoint()
+  isFailure checkWarmStart();
 
   // ===================================================================================
   // Compute the sigma to use for affine scaling direction or correctors, based

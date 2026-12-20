@@ -290,6 +290,14 @@ std::vector<double> Iterate::residual8(const Residuals& r,
   return res8;
 }
 
+void Iterate::forgetHistory() {
+  best_mu = 0.0;
+  bad_iter_ = 0;
+  best_pinf_ = kHighsInf;
+  best_dinf_ = kHighsInf;
+  best_violation = kHighsInf;
+  best_iter = -1;
+}
 void Iterate::clearIter() {
   x.assign(model.n(), 0.0);
   xl.assign(model.n(), 0.0);

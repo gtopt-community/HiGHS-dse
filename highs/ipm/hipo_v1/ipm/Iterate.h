@@ -60,6 +60,10 @@ struct Iterate {
   // ===================================================================================
   Iterate(Model& model_input, Info& info_input, Regularisation& r);
 
+  // forget the best iterate and the progress made, when a new starting point is
+  // used
+  void forgetHistory();
+
   // clear existing data
   void clearIter();
   void clearRes();

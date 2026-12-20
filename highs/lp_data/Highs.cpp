@@ -2134,6 +2134,10 @@ bool Highs::lpSolveReduced(OptimizeModelContext& context,
       // objective values aren't correct
       HighsUndoStack options_undo;
       options_undo.set(options_.objective_bound, kHighsInf);
+      if (options_.hipo_warm_start && solution_.value_valid &&
+          solution_.dual_valid)
+        presolve_.data_.postSolveStack.getReducedSolutionEstimate(
+            solution_.col_value, solution_.row_dual);
       call_status = lpTimedSolve(context, lp, "Solving the presolved LP",
                                  lp_state.solve_presolved_lp_time);
       this->run_data_.solve_time = lp_state.solve_presolved_lp_time;

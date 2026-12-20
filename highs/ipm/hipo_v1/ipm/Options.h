@@ -29,6 +29,7 @@ struct Options {
   double no_progress_crossover_tol = 1e-3;
   bool stop_if_no_memory = false;
   double time_limit = -1.0;
+  double warm_start_gap = 1e-2;
   Int block_size = 0;
   Int random_seed = 0;
   ParallelType parallel[static_cast<Int>(ParallelTechnique::kCount)];

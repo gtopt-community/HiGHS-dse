@@ -90,6 +90,7 @@ void Solver::setOptions(const HighsOptions& highs_options) {
   options_.time_limit = highs_options.time_limit;
 
   options_.max_iter = highs_options.ipm_iteration_limit;
+  options_.warm_start_gap = highs_options.hipo_warm_start_gap;
   options_.crossover = highs_options.run_crossover;
   options_.no_progress_crossover = highs_options.ipm_no_progress_crossover;
   options_.no_progress_crossover_tol =
@@ -190,6 +191,7 @@ void Solver::runIpm() {
     if (predictor()) break;
     if (correctors()) break;
     makeStep();
+    if (checkWarmStart()) break;
     printOutput();
   }
 }
@@ -214,7 +216,12 @@ isFailure Solver::initialise() {
 
   chooseNumberOfCorrectors();
 
-  if (startingPoint()) return true;
+  warm_start_on_trial_ = !start_x_.empty();
+  warm_start_max_step_ = 0.0;
+  if (warm_start_on_trial_)
+    warmStartingPoint();
+  else if (startingPoint())
+    return true;
 
   it_->residual1234();
   it_->computeMu();
@@ -688,6 +695,137 @@ void Solver::makeStep() {
   it_->computeMu();
   it_->indicators();
   info_.times[kStepTime] += clock.stop();
+}
+
+void Solver::setStart(const std::vector<double>& col_value,
+                      const std::vector<double>& row_dual) {
+  start_x_ = col_value;
+  start_y_ = row_dual;
+
+  // boxed rows have one more column each, equal to the row activity
+  const HighsLp& lp = *model_.lpOrig();
+  std::vector<double> activity(lp.num_row_, 0.0);
+  for (Int j = 0; j < lp.num_col_; ++j)
+    for (Int el = lp.a_matrix_.start_[j]; el < lp.a_matrix_.start_[j + 1]; ++el)
+      activity[lp.a_matrix_.index_[el]] +=
+          lp.a_matrix_.value_[el] * col_value[j];
+  // free rows are not loaded
+  Int pos = 0;
+  for (Int i = 0; i < lp.num_row_; ++i) {
+    const double lower = lp.row_lower_[i];
+    const double upper = lp.row_upper_[i];
+    if (lower <= -kHighsInf && upper >= kHighsInf) continue;
+    if (lower < upper && lower > -kHighsInf && upper < kHighsInf)
+      start_x_.push_back(activity[i]);
+    start_y_[pos++] = static_cast<Int>(lp.sense_) * row_dual[i];
+  }
+  start_y_.resize(pos);
+
+  model_.preprocessPoint(start_x_, start_y_);
+
+  if (static_cast<Int>(start_x_.size()) != model_.n() ||
+      static_cast<Int>(start_y_.size()) != model_.m() ||
+      isNanVector(start_x_) || isInfVector(start_x_) || isNanVector(start_y_) ||
+      isInfVector(start_y_)) {
+    logger_.printInfo("Warm start ignored, as it's not valid\n");
+    start_x_.clear();
+    start_y_.clear();
+  }
+}
+
+void Solver::warmStartingPoint() {
+  // A point close to the boundary blocks the Newton directions, so the point is
+  // moved to the interior: of each pair (slack, dual) the larger is kept and
+  // the smaller gives the product mu, as in Rothberg, "Hybridizing PDHG and
+  // Interior-Point Methods", arXiv:2603.03150, with mu from the gap wanted.
+  it_->x = start_x_;
+  it_->y = start_y_;
+  const std::vector<double>& x = it_->x;
+
+  std::vector<double> z = model_.c();
+  model_.A().alphaProductPlusY(-1.0, it_->y, z, true);
+
+  double pobj = 0.0;
+  Int num_bounds = 0;
+  for (Int j = 0; j < n_; ++j) {
+    pobj += model_.c()[j] * x[j];
+    num_bounds += model_.hasLb(j) + model_.hasUb(j);
+  }
+  const double mu = options_.warm_start_gap * (1.0 + std::abs(pobj)) /
+                    std::max(num_bounds, Int{1});
+  const double root_mu = std::sqrt(mu);
+
+  auto centre = [&](double& slack, double& dual) {
+    if (slack < root_mu && dual < root_mu) {
+      slack = root_mu;
+      dual = root_mu;
+    } else if (slack >= dual) {
+      dual = mu / slack;
+    } else {
+      slack = mu / dual;
+    }
+  };
+
+  for (Int j = 0; j < n_; ++j) {
+    double& xl = it_->xl[j];
+    double& xu = it_->xu[j];
+    double& zl = it_->zl[j];
+    double& zu = it_->zu[j];
+    const bool lb = model_.hasLb(j);
+    const bool ub = model_.hasUb(j);
+    xl = xu = zl = zu = 0.0;
+    if (lb && ub) {
+      const double width = model_.ub(j) - model_.lb(j);
+      // if the box is tiny, the bound is chosen by the sign of the dual
+      const bool at_lower = width <= root_mu
+                                ? z[j] >= 0.0
+                                : x[j] - model_.lb(j) <= model_.ub(j) - x[j];
+      double near =
+          std::max(at_lower ? x[j] - model_.lb(j) : model_.ub(j) - x[j], 0.0);
+      const double z_near = at_lower ? z[j] : -z[j];
+      const double dual_given = std::max(z_near, 0.0);
+      double dual_near = dual_given;
+      centre(near, dual_near);
+      // keep both slacks inside the box, and dual_near - dual_far equal to the
+      // given dual unless the product at the near bound would be too small
+      near = std::min(near, 0.5 * width);
+      const double far = width - near;
+      const double dual_far = mu / far;
+      dual_near = std::max(dual_given + dual_far, mu / near);
+      xl = at_lower ? near : far;
+      xu = at_lower ? far : near;
+      zl = at_lower ? dual_near : dual_far;
+      zu = at_lower ? dual_far : dual_near;
+    } else if (lb) {
+      xl = std::max(x[j] - model_.lb(j), 0.0);
+      zl = std::max(z[j], 0.0);
+      centre(xl, zl);
+    } else if (ub) {
+      xu = std::max(model_.ub(j) - x[j], 0.0);
+      zu = std::max(-z[j], 0.0);
+      centre(xu, zu);
+    }
+  }
+  logger_.printInfo("Warm start, re-centred to relative gap %.1e\n",
+                    options_.warm_start_gap);
+}
+
+isFailure Solver::checkWarmStart() {
+  if (!warm_start_on_trial_) return false;
+  warm_start_max_step_ =
+      std::max(warm_start_max_step_, std::min(alpha_primal_, alpha_dual_));
+  if (iter_ < kWarmStartTrialIter) return false;
+  warm_start_on_trial_ = false;
+  if (warm_start_max_step_ >= kWarmStartMinStep) return false;
+
+  logger_.printInfo("Warm start is blocked, so use the default start\n");
+  LS_->clear();
+  if (startingPoint()) return true;
+  it_->forgetHistory();
+  it_->residual1234();
+  it_->computeMu();
+  it_->indicators();
+  return false;
 }
 
 isFailure Solver::startingPoint() {

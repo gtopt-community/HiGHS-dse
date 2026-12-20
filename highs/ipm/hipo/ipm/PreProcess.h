@@ -34,6 +34,9 @@ struct PreprocessAction {
   virtual void undo(PreprocessorPoint& point, const Model& model,
                     const Iterate& it) const = 0;
   virtual void print(std::stringstream& stream) const = 0;
+  // apply the action to the primal and dual values x and y of a point
+  virtual void applyPoint(std::vector<double>& x,
+                          std::vector<double>& y) const {}
 };
 
 struct PreprocessEmptyRows : public PreprocessAction {
@@ -44,6 +47,8 @@ struct PreprocessEmptyRows : public PreprocessAction {
   void apply(Model& model) override;
   void undo(PreprocessorPoint& point, const Model& model,
             const Iterate& it) const override;
+  void applyPoint(std::vector<double>& x,
+                  std::vector<double>& y) const override;
   void print(std::stringstream& stream) const override;
 };
 
@@ -62,22 +67,31 @@ struct PreprocessFixedVars : public PreprocessAction {
   void apply(Model& model) override;
   void undo(PreprocessorPoint& point, const Model& model,
             const Iterate& it) const override;
+  void applyPoint(std::vector<double>& x,
+                  std::vector<double>& y) const override;
   void print(std::stringstream& stream) const override;
 };
 
 struct PreprocessScaling : public PreprocessAction {
   bool scaled = false;
+  const Model* model_scaled = nullptr;
 
   void apply(Model& model) override;
   void undo(PreprocessorPoint& point, const Model& model,
             const Iterate& it) const override;
+  void applyPoint(std::vector<double>& x,
+                  std::vector<double>& y) const override;
   void print(std::stringstream& stream) const override;
 };
 
 struct PreprocessFormulation : public PreprocessAction {
+  const Model* model_slacks = nullptr;
+
   void apply(Model& model) override;
   void undo(PreprocessorPoint& point, const Model& model,
             const Iterate& it) const override;
+  void applyPoint(std::vector<double>& x,
+                  std::vector<double>& y) const override;
   void print(std::stringstream& stream) const override;
 };
 
@@ -97,6 +111,7 @@ struct Preprocessor {
   void undo(PreprocessorPoint& point, const Model& model,
             const Iterate& it) const;
   void print(std::stringstream& log_stream) const;
+  void applyPoint(std::vector<double>& x, std::vector<double>& y) const;
 };
 
 }  // namespace hipo

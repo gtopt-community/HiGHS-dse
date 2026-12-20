@@ -556,3 +556,49 @@ TEST_CASE("test-hipo-engine", "[highs_hipo]") {
   }
   highs.resetThreadScheduler(true);
 }
+
+TEST_CASE("test-hipo-warm-start", "[highs_hipo]") {
+  // Start HiPO from the solution of an LP with slightly different costs. The
+  // option is off by default, and then the solution given is ignored.
+  Highs highs;
+  bool warm_start = true;
+  highs.getOptionValue("hipo_warm_start", warm_start);
+  REQUIRE(!warm_start);
+
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+      highs.clear();
+      highs.setOptionValue("output_flag", dev_run);
+      highs.setOptionValue("solver", kHipoString);
+      highs.setOptionValue("hipo_engine", engine);
+      highs.setOptionValue("run_crossover", kHighsOffString);
+      highs.setOptionValue("presolve", presolve);
+      REQUIRE(highs.readModel(filename) == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      const HighsSolution start = highs.getSolution();
+
+      HighsLp lp = highs.getLp();
+      for (HighsInt iCol = 0; iCol < lp.num_col_; iCol += 10)
+        lp.col_cost_[iCol] *= 1.01;
+
+      auto solve = [&](bool warm, double& objective) {
+        highs.setOptionValue("hipo_warm_start", warm);
+        REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+        if (warm) REQUIRE(highs.setSolution(start) == HighsStatus::kOk);
+        REQUIRE(highs.run() == HighsStatus::kOk);
+        REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+        objective = highs.getObjectiveValue();
+        return highs.getInfo().ipm_iteration_count;
+      };
+      double cold_objective, warm_objective;
+      const HighsInt cold_iterations = solve(false, cold_objective);
+      const HighsInt warm_iterations = solve(true, warm_objective);
+      REQUIRE(std::abs(warm_objective - cold_objective) <
+              1e-6 * std::abs(cold_objective));
+      REQUIRE(warm_iterations < cold_iterations);
+    }
+  }
+  highs.resetThreadScheduler(true);
+}

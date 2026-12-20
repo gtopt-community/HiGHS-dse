@@ -30,6 +30,10 @@ const Int kProgressBestMaxIter = 20;
 const double kFrozenTol = 1e-3;
 const double kProgressGapFeasFactor = 100.0;
 
+// parameters for warm start
+const Int kWarmStartTrialIter = 3;
+const double kWarmStartMinStep = 1e-2;
+
 // parameters for correctors
 const double kGammaCorrector = 0.1;
 const double kSigmaAffine = 0.01;

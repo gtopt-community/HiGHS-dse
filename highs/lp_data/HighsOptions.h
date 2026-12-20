@@ -466,6 +466,8 @@ struct HighsOptionsStruct {
   bool hipo_serial_blas;
   bool hipo_stop_if_no_memory;
   std::string hipo_engine;
+  bool hipo_warm_start;
+  double hipo_warm_start_gap;
 
   // Options for PDLP solver
   HighsInt pdlp_features_off;
@@ -699,6 +701,8 @@ struct HighsOptionsStruct {
         hipo_serial_blas(true),
         hipo_stop_if_no_memory(false),
         hipo_engine(""),
+        hipo_warm_start(false),
+        hipo_warm_start_gap(0.0),
         pdlp_features_off(0),
         pdlp_iteration_limit(0),
         pdlp_scaling_mode(0),
@@ -1696,6 +1700,22 @@ class HighsOptions : public HighsOptionsStruct {
         "after 1.16.1)",
         advanced, &hipo_engine, kHipoEngineV1);
     records.push_back(record_string);
+
+    record_bool = new OptionRecordBool(
+        "hipo_warm_start",
+        "Start HiPO from the primal-dual solution held by HiGHS (passed with "
+        "setSolution, or left by the previous solve), after re-centring it, "
+        "rather than from its own starting point. With presolve the solution "
+        "is mapped approximately to the presolved LP",
+        advanced, &hipo_warm_start, false);
+    records.push_back(record_bool);
+
+    record_double = new OptionRecordDouble(
+        "hipo_warm_start_gap",
+        "Relative duality gap to which the point of hipo_warm_start is "
+        "re-centred: larger is safer but saves fewer iterations",
+        advanced, &hipo_warm_start_gap, 1e-8, 1e-2, 1e8);
+    records.push_back(record_double);
 
     record_bool = new OptionRecordBool(
         "hipo_serial_blas",
