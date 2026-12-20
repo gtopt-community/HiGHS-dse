@@ -3972,3 +3972,50 @@ TEST_CASE("LP-dse-initial-weights-advanced-basis",
           HighsStatus::kOk);
   REQUIRE(value == kDualSteepestEdgeInitialWeightsExact);
 }
+
+TEST_CASE("change-col-integrality-one-by-one", "[highs_lp_modification]") {
+  // Setting columns integer one at a time (as a modelling layer that
+  // passes an LP and then marks its integer columns does) must not scan
+  // the integrality vector per call: the scan cost O(num_col * p) when
+  // the first integer column is at position p. Results must be unchanged.
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  const HighsInt num_col = 40000;
+  const HighsInt first_int = num_col / 2;
+  for (HighsInt iCol = 0; iCol < num_col; iCol++) h.addVar(0.0, 1.0);
+  const HighsLp& lp = h.getLp();
+  REQUIRE(!lp.isMip());
+  REQUIRE(lp.integrality_.empty());
+  for (HighsInt iCol = first_int; iCol < num_col; iCol++)
+    REQUIRE(h.changeColIntegrality(iCol, HighsVarType::kInteger) ==
+            HighsStatus::kOk);
+  REQUIRE(lp.isMip());
+  REQUIRE(HighsInt(lp.integrality_.size()) == num_col);
+  for (HighsInt iCol = 0; iCol < num_col; iCol++)
+    REQUIRE(lp.integrality_[iCol] == (iCol < first_int
+                                          ? HighsVarType::kContinuous
+                                          : HighsVarType::kInteger));
+  // Relaxing all but the last integer column keeps a MIP
+  for (HighsInt iCol = first_int; iCol < num_col - 1; iCol++)
+    REQUIRE(h.changeColIntegrality(iCol, HighsVarType::kContinuous) ==
+            HighsStatus::kOk);
+  REQUIRE(lp.isMip());
+  // Relaxing the last one clears the integrality vector
+  REQUIRE(h.changeColIntegrality(num_col - 1, HighsVarType::kContinuous) ==
+          HighsStatus::kOk);
+  REQUIRE(!lp.isMip());
+  REQUIRE(lp.integrality_.empty());
+  // A set mixing continuous and integer entries
+  std::vector<HighsInt> set = {1, 5, 9};
+  std::vector<HighsVarType> integrality = {HighsVarType::kContinuous,
+                                           HighsVarType::kInteger,
+                                           HighsVarType::kContinuous};
+  REQUIRE(h.changeColsIntegrality(3, set.data(), integrality.data()) ==
+          HighsStatus::kOk);
+  REQUIRE(lp.isMip());
+  REQUIRE(lp.integrality_[5] == HighsVarType::kInteger);
+  integrality[1] = HighsVarType::kContinuous;
+  REQUIRE(h.changeColsIntegrality(3, set.data(), integrality.data()) ==
+          HighsStatus::kOk);
+  REQUIRE(lp.integrality_.empty());
+}
