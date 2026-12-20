@@ -98,6 +98,38 @@ void HighsMipSolver::runTask(F&& f, highs::parallel::TaskGroup& tg,
   setParallelLock(false);
 }
 
+void HighsMipSolver::setUserRootBound(const double relaxation_objective) {
+  // The relaxation is optimal to within tolerances, so be cautious
+  const double bound = int(orig_model_->sense_) * relaxation_objective;
+  user_root_bound_ = bound - 1e-9 * std::max(1.0, fabs(bound));
+}
+
+bool HighsMipSolver::startSolvesMip() {
+  if (submip || user_root_bound_ == -kHighsInf ||
+      solution_objective_ == kHighsInf)
+    return false;
+  const double feastol = options_mip_->mip_feasibility_tolerance;
+  if (bound_violation_ > feastol || integrality_violation_ > feastol ||
+      row_violation_ > feastol)
+    return false;
+  const double primal_bound = int(orig_model_->sense_) * solution_objective_;
+  const double gap = primal_bound - user_root_bound_;
+  if (gap > options_mip_->mip_abs_gap &&
+      gap > options_mip_->mip_rel_gap * fabs(primal_bound))
+    return false;
+  // cleanupSolve adds the offset and deals with the sense
+  mipdata_->lower_bound =
+      std::min(user_root_bound_, primal_bound) - model_->offset_;
+  mipdata_->upper_bound = primal_bound - model_->offset_;
+  modelstatus_ = HighsModelStatus::kOptimal;
+  highsLogUser(options_mip_->log_options, HighsLogType::kInfo,
+               "The start solution is within the gap tolerances of the dual "
+               "bound from the user basis\n");
+  // Ensure that the start solution is viewed as improving
+  mipdata_->saveReportMipSolution(-kHighsInf);
+  return true;
+}
+
 void HighsMipSolver::run() {
   modelstatus_ = HighsModelStatus::kNotset;
   max_submip_level = std::max(submip_level, max_submip_level);
@@ -126,6 +158,11 @@ void HighsMipSolver::run() {
   std::swap(mipdata_->debugSolution.debugSolActive, debugSolActive);
 #endif
   profiling_->stop(kMipClockInit);
+  if (startSolvesMip()) {
+    profiling_->stop(kPresolveTime);
+    cleanupSolve();
+    return;
+  }
   profiling_->start(kMipClockRunPresolve);
   mipdata_->runMipPresolve(options_mip_->presolve_reduction_limit);
   profiling_->stop(kMipClockRunPresolve);
@@ -210,6 +247,9 @@ void HighsMipSolver::run() {
     cleanupSolve();
     return;
   }
+  if (user_root_bound_ > -kHighsInf)
+    mipdata_->updateLowerBound(
+        std::max(mipdata_->lower_bound, user_root_bound_ - model_->offset_));
   // Initialise master worker.
   mipdata_->workers.emplace_back(
       *this, &mipdata_->getLp(), &mipdata_->getDomain(),

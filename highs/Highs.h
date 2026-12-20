@@ -1757,6 +1757,8 @@ class Highs {
   void lpReportTimes(const LpState& lp_state);
 
   HighsStatus callSolveLp(HighsLp& lp, const std::string& message);
+  bool mipRootBoundFromBasis(const HighsLp& lp, const HighsBasis& basis,
+                             double& bound) const;
   HighsStatus callSolveMip(HighsLp& lp, const std::string& message);
   HighsStatus callSolveQp(HighsModel& model, const std::string& message);
 

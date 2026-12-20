@@ -563,7 +563,7 @@ struct HighsOptionsStruct {
   bool mip_detect_symmetry;
   bool mip_allow_restart;
   HighsInt mip_restart_root_basis;
-  bool mip_root_user_basis;
+  HighsInt mip_root_user_basis;
   HighsInt mip_max_nodes;
   HighsInt mip_max_stall_nodes;
   HighsInt mip_max_start_nodes;
@@ -765,7 +765,7 @@ struct HighsOptionsStruct {
         mip_detect_symmetry(false),
         mip_allow_restart(false),
         mip_restart_root_basis(0),
-        mip_root_user_basis(false),
+        mip_root_user_basis(0),
         mip_max_nodes(0),
         mip_max_stall_nodes(0),
         mip_max_start_nodes(0),
@@ -1377,14 +1377,17 @@ class HighsOptions : public HighsOptionsStruct {
         advanced, &mip_restart_root_basis, 0, 0, 2);
     records.push_back(record_int);
 
-    record_bool = new OptionRecordBool(
+    record_int = new OptionRecordInt(
         "mip_root_user_basis",
-        "Whether a basis of the model with integrality relaxed, set with "
-        "setBasis before run, seeds the first root LP of the MIP: it is "
-        "mapped through MIP presolve and the root LP is solved by simplex "
-        "from it, instead of from scratch with mip_lp_solver",
-        advanced, &mip_root_user_basis, false);
-    records.push_back(record_bool);
+        "Use of a basis of the model with integrality relaxed, set with "
+        "setBasis (after any setSolution) before solving a MIP: 0 => "
+        "ignored; 1 => the LP relaxation of the original model is solved "
+        "from it, and its objective is a dual bound of the MIP, which is "
+        "solved at once if the start solution is within the gap tolerances "
+        "of it; 2 => as 1, and otherwise the basis, mapped through MIP "
+        "presolve, starts the first root LP",
+        advanced, &mip_root_user_basis, 0, 0, 2);
+    records.push_back(record_int);
 
     record_int = new OptionRecordInt("mip_max_nodes",
                                      "MIP solver max number of nodes", advanced,
