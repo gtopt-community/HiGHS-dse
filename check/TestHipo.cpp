@@ -556,3 +556,137 @@ TEST_CASE("test-hipo-engine", "[highs_hipo]") {
   }
   highs.resetThreadScheduler(true);
 }
+
+// Multi-period dispatch on a network with free angles and a storage with a
+// large bound. In the middle period the demand exceeds the capacity of all
+// generators by shortage, or is below it if shortage is negative.
+static HighsLp networkLp(const HighsInt num_bus, const HighsInt num_period,
+                         const double shortage, const double large_bound) {
+  // deterministic on every platform
+  unsigned seed = 12345;
+  auto random = [&](double lo, double up) {
+    seed = seed * 1103515245u + 12345u;
+    return lo + (up - lo) * ((seed >> 16) & 0x7fff) / 32767.0;
+  };
+  auto randomBus = [&]() {
+    return static_cast<HighsInt>(random(0, 0.999) * num_bus);
+  };
+  struct Generator {
+    HighsInt bus;
+    double capacity, cost;
+  };
+  struct Line {
+    HighsInt from, to;
+    double capacity, reactance;
+  };
+  std::vector<Generator> generators;
+  std::vector<Line> lines;
+  double capacity = 0;
+  for (HighsInt i = 0; i < num_bus / 2; i++) {
+    const HighsInt bus = randomBus();
+    const double cap = random(10, 100);
+    const double cost = random(5, 90);
+    generators.push_back({bus, cap, cost});
+    capacity += cap;
+  }
+  for (HighsInt i = 0; i < 2 * num_bus; i++) {
+    const HighsInt from = i < num_bus ? i : randomBus();
+    const HighsInt to = i < num_bus ? (i + 1) % num_bus : randomBus();
+    const double cap = random(30, 80);
+    const double reactance = random(0.005, 0.2);
+    if (from != to) lines.push_back({from, to, cap, reactance});
+  }
+  std::vector<double> weight(num_bus);
+  double sum_weight = 0;
+  for (double& w : weight) sum_weight += w = random(0, 1);
+
+  const double storage_power = 5;
+  const HighsInt num_line = static_cast<HighsInt>(lines.size());
+  const HighsInt rows_per_period = num_bus + num_line + 1;
+  HighsLp lp;
+  lp.num_row_ = rows_per_period * num_period;
+  lp.row_lower_.assign(lp.num_row_, 0);
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  auto addCol = [&](double cost, double lower, double upper,
+                    const std::vector<std::pair<HighsInt, double>>& entries) {
+    lp.col_cost_.push_back(cost);
+    lp.col_lower_.push_back(lower);
+    lp.col_upper_.push_back(upper);
+    for (const auto& entry : entries) {
+      lp.a_matrix_.index_.push_back(entry.first);
+      lp.a_matrix_.value_.push_back(entry.second);
+    }
+    lp.a_matrix_.start_.push_back(
+        static_cast<HighsInt>(lp.a_matrix_.index_.size()));
+    lp.num_col_++;
+  };
+  for (HighsInt t = 0; t < num_period; t++) {
+    const HighsInt bus_row = t * rows_per_period;
+    const HighsInt line_row = bus_row + num_bus;
+    const HighsInt storage_row = line_row + num_line;
+    const double demand = t == num_period / 2
+                              ? capacity + storage_power + shortage
+                              : 0.6 * capacity;
+    for (HighsInt b = 0; b < num_bus; b++)
+      lp.row_lower_[bus_row + b] = demand * weight[b] / sum_weight;
+    for (const Generator& g : generators)
+      addCol(g.cost, 0, g.capacity, {{bus_row + g.bus, 1}});
+    std::vector<std::vector<std::pair<HighsInt, double>>> angle(num_bus);
+    for (HighsInt i = 0; i < num_line; i++) {
+      const Line& l = lines[i];
+      addCol(0, -l.capacity, l.capacity,
+             {{bus_row + l.from, -1},
+              {bus_row + l.to, 1},
+              {line_row + i, l.reactance}});
+      angle[l.from].push_back({line_row + i, -1});
+      angle[l.to].push_back({line_row + i, 1});
+    }
+    for (HighsInt b = 0; b < num_bus; b++)
+      addCol(0, -kHighsInf, kHighsInf, angle[b]);
+    if (t + 1 < num_period)
+      addCol(0, 0, large_bound,
+             {{storage_row, 1}, {storage_row + rows_per_period, -1}});
+    else
+      addCol(0, 0, large_bound, {{storage_row, 1}});
+    addCol(0, -storage_power, storage_power, {{storage_row, 1}, {bus_row, 1}});
+  }
+  lp.row_upper_ = lp.row_lower_;
+  lp.a_matrix_.num_col_ = lp.num_col_;
+  lp.a_matrix_.num_row_ = lp.num_row_;
+  return lp;
+}
+
+TEST_CASE("test-hipo-infeasible-network", "[highs_hipo]") {
+  // The problem is only slightly infeasible compared to its largest bound, so
+  // the certificate must not be judged against that bound.
+  const HighsInt num_bus = 40;
+  const HighsInt num_period = 48;
+  for (const double large_bound : {1e4, 1e7, 1e9}) {
+    for (const double shortage : {1e-2, 1.0, -2000.0}) {
+      for (const std::string& presolve : {kHighsOffString, kHighsOnString}) {
+        CAPTURE(large_bound, shortage, presolve);
+        Highs highs;
+        highs.setOptionValue("output_flag", dev_run);
+        highs.setOptionValue("solver", kHipoString);
+        highs.setOptionValue("hipo_engine", "adaptive");
+        highs.setOptionValue("run_crossover", kHighsOffString);
+        highs.setOptionValue("presolve", presolve);
+        REQUIRE(highs.passModel(networkLp(num_bus, num_period, shortage,
+                                          large_bound)) == HighsStatus::kOk);
+        REQUIRE(highs.run() == HighsStatus::kOk);
+
+        Highs simplex;
+        simplex.setOptionValue("output_flag", dev_run);
+        REQUIRE(simplex.passModel(highs.getLp()) == HighsStatus::kOk);
+        REQUIRE(simplex.run() == HighsStatus::kOk);
+        REQUIRE(highs.getModelStatus() == simplex.getModelStatus());
+
+        if (shortage > 0) {
+          REQUIRE(highs.getModelStatus() == HighsModelStatus::kInfeasible);
+          // recognised while the ipm is still converging
+          REQUIRE(highs.getInfo().ipm_iteration_count <= 20);
+        }
+      }
+    }
+  }
+}

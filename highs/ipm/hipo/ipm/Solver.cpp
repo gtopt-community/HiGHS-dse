@@ -145,6 +145,8 @@ void Solver::reset() {
   centring_ = Centring{};
   guard_cols_.clear();
   prev_point_valid_ = false;
+  pinf_window_.clear();
+  dinf_window_.clear();
 
   LS_.reset();
   it_.reset();
@@ -1500,9 +1502,11 @@ shouldTerminate Solver::checkInfeasibilityOrStagnation() {
 }
 
 shouldTerminate Solver::handleInfeasible(const IterationReport& report) {
-  // Divergence and stagnation are possible signs of infeasibility.
-  const bool suspect_infeasible =
-      report.stagnation() || report.has(IssueType::kDivergence);
+  // Divergence, stagnation and a dual objective above the primal one with
+  // infeasibilities that do not decrease are possible signs of infeasibility.
+  const bool suspect_infeasible = report.stagnation() ||
+                                  report.has(IssueType::kDivergence) ||
+                                  stuckInfeasible();
 
   // The signs of divergence only trigger the search for a certificate. The
   // status is declared only if the certificate is verified on the original
@@ -1519,18 +1523,17 @@ shouldTerminate Solver::handleInfeasible(const IterationReport& report) {
                            HighsModelStatus::kUnknown, point);
 
   bool terminate = false;
-  const double primal_radius = checkPrimalRay(point);
-  const double dual_radius = primal_radius > 0.0 ? 0.0 : checkDualRay(point);
-  if (primal_radius > 0.0) {
+  const Certificate primal_ray = checkPrimalRay(point);
+  const Certificate dual_ray =
+      primal_ray.valid() ? Certificate{} : checkDualRay(point);
+  if (primal_ray.valid()) {
     logger_.print("=== Dual infeasible\n");
-    logger_.print("* Certificate: dual feasible points have norm >= %.2e\n",
-                  primal_radius);
+    printCertificate(primal_ray, "dual");
     setStatus(kStatusDualInfeasible);
     terminate = true;
-  } else if (dual_radius > 0.0) {
+  } else if (dual_ray.valid()) {
     logger_.print("=== Primal infeasible\n");
-    logger_.print("* Certificate: primal feasible points have norm >= %.2e\n",
-                  dual_radius);
+    printCertificate(dual_ray, "primal");
     setStatus(kStatusPrimalInfeasible);
     terminate = true;
   }
@@ -1539,6 +1542,148 @@ shouldTerminate Solver::handleInfeasible(const IterationReport& report) {
   prev_point_valid_ = true;
 
   return terminate;
+}
+
+void Solver::printCertificate(const Certificate& certificate,
+                              const char* name) const {
+  if (certificate.large_radius)
+    logger_.print("* Certificate: %s feasible points have norm >= %.2e\n", name,
+                  certificate.radius);
+  else
+    logger_.print(
+        "* Certificate: no %s feasible point within %.0e times the size of the "
+        "current one\n",
+        name, kCertificateBox);
+}
+
+bool Solver::stuckInfeasible() {
+  if (getStatus1() == kStatusOptimal) return false;
+
+  pinf_window_.push_back(it_->pinf);
+  dinf_window_.push_back(it_->dinf);
+  if (static_cast<Int>(pinf_window_.size()) <= kStuckWindow) return false;
+  auto stuck = [](const std::vector<double>& window) {
+    const size_t last = window.size() - 1;
+    return window[last] > kStuckFactor * window[last - kStuckWindow];
+  };
+  // The infeasibilities are relative, so they may be below the tolerance while
+  // the problem is infeasible in absolute terms. The gap tells the two cases
+  // apart, since it does not close in the second one.
+  const bool gap_open =
+      it_->dobj > it_->pobj && it_->pdgap > std::sqrt(options_.optimality_tol);
+  return gap_open && (stuck(pinf_window_) || stuck(dinf_window_));
+}
+
+bool Solver::dualRayBox(const std::vector<double>& ray,
+                        const HighsSolution& point) const {
+  // Let y be a candidate dual ray and w = A^T * y. Any x satisfies
+  //  y^T * (A * x) = w^T * x.
+  // Consider the box |x_j| <= s_j, with s_j = kCertificateBox * (1 + |x*_j|)
+  // and x* the current point. If x is feasible and in the box, then
+  //  y^T * (A * x) >= g, using the row bounds, or the activity in the box
+  //  w^T * x       <= h, using the column bounds, or the box.
+  // Hence, if g > h there is no feasible point in the box. The feasibility
+  // tolerance is subtracted, so that there is also no point in the box that
+  // satisfies all the bounds within the tolerance.
+  // Unlike dualRayRadius, the box depends on the size of each variable, rather
+  // than on the largest bound of the problem.
+  const HighsLp& lp = *model_.lpOrig();
+  const Int n = lp.num_col_;
+  const Int m = lp.num_row_;
+  if (m == 0) return false;
+
+  double y_norm = 0.0;
+  for (Int i = 0; i < m; ++i) y_norm = std::max(y_norm, std::abs(ray[i]));
+  if (y_norm == 0.0 || !std::isfinite(y_norm)) return false;
+  std::vector<double> y(m);
+  for (Int i = 0; i < m; ++i) y[i] = ray[i] / y_norm;
+
+  std::vector<double> w;
+  lp.a_matrix_.productTranspose(w, y);
+
+  std::vector<double> box(n);
+  std::vector<double> activity(m, 0.0);
+  for (Int j = 0; j < n; ++j) {
+    box[j] = kCertificateBox * (1.0 + std::abs(point.col_value[j]));
+    for (Int el = lp.a_matrix_.start_[j]; el < lp.a_matrix_.start_[j + 1]; ++el)
+      activity[lp.a_matrix_.index_[el]] +=
+          std::abs(lp.a_matrix_.value_[el]) * box[j];
+  }
+
+  const double tol = options_.feasibility_tol;
+  for (double sign : {1.0, -1.0}) {
+    double g = 0.0;
+    double h = 0.0;
+    double scale = 0.0;
+    double slack = 0.0;
+    for (Int i = 0; i < m; ++i) {
+      const double v = sign * y[i];
+      if (v == 0.0) continue;
+      const double term = v > 0.0 ? v * std::max(lp.row_lower_[i], -activity[i])
+                                  : v * std::min(lp.row_upper_[i], activity[i]);
+      g += term;
+      scale += std::abs(term);
+      slack += std::abs(v) * tol;
+    }
+    for (Int j = 0; j < n; ++j) {
+      const double v = sign * w[j];
+      if (v == 0.0) continue;
+      const double term = v > 0.0 ? v * std::min(lp.col_upper_[j], box[j])
+                                  : v * std::max(lp.col_lower_[j], -box[j]);
+      h += term;
+      scale += std::abs(term);
+      slack += std::abs(v) * tol;
+    }
+    // guard against cancellation in g and h
+    if (g - h > slack + kCertificateTol * scale) return true;
+  }
+  return false;
+}
+
+bool Solver::primalRayBox(const std::vector<double>& ray,
+                          const HighsSolution& point) const {
+  // Let d be a candidate primal ray. As in primalRayRadius, any dual feasible
+  // point (y, z) of an LP satisfies
+  //  c^T * d = y^T * (A * d) + z^T * d.
+  // The terms in the recession cone are nonnegative. The others are bounded
+  // using the box |y_i| <= kCertificateBox * (1 + |y*_i|), and similarly for z,
+  // with (y*, z*) the current point. Hence, if c^T * d is below this bound,
+  // there is no dual feasible point in the box.
+  const HighsLp& lp = *model_.lpOrig();
+  if (model_.qp()) return false;
+  const Int n = lp.num_col_;
+  const Int m = lp.num_row_;
+  const double sense = static_cast<double>(static_cast<HighsInt>(lp.sense_));
+
+  double d_norm = 0.0;
+  for (Int j = 0; j < n; ++j) d_norm = std::max(d_norm, std::abs(ray[j]));
+  if (d_norm == 0.0 || !std::isfinite(d_norm)) return false;
+  std::vector<double> d(n);
+  for (Int j = 0; j < n; ++j) d[j] = ray[j] / d_norm;
+
+  std::vector<double> Ad;
+  lp.a_matrix_.product(Ad, d);
+
+  double cd = 0.0;
+  double scale = 0.0;
+  double bound = 0.0;
+  auto add = [&](double v, double lo, double up, double dual) {
+    const bool inconsistent =
+        (v < 0.0 && lo > -kHighsInf) || (v > 0.0 && up < kHighsInf);
+    if (inconsistent)
+      bound += std::abs(v) * kCertificateBox * (1.0 + std::abs(dual));
+  };
+  const double tol = options_.feasibility_tol;
+  for (Int j = 0; j < n; ++j) {
+    cd += sense * lp.col_cost_[j] * d[j];
+    scale += std::abs(lp.col_cost_[j] * d[j]);
+    bound += std::abs(d[j]) * tol;
+    add(d[j], lp.col_lower_[j], lp.col_upper_[j], point.col_dual[j]);
+  }
+  for (Int i = 0; i < m; ++i)
+    add(Ad[i], lp.row_lower_[i], lp.row_upper_[i], point.row_dual[i]);
+
+  return -cd > bound + kCertificateTol * (scale + bound);
 }
 
 double Solver::primalRayRadius(const std::vector<double>& ray) const {
@@ -1671,21 +1816,23 @@ double Solver::dualRayRadius(const std::vector<double>& ray) const {
   return radius;
 }
 
-double Solver::checkPrimalRay(const HighsSolution& point) const {
+Solver::Certificate Solver::checkPrimalRay(const HighsSolution& point) const {
   // Candidates are the current point and the displacement from the previous
   // point. If the iterates diverge, both are dominated by the direction of
   // divergence. The certificate is accepted if any dual feasible point must be
   // much larger than the problem data.
   const HighsLp& lp = *model_.lpOrig();
-  if (!lp.a_matrix_.isColwise()) return 0.0;
+  if (!lp.a_matrix_.isColwise()) return {};
   const Int n = lp.num_col_;
 
   double radius = primalRayRadius(point.col_value);
+  bool empty_box = primalRayBox(point.col_value, point);
   if (prev_point_valid_) {
     std::vector<double> d(n);
     for (Int j = 0; j < n; ++j)
       d[j] = point.col_value[j] - prev_point_.col_value[j];
     radius = std::max(radius, primalRayRadius(d));
+    empty_box = empty_box || primalRayBox(d, point);
   }
 
   double c_norm = 0.0;
@@ -1693,27 +1840,30 @@ double Solver::checkPrimalRay(const HighsSolution& point) const {
     c_norm = std::max(c_norm, std::abs(lp.col_cost_[j]));
   const double threshold = kCertificateMinRadius * (1.0 + c_norm);
 
-  logger_.printDetailed("Primal ray radius %.2e, threshold %.2e\n", radius,
-                        threshold);
-  return radius < threshold ? 0.0 : radius;
+  logger_.printDetailed("Primal ray radius %.2e, threshold %.2e, box %s\n",
+                        radius, threshold,
+                        empty_box ? "empty" : "not proven empty");
+  return {radius >= threshold, empty_box, radius};
 }
 
-double Solver::checkDualRay(const HighsSolution& point) const {
+Solver::Certificate Solver::checkDualRay(const HighsSolution& point) const {
   // Candidates are the current row duals and the displacement from the
   // previous point. If the iterates diverge, both are dominated by the
   // direction of divergence. The certificate is accepted if any feasible point
   // must be much larger than the problem data.
   const HighsLp& lp = *model_.lpOrig();
-  if (!lp.a_matrix_.isColwise()) return 0.0;
+  if (!lp.a_matrix_.isColwise()) return {};
   const Int n = lp.num_col_;
   const Int m = lp.num_row_;
 
   double radius = dualRayRadius(point.row_dual);
+  bool empty_box = dualRayBox(point.row_dual, point);
   if (prev_point_valid_) {
     std::vector<double> y(m);
     for (Int i = 0; i < m; ++i)
       y[i] = point.row_dual[i] - prev_point_.row_dual[i];
     radius = std::max(radius, dualRayRadius(y));
+    empty_box = empty_box || dualRayBox(y, point);
   }
 
   double bound_norm = 0.0;
@@ -1731,9 +1881,10 @@ double Solver::checkDualRay(const HighsSolution& point) const {
   }
   const double threshold = kCertificateMinRadius * (1.0 + bound_norm);
 
-  logger_.printDetailed("Dual ray radius %.2e, threshold %.2e\n", radius,
-                        threshold);
-  return radius < threshold ? 0.0 : radius;
+  logger_.printDetailed("Dual ray radius %.2e, threshold %.2e, box %s\n",
+                        radius, threshold,
+                        empty_box ? "empty" : "not proven empty");
+  return {radius >= threshold, empty_box, radius};
 }
 
 void Solver::resetAfterNan(Int iter) {

@@ -13,6 +13,9 @@ const double kIpmTolDefault = 1e-8;
 const double kDivergeTol = 1e3;
 const double kCertificateTol = 1e-6;
 const double kCertificateMinRadius = 1e3;
+const double kCertificateBox = 1e3;
+const Int kStuckWindow = 5;
+const double kStuckFactor = 0.5;
 const double kKktStagnationRelativeViolation = 10.0;
 
 // parameters for residual reduction test

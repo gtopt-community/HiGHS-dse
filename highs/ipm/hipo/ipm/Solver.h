@@ -73,6 +73,10 @@ class Solver {
   HighsSolution prev_point_;
   bool prev_point_valid_ = false;
 
+  // infeasibilities of each iteration, for stuckInfeasible
+  std::vector<double> pinf_window_;
+  std::vector<double> dinf_window_;
+
   // rows and columns absorbed by the regularisation at the last factorisation
   std::vector<Int> absorbed_rows_;
   std::vector<Int> absorbed_cols_;
@@ -377,10 +381,33 @@ class Solver {
   // point has norm at least R, as computed by primalRayRadius (resp
   // dualRayRadius). The certificate is accepted if R is larger than the norm of
   // the problem data (costs, resp bounds) times kCertificateMinRadius.
-  // Return R if the certificate is accepted, zero otherwise.
+  // Alternatively, the certificate is accepted if it proves that there is no
+  // dual (resp primal) feasible point in the box in which each entry is at most
+  // kCertificateBox times the size of that of the current point (primalRayBox,
+  // dualRayBox). This does not depend on the largest bound of the problem.
   // ===================================================================================
-  double checkPrimalRay(const HighsSolution& point) const;
-  double checkDualRay(const HighsSolution& point) const;
+  struct Certificate {
+    bool large_radius = false;
+    bool empty_box = false;
+    double radius = 0.0;
+    Certificate() = default;
+    Certificate(bool r, bool b, double v)
+        : large_radius(r), empty_box(b), radius(v) {}
+    bool valid() const { return large_radius || empty_box; }
+  };
+  Certificate checkPrimalRay(const HighsSolution& point) const;
+  Certificate checkDualRay(const HighsSolution& point) const;
+  bool primalRayBox(const std::vector<double>& ray,
+                    const HighsSolution& point) const;
+  bool dualRayBox(const std::vector<double>& ray,
+                  const HighsSolution& point) const;
+  void printCertificate(const Certificate& certificate, const char* name) const;
+
+  // True if the dual objective is above the primal one, the gap is open and the
+  // primal or dual infeasibility did not halve in the last kStuckWindow
+  // iterations: the usual path of a slightly infeasible problem, long before
+  // the ipm diverges or stagnates. To be called once per iteration.
+  bool stuckInfeasible();
   double primalRayRadius(const std::vector<double>& ray) const;
   double dualRayRadius(const std::vector<double>& ray) const;
 
