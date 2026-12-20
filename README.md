@@ -61,6 +61,9 @@ METIS orderings stay serial, as in 1.16.1.
 and takes less than half the time, but on at least one small convex QP it ends
 "Unknown" close to the optimum, where `v1` is optimal.
 
+Log: each run lists its options that differ from the defaults
+("Non-default options: ..."), and the header of HiPO names its engine.
+
 **ABI WARNING (intentional break):** the patch adds members to
 `HighsOptionsStruct`, which changes `sizeof(Highs)`. This fork is NOT a
 drop-in `libhighs.so` for binaries/plugins compiled against upstream HiGHS

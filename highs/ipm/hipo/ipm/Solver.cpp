@@ -95,8 +95,7 @@ void Solver::setOptions(const HighsOptions& highs_options) {
   options_.no_progress_crossover = highs_options.ipm_no_progress_crossover;
   options_.no_progress_crossover_tol =
       highs_options.ipm_no_progress_crossover_tolerance;
-  options_.limit_to_available_memory =
-      highs_options.hipo_stop_if_no_memory;
+  options_.limit_to_available_memory = highs_options.hipo_stop_if_no_memory;
   const double total_memory = totalMemoryBytes();
   options_.memory_limit = total_memory > 0 ? total_memory : kHighsInf;
   options_.nla = highs_options.hipo_system;
@@ -2065,6 +2064,7 @@ void Solver::printDiagnostics() const {
 void Solver::printInfo() const {
   std::stringstream log_stream;
   log_stream << "\nRunning HiPO\n";
+  log_stream << textline("Engine:") << "adaptive\n";
   log_stream << textline("Threads:") << highs::parallel::num_threads() << '\n';
 
   if (!options_.timeless_log) {

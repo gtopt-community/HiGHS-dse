@@ -260,6 +260,9 @@ HighsStatus writeOptionsToFile(
     const std::vector<OptionRecord*>& option_records,
     const bool report_only_deviations = false,
     const HighsFileType file_type = HighsFileType::kFull);
+// The options whose value isn't the default, as "name = value" separated by
+// commas, empty if there are none. Where the log goes isn't reported
+std::string optionDeviations(const std::vector<OptionRecord*>& option_records);
 void reportOptions(FILE* file, const HighsLogOptions& report_log_options,
                    const std::vector<OptionRecord*>& option_records,
                    const bool report_only_deviations = false,

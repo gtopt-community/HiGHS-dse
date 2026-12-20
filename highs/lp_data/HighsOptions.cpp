@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+#include <sstream>
 
 #include "HighsExternalApi.h"
 #include "util/HighsSolverSelect.h"
@@ -222,13 +223,12 @@ bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
   if (value == kHighsLuBackendString || value == kGtluLuBackendString ||
       value == kGtluBasisLuBackendString)
     return true;
-  highsLogUser(
-      report_log_options, HighsLogType::kError,
-      "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
-      name.c_str(),
-      joinOptionValues(
-          {kHighsLuBackendString, kGtluLuBackendString, kGtluBasisLuBackendString})
-          .c_str());
+  highsLogUser(report_log_options, HighsLogType::kError,
+               "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
+               name.c_str(),
+               joinOptionValues({kHighsLuBackendString, kGtluLuBackendString,
+                                 kGtluBasisLuBackendString})
+                   .c_str());
   return false;
 }
 
@@ -237,11 +237,11 @@ bool optionGtluOrderingOk(const HighsLogOptions& report_log_options,
   if (value == "natural" || value == "btf" || value == "btf_md" ||
       value == "btf_amd")
     return true;
-  highsLogUser(report_log_options, HighsLogType::kError,
-               "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
-               kGtluOrderingString.c_str(),
-               joinOptionValues({"natural", "btf", "btf_md", "btf_amd"})
-                   .c_str());
+  highsLogUser(
+      report_log_options, HighsLogType::kError,
+      "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
+      kGtluOrderingString.c_str(),
+      joinOptionValues({"natural", "btf", "btf_md", "btf_amd"}).c_str());
   return false;
 }
 
@@ -1001,6 +1001,41 @@ HighsStatus writeOptionsToFile(FILE* file, const HighsLogOptions& log_options,
   reportOptions(file, log_options, option_records, report_only_deviations,
                 file_type);
   return HighsStatus::kOk;
+}
+
+std::string optionDeviations(const std::vector<OptionRecord*>& option_records) {
+  std::stringstream deviations;
+  auto add = [&](const std::string& name) -> std::stringstream& {
+    if (deviations.tellp() > 0) deviations << ", ";
+    deviations << name << " = ";
+    return deviations;
+  };
+  for (OptionRecord* record : option_records) {
+    const std::string& name = record->name;
+    if (name == kLogFileString || name == "output_flag" ||
+        name == "log_to_console")
+      continue;
+    if (record->type == HighsOptionType::kBool) {
+      const auto& option = *static_cast<OptionRecordBool*>(record);
+      if (*option.value != option.default_value)
+        add(name) << (*option.value ? "true" : "false");
+    } else if (record->type == HighsOptionType::kInt) {
+      const auto& option = *static_cast<OptionRecordInt*>(record);
+      if (*option.value != option.default_value) add(name) << *option.value;
+    } else if (record->type == HighsOptionType::kDouble) {
+      const auto& option = *static_cast<OptionRecordDouble*>(record);
+      if (*option.value != option.default_value) add(name) << *option.value;
+    } else {
+      const auto& option = *static_cast<OptionRecordString*>(record);
+      // Passing options from one Highs to another makes strings lower case
+      std::string value = *option.value;
+      std::string default_value = option.default_value;
+      tolower(value);
+      tolower(default_value);
+      if (value != default_value) add(name) << *option.value;
+    }
+  }
+  return deviations.str();
 }
 
 void reportOptions(FILE* file, const HighsLogOptions& log_options,

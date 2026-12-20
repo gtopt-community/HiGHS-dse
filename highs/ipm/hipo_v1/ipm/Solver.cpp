@@ -1400,6 +1400,7 @@ void Solver::printOutput(bool reset) const {
 void Solver::printInfo() const {
   std::stringstream log_stream;
   log_stream << "\nRunning HiPO\n";
+  log_stream << textline("Engine:") << "v1\n";
   log_stream << textline("Threads:") << highs::parallel::num_threads() << '\n';
   logger_.print(log_stream.str().c_str());
 

@@ -1437,6 +1437,14 @@ HighsStatus Highs::calledOptimizeModel(OptimizeModelContext& context) {
   this->logHeader();
   // Level 2b of Highs::run()
 
+  // Say which options this run uses, if they aren't all the defaults
+  if (!optimize_model_running_ && options_.output_flag) {
+    const std::string deviations = optionDeviations(options_.records);
+    if (!deviations.empty())
+      highsLogUser(options_.log_options, HighsLogType::kInfo,
+                   "Non-default options: %s\n", deviations.c_str());
+  }
+
   if (optimizeModelPreChecks(context)) return context.status;
 
   // Apply all "mods" to the incumbent model, so that what follows
