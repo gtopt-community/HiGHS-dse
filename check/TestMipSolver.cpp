@@ -3189,6 +3189,8 @@ TEST_CASE("mip-simplex-scale-strategy-optimum", "[highs_test_mip_solver]") {
          strategy <= kSimplexScaleStrategyMax; strategy++) {
       Highs h;
       h.setOptionValue("output_flag", dev_run);
+      // The default gap allows objectives that differ by more than 1e-6
+      h.setOptionValue("mip_rel_gap", 0.0);
       REQUIRE(h.setOptionValue("simplex_scale_strategy", strategy) ==
               HighsStatus::kOk);
       REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
@@ -3339,6 +3341,8 @@ TEST_CASE("mip-root-user-basis", "[highs_test_mip_solver]") {
   // setBasis (after setSolution, which clears it), gives a dual bound
   // (1 and 2) and starts the first root LP (2). The optimum is unchanged,
   // for both senses; the log says which path was taken.
+  // A scheduler left by another test may have a different number of threads
+  HighsTaskExecutor::shutdown(true);
   for (const std::string model : {"egout", "flugpl", "lseu", "rgn"}) {
     for (const bool maximize : {false, true}) {
       const std::string model_file =
