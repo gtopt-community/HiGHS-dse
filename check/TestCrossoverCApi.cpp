@@ -142,7 +142,7 @@ TEST_CASE("crossover-c-api-metadata", "[highs_crossover_c_api]") {
   REQUIRE(highs_xover_abi_version() == HIGHS_XOVER_ABI_VERSION);
   const char* info = highs_xover_build_info();
   REQUIRE(info != nullptr);
-  REQUIRE(std::string(info).find("gtopt-1.16.1-dse.3") != std::string::npos);
+  REQUIRE(std::string(info).find("gtopt-1.16.1-dse.4") != std::string::npos);
   REQUIRE(std::string(info).find("IPX") != std::string::npos);
 }
 
