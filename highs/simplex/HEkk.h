@@ -126,10 +126,10 @@ class HEkk {
   // basic rows in row order), are carried over - extended with unit
   // weights for the new rows - instead of being recomputed at the next
   // dual simplex solve
-  void addRows(const HighsLp& lp, const HighsSparseMatrix& scaled_ar_matrix,
-               const bool carry_over_dse_weights = false,
-               const std::vector<double>& carried_dse_weights =
-                   std::vector<double>());
+  void addRows(
+      const HighsLp& lp, const HighsSparseMatrix& scaled_ar_matrix,
+      const bool carry_over_dse_weights = false,
+      const std::vector<double>& carried_dse_weights = std::vector<double>());
   // If dual steepest edge weights are known for the resident basis -
   // whose basic variables are listed in resident_basic_index, a
   // snapshot taken by the caller before the resident basis could be
@@ -244,8 +244,7 @@ class HEkk {
   // changes the space that the weights are norms in - can be detected
   bool dual_edge_weights_carried_ = false;
   bool dual_edge_weights_carried_scale_has_scaling_ = false;
-  HighsInt dual_edge_weights_carried_scale_strategy_ =
-      kSimplexScaleStrategyOff;
+  HighsInt dual_edge_weights_carried_scale_strategy_ = kSimplexScaleStrategyOff;
 
   bool simplex_in_scaled_space_;
   HighsSparseMatrix ar_matrix_;
@@ -335,7 +334,10 @@ class HEkk {
   void computeDualObjectiveValue(const HighsInt phase = 2);
   bool rebuildRefactor(HighsInt rebuild_reason);
   HighsInt computeFactor();
-  void computeDualSteepestEdgeWeights(const bool initial = false);
+  // Compute the dual steepest edge weights, returning how many were computed
+  // before reaching the time limit or, for the initial weights, the limit on
+  // the work. If not all were computed, unit weights are used
+  HighsInt computeDualSteepestEdgeWeights(const bool initial = false);
   // If the dual steepest edge weights were carried over - when rows or
   // columns were added, or when a basis with the same basic variables
   // as the resident basis was set - but the scaling of the LP has

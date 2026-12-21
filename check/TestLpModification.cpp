@@ -1,6 +1,8 @@
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <thread>
 
 #include "Avgas.h"
 #include "HCheckConfig.h"
@@ -2793,8 +2795,8 @@ TEST_CASE("LP-add-rows-dse-weight-carryover", "[highs_test_lp_modification]") {
     // that the re-solves don't switch to Devex
     REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
-    REQUIRE(highs.setOptionValue("simplex_strategy",
-                                 kSimplexStrategyDual) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("simplex_strategy", kSimplexStrategyDual) ==
+            HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("simplex_dual_edge_weight_strategy",
                                  kSimplexEdgeWeightStrategySteepestEdge) ==
             HighsStatus::kOk);
@@ -2805,8 +2807,7 @@ TEST_CASE("LP-add-rows-dse-weight-carryover", "[highs_test_lp_modification]") {
     REQUIRE(highs.addCols(base_num_col, base_cost, base_lower, base_upper, 0,
                           nullptr, nullptr, nullptr) == HighsStatus::kOk);
     REQUIRE(highs.addRow(base_row_lower, base_row_upper, base_num_nz,
-                         base_index,
-                         base_value) == HighsStatus::kOk);
+                         base_index, base_value) == HighsStatus::kOk);
     REQUIRE(highs.run() == HighsStatus::kOk);
     REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
     double objective;
@@ -2816,8 +2817,7 @@ TEST_CASE("LP-add-rows-dse-weight-carryover", "[highs_test_lp_modification]") {
 
     for (HighsInt k = 0; k < num_add; k++) {
       REQUIRE(highs.addRow(add_lower[k], add_upper[k], add_num_nz[k],
-                           add_index[k],
-                           add_value[k]) == HighsStatus::kOk);
+                           add_index[k], add_value[k]) == HighsStatus::kOk);
       REQUIRE(highs.run() == HighsStatus::kOk);
       REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
       REQUIRE(highs.getInfoValue("objective_function_value", objective) ==
@@ -3867,18 +3867,10 @@ TEST_CASE("LP-delete-rows-dse-weight-carryover",
   }
 }
 
-// The initial dual steepest edge weights of a dual simplex solve from
-// an advanced (non-logical) basis set on a freshly passed LP (option
-// "dual_steepest_edge_initial_weights"): computed exactly - one BTRAN
-// per row, the default - or replaced by unit weights or by Devex. The
-// LP is 25fv47 with an objective cut that cuts off its optimum, and
-// the advanced basis is the optimal basis of 25fv47 with the cut row
-// basic, so the basis is dual feasible but far from primal feasible
-// (not near-optimal, which would select Devex anyway). Every choice
-// must reach the optimum of the cold solve, and the log (detailed
-// level) must name the choice made
-TEST_CASE("LP-dse-initial-weights-advanced-basis",
-          "[highs_test_lp_modification]") {
+// 25fv47 with an objective cut that cuts off its optimum, and the optimal
+// basis of 25fv47 with the cut row basic: dual feasible, but far from primal
+// feasible. Returns the optimal objective of the LP with the cut
+static double advancedBasisLp(HighsLp& lp, HighsBasis& basis) {
   const std::string model_file =
       std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
   Highs base;
@@ -3887,9 +3879,9 @@ TEST_CASE("LP-dse-initial-weights-advanced-basis",
   REQUIRE(base.run() == HighsStatus::kOk);
   REQUIRE(base.getModelStatus() == HighsModelStatus::kOptimal);
   const double base_objective = base.getInfo().objective_function_value;
-  HighsBasis basis = base.getBasis();
+  basis = base.getBasis();
   REQUIRE(basis.valid);
-  HighsLp lp = base.getLp();
+  lp = base.getLp();
   // Objective cut c^T x >= base_objective + delta (25fv47 minimizes)
   REQUIRE(lp.sense_ == ObjSense::kMinimize);
   const double delta = 1e-2 * std::max(1.0, std::fabs(base_objective));
@@ -3913,6 +3905,24 @@ TEST_CASE("LP-dse-initial-weights-advanced-basis",
   const double cold_objective = cut_lp.getInfo().objective_function_value;
   REQUIRE(cold_objective >= base_objective + 0.5 * delta);
   basis.row_status.push_back(HighsBasisStatus::kBasic);
+  return cold_objective;
+}
+
+// The initial dual steepest edge weights of a dual simplex solve from
+// an advanced (non-logical) basis set on a freshly passed LP (option
+// "dual_steepest_edge_initial_weights"): computed exactly - one BTRAN
+// per row, the default - or replaced by unit weights or by Devex. The
+// LP is 25fv47 with an objective cut that cuts off its optimum, and
+// the advanced basis is the optimal basis of 25fv47 with the cut row
+// basic, so the basis is dual feasible but far from primal feasible
+// (not near-optimal, which would select Devex anyway). Every choice
+// must reach the optimum of the cold solve, and the log (detailed
+// level) must name the choice made
+TEST_CASE("LP-dse-initial-weights-advanced-basis",
+          "[highs_test_lp_modification]") {
+  HighsLp lp;
+  HighsBasis basis;
+  const double cold_objective = advancedBasisLp(lp, basis);
 
   const std::vector<std::string> expected_log = {
       "Basis is not logical, so compute steepest edge weights",
@@ -3971,6 +3981,109 @@ TEST_CASE("LP-dse-initial-weights-advanced-basis",
   REQUIRE(highs.getOptionValue("dual_steepest_edge_initial_weights", value) ==
           HighsStatus::kOk);
   REQUIRE(value == kDualSteepestEdgeInitialWeightsExact);
+}
+
+// Solve with the dual simplex method from an advanced basis, returning how
+// many exact initial dual steepest edge weights were computed before a limit,
+// or -1 if no limit was reached. With wait_for_time_limit, the time limit
+// passes once the solver says that it will compute the weights
+static HighsInt numExactInitialWeights(Highs& highs, const HighsLp& lp,
+                                       const HighsBasis& basis,
+                                       const bool wait_for_time_limit,
+                                       bool& compute_weights) {
+  highs.setOptionValue("output_flag", true);
+  highs.setOptionValue("log_to_console", dev_run);
+  highs.setOptionValue("log_dev_level", kHighsLogDevLevelDetailed);
+  highs.setOptionValue("solver", "simplex");
+  highs.setOptionValue("presolve", "off");
+  highs.setOptionValue("simplex_strategy", kSimplexStrategyDual);
+  REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+  REQUIRE(highs.setBasis(basis) == HighsStatus::kOk);
+  HighsInt num_computed = -1;
+  compute_weights = false;
+  highs.setCallback([&](int callback_type, const std::string& message,
+                        const HighsCallbackOutput*, HighsCallbackInput*,
+                        void*) {
+    if (callback_type != kCallbackLogging) return;
+    if (message.find("so compute steepest edge weights") != std::string::npos) {
+      compute_weights = true;
+      while (wait_for_time_limit &&
+             highs.getRunTime() <= 1.01 * highs.getOptions().time_limit)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    int num, num_row;
+    if (std::sscanf(message.c_str(), "Computed %d of %d steepest edge weights",
+                    &num, &num_row) == 2) {
+      REQUIRE(num_row == lp.num_row_);
+      num_computed = num;
+    }
+  });
+  highs.startCallback(kCallbackLogging);
+  highs.run();
+  highs.stopCallback(kCallbackLogging);
+  return num_computed;
+}
+
+// The work to compute the exact weights is limited, relative to the work to
+// factorize the basis, by dual_steepest_edge_initial_weights_max_work. The
+// solve continues with unit weights, reaches the optimum, and is reproducible
+TEST_CASE("LP-dse-initial-weights-max-work", "[highs_test_lp_modification]") {
+  HighsLp lp;
+  HighsBasis basis;
+  const double cold_objective = advancedBasisLp(lp, basis);
+  HighsInt previous_num_computed = -1;
+  for (const double max_work : {0.0, 0.1, 1.0, 1e6, kHighsInf}) {
+    HighsInt num_computed[2];
+    HighsInt iterations[2];
+    for (HighsInt k = 0; k < 2; k++) {
+      Highs highs;
+      REQUIRE(highs.setOptionValue(
+                  "dual_steepest_edge_initial_weights_max_work", max_work) ==
+              HighsStatus::kOk);
+      bool compute_weights;
+      num_computed[k] =
+          numExactInitialWeights(highs, lp, basis, false, compute_weights);
+      REQUIRE(compute_weights);
+      REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(std::fabs(highs.getInfo().objective_function_value -
+                        cold_objective) <=
+              1e-8 * std::max(1.0, std::fabs(cold_objective)));
+      iterations[k] = highs.getInfo().simplex_iteration_count;
+    }
+    REQUIRE(num_computed[0] == num_computed[1]);
+    REQUIRE(iterations[0] == iterations[1]);
+    if (max_work == 0.0) {
+      // The first weight uses up the limit
+      REQUIRE(num_computed[0] == 1);
+    } else if (max_work >= 1e6) {
+      REQUIRE(num_computed[0] == -1);
+    } else {
+      REQUIRE(num_computed[0] > previous_num_computed);
+      REQUIRE(num_computed[0] < lp.num_row_);
+    }
+    previous_num_computed = num_computed[0];
+  }
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  REQUIRE(highs.setOptionValue("dual_steepest_edge_initial_weights_max_work",
+                               -1.0) == HighsStatus::kError);
+}
+
+// The time limit is checked when computing the exact weights: when it passes
+// before the first one, none is computed
+TEST_CASE("LP-dse-initial-weights-time-limit", "[highs_test_lp_modification]") {
+  HighsLp lp;
+  HighsBasis basis;
+  advancedBasisLp(lp, basis);
+  Highs highs;
+  REQUIRE(highs.setOptionValue("time_limit", 2.0) == HighsStatus::kOk);
+  bool compute_weights;
+  const HighsInt num_computed =
+      numExactInitialWeights(highs, lp, basis, true, compute_weights);
+  REQUIRE(compute_weights);
+  REQUIRE(num_computed == 0);
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kTimeLimit);
+  REQUIRE(highs.getInfo().simplex_iteration_count == 0);
 }
 
 TEST_CASE("change-col-integrality-one-by-one", "[highs_lp_modification]") {

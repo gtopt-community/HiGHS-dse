@@ -3119,9 +3119,12 @@ TEST_CASE("mip-lp-solver-hipo-options", "[highs_test_mip_solver]") {
             HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("hipo_serial_blas", false) ==
             HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("dual_steepest_edge_initial_weights_max_work",
+                                 10.0) == HighsStatus::kOk);
     Highs lp_solver;
     passLpSolverOptions(lp_solver, highs.getOptions());
     const HighsOptions& options = lp_solver.getOptions();
+    REQUIRE(options.dual_steepest_edge_initial_weights_max_work == 10.0);
     REQUIRE(options.hipo_engine == engine);
     REQUIRE(options.hipo_system == "normaleq");
     REQUIRE(options.hipo_ordering == "amd");

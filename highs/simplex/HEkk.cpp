@@ -2272,7 +2272,7 @@ void HEkk::setCarriedDualEdgeWeights(
   this->dual_edge_weights_carried_scale_strategy_ = lp.scale_.strategy;
 }
 
-void HEkk::computeDualSteepestEdgeWeights(const bool initial) {
+HighsInt HEkk::computeDualSteepestEdgeWeights(const bool initial) {
   // The weights are computed afresh, so they are not carried over
   this->dual_edge_weights_carried_ = false;
   if (analysis_.analyse_simplex_time) {
@@ -2284,16 +2284,39 @@ void HEkk::computeDualSteepestEdgeWeights(const bool initial) {
   row_ep.setup(num_row);
   assert((HighsInt)dual_edge_weight_.size() >= num_row);
   // One BTRAN per row can take many minutes for a large LP, so check the time
-  // limit. When it is reached, the solve stops before using the other weights
-  const HighsInt kTimeCheckFrequency = 1000;
-  for (HighsInt iRow = 0; iRow < num_row; iRow++) {
-    if (iRow % kTimeCheckFrequency == 0 && options_->time_limit < kHighsInf &&
+  // limit and, for initial weights, the limit on the work. This is measured
+  // with synthetic ticks, so that a solve is reproducible. A solve that is not
+  // hyper-sparse passes through all the rows, for which there are no ticks
+  const double max_work =
+      initial ? options_->dual_steepest_edge_initial_weights_max_work *
+                    std::max(build_synthetic_tick_, 80.0 * num_row)
+              : kHighsInf;
+  const HighsInt kTimeCheckFrequency = 100;
+  double work = 0;
+  HighsInt num_computed = 0;
+  bool time_limit = false;
+  for (; num_computed < num_row; num_computed++) {
+    if (work > max_work) break;
+    if (num_computed % kTimeCheckFrequency == 0 &&
+        options_->time_limit < kHighsInf &&
         timer_->read() > options_->time_limit) {
-      std::fill(dual_edge_weight_.begin() + iRow,
-                dual_edge_weight_.begin() + num_row, 1.0);
+      time_limit = true;
       break;
     }
-    dual_edge_weight_[iRow] = computeDualSteepestEdgeWeight(iRow, row_ep);
+    const bool expect_dense = info_.row_ep_density > kHyperBtranL;
+    dual_edge_weight_[num_computed] =
+        computeDualSteepestEdgeWeight(num_computed, row_ep);
+    const bool dense = expect_dense || row_ep.count > kHyperCancel * num_row;
+    work += row_ep.synthetic_tick + 20.0 + (dense ? 20.0 * num_row : 0.0);
+  }
+  if (num_computed < num_row) {
+    // Weights that are exact only for some rows would favour the others
+    std::fill_n(dual_edge_weight_.begin(), num_row, 1.0);
+    highsLogDev(options_->log_options, HighsLogType::kDetailed,
+                "Computed %" HIGHSINT_FORMAT " of %" HIGHSINT_FORMAT
+                " steepest edge weights before the %s limit: use unit "
+                "weights\n",
+                num_computed, num_row, time_limit ? "time" : "work");
   }
   if (analysis_.analyse_simplex_time) {
     analysis_.simplexTimerStop(SimplexIzDseWtClock);
@@ -2302,9 +2325,10 @@ void HEkk::computeDualSteepestEdgeWeights(const bool initial) {
       double IzDseWtTT = analysis_.simplexTimerRead(SimplexIzDseWtClock);
       highsLogDev(options_->log_options, HighsLogType::kDetailed,
                   "Computed %" HIGHSINT_FORMAT " initial DSE weights in %gs\n",
-                  num_row, IzDseWtTT);
+                  num_computed, IzDseWtTT);
     }
   }
+  return num_computed;
 }
 
 double HEkk::computeDualSteepestEdgeWeight(const HighsInt iRow,
