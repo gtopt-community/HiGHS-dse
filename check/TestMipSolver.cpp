@@ -3114,6 +3114,9 @@ TEST_CASE("mip-lp-solver-hipo-options", "[highs_test_mip_solver]") {
             HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("hipo_ordering", "amd") == HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("hipo_block_size", 64) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("dual_steepest_edge_initial_weights",
+                                 kDualSteepestEdgeInitialWeightsUnit) ==
+            HighsStatus::kOk);
     REQUIRE(highs.setOptionValue("hipo_serial_blas", false) ==
             HighsStatus::kOk);
     Highs lp_solver;
@@ -3123,6 +3126,8 @@ TEST_CASE("mip-lp-solver-hipo-options", "[highs_test_mip_solver]") {
     REQUIRE(options.hipo_system == "normaleq");
     REQUIRE(options.hipo_ordering == "amd");
     REQUIRE(options.hipo_block_size == 64);
+    REQUIRE(options.dual_steepest_edge_initial_weights ==
+            kDualSteepestEdgeInitialWeightsUnit);
     REQUIRE(!options.hipo_serial_blas);
   }
 }

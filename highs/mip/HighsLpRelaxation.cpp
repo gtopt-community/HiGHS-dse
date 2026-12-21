@@ -214,6 +214,8 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
   lp_solver.setOptionValue(
       "ipm_cleanup_near_optimal_max_primal_infeasibility",
       options.ipm_cleanup_near_optimal_max_primal_infeasibility);
+  lp_solver.setOptionValue("dual_steepest_edge_initial_weights",
+                           options.dual_steepest_edge_initial_weights);
   lp_solver.setOptionValue("carry_over_dse_weights_when_adding_rows",
                            options.carry_over_dse_weights_when_adding_rows);
   lp_solver.setOptionValue("carry_over_dse_weights_when_deleting_rows",

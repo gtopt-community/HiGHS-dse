@@ -2283,8 +2283,18 @@ void HEkk::computeDualSteepestEdgeWeights(const bool initial) {
   HVector row_ep;
   row_ep.setup(num_row);
   assert((HighsInt)dual_edge_weight_.size() >= num_row);
-  for (HighsInt iRow = 0; iRow < num_row; iRow++)
+  // One BTRAN per row can take many minutes for a large LP, so check the time
+  // limit. When it is reached, the solve stops before using the other weights
+  const HighsInt kTimeCheckFrequency = 1000;
+  for (HighsInt iRow = 0; iRow < num_row; iRow++) {
+    if (iRow % kTimeCheckFrequency == 0 && options_->time_limit < kHighsInf &&
+        timer_->read() > options_->time_limit) {
+      std::fill(dual_edge_weight_.begin() + iRow,
+                dual_edge_weight_.begin() + num_row, 1.0);
+      break;
+    }
     dual_edge_weight_[iRow] = computeDualSteepestEdgeWeight(iRow, row_ep);
+  }
   if (analysis_.analyse_simplex_time) {
     analysis_.simplexTimerStop(SimplexIzDseWtClock);
     analysis_.simplexTimerStop(DseIzClock);
