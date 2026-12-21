@@ -3103,6 +3103,30 @@ TEST_CASE("mip-lp-solver-lu-backend", "[highs_test_mip_solver]") {
   }
 }
 
+TEST_CASE("mip-lp-solver-hipo-options", "[highs_test_mip_solver]") {
+  // The root LP of a MIP is solved by HiPO with the options of the user, as an
+  // LP is
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  for (const std::string engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    REQUIRE(highs.setOptionValue("hipo_engine", engine) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("hipo_system", "normaleq") ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("hipo_ordering", "amd") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("hipo_block_size", 64) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("hipo_serial_blas", false) ==
+            HighsStatus::kOk);
+    Highs lp_solver;
+    passLpSolverOptions(lp_solver, highs.getOptions());
+    const HighsOptions& options = lp_solver.getOptions();
+    REQUIRE(options.hipo_engine == engine);
+    REQUIRE(options.hipo_system == "normaleq");
+    REQUIRE(options.hipo_ordering == "amd");
+    REQUIRE(options.hipo_block_size == 64);
+    REQUIRE(!options.hipo_serial_blas);
+  }
+}
+
 TEST_CASE("mip-ipm-cleanup-simplex-strategy", "[highs_test_mip_solver]") {
   // The clean-up strategy after an imprecise IPM crossover reaches the
   // MIP's LP relaxation and its heuristic copies
