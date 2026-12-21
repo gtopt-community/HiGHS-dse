@@ -617,9 +617,13 @@ Int FactorHighsSolver::chooseOrdering(const std::vector<Int>& rows,
     failure[i] =
         FH.analyse(symbolics[i], ptr.size() - 1, rows.size(), rows.data(),
                    ptr.data(), signs.data(), permutations[i].data());
-    logger_.printInfo("Finished %s for %s: ordering %.2f, symbolic %.2f\n",
-                      orderings_to_try[i].c_str(), nla.c_str(), ordering_time,
-                      clock.stop() - ordering_time);
+    if (options_.timeless_log)
+      logger_.printInfo("Finished %s for %s\n", orderings_to_try[i].c_str(),
+                        nla.c_str());
+    else
+      logger_.printInfo("Finished %s for %s: ordering %.2f, symbolic %.2f\n",
+                        orderings_to_try[i].c_str(), nla.c_str(), ordering_time,
+                        clock.stop() - ordering_time);
 
     if (failure[i] && logger_.debug(2)) {
       logger_.print("Failed symbolic:");
