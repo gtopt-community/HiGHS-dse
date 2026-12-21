@@ -168,10 +168,9 @@ Int FactorHighsSolver::factorAS(const std::vector<double>& scaling) {
   kkt_.buildASvalues(scaling);
 
   // set static regularisation, since it may have changed
-  std::vector<double> static_reg;
-  kkt_.staticReg(static_reg);
-  FH_.setRegularisationEntries(static_reg.data(),
-                               static_cast<Int>(static_reg.size()));
+  kkt_.staticReg(static_reg_);
+  FH_.setRegularisationEntries(static_reg_.data(),
+                               static_cast<Int>(static_reg_.size()));
 
   Clock clock;
   if (factorise(kkt_.rowsAS.data(), kkt_.ptrAS.data(), kkt_.valAS.data()))
@@ -190,10 +189,9 @@ Int FactorHighsSolver::factorNE(const std::vector<double>& scaling) {
   kkt_.buildNEvalues(scaling);
 
   // set static regularisation, since it may have changed
-  std::vector<double> static_reg;
-  kkt_.staticReg(static_reg);
-  FH_.setRegularisationEntries(static_reg.data(),
-                               static_cast<Int>(static_reg.size()));
+  kkt_.staticReg(static_reg_);
+  FH_.setRegularisationEntries(static_reg_.data(),
+                               static_cast<Int>(static_reg_.size()));
 
   Clock clock;
   if (factorise(kkt_.rowsNE.data(), kkt_.ptrNE.data(), kkt_.valNE.data()))
@@ -842,12 +840,15 @@ void FactorHighsSolver::getReg(std::vector<double>& Rp,
   if (kkt_.isAS()) {
     // FH returns the perturbation added to the diagonal of the augmented
     // system. In the (1,1) block, -(Theta^-1+Q+Rp), this is -Rp.
-    std::vector<double> reg(n + m);
-    FH_.getRegularisation(reg.data());
+    const std::vector<double>& reg = FH_.regularisation();
     Rp.resize(n);
     Rd.resize(m);
-    for (Int i = 0; i < n; ++i) Rp[i] = -reg[i];
-    for (Int i = 0; i < m; ++i) Rd[i] = reg[n + i];
+    forVector(n, [&](Int start, Int end) {
+      for (Int i = start; i < end; ++i) Rp[i] = -reg[i];
+    });
+    forVector(m, [&](Int start, Int end) {
+      for (Int i = start; i < end; ++i) Rd[i] = reg[n + i];
+    });
   } else {
     assert(kkt_.isNE());
     // Primal regularisation is added to Theta^-1 when forming the normal
@@ -864,26 +865,32 @@ Int64 FactorHighsSolver::baseBytes() const {
 }
 
 Int64 FactorHighsSolver::heldBytes() const {
-  return FH_.heldBytes() + vectorBytes(as_buffer_);
+  return FH_.heldBytes() + vectorBytes(as_buffer_) + vectorBytes(static_reg_) +
+         vectorBytes(fh_info_.unreg_pivots);
 }
 
 void FactorHighsSolver::getFactorInfo(FactorInfo& info) {
   const Int n = model_.n();
   const Int m = model_.m();
 
-  FHinfo fh_info;
+  FHinfo& fh_info = fh_info_;
   FH_.getInfo(fh_info);
 
   if (kkt_.isAS()) {
     // pivots of the (1,1) block are expected to be negative
     info.Px.resize(n);
     info.Py.resize(m);
-    for (Int i = 0; i < n; ++i) info.Px[i] = -fh_info.unreg_pivots[i];
-    for (Int i = 0; i < m; ++i) info.Py[i] = fh_info.unreg_pivots[n + i];
+    forVector(n, [&](Int start, Int end) {
+      for (Int i = start; i < end; ++i) info.Px[i] = -fh_info.unreg_pivots[i];
+    });
+    forVector(m, [&](Int start, Int end) {
+      for (Int i = start; i < end; ++i)
+        info.Py[i] = fh_info.unreg_pivots[n + i];
+    });
   } else {
     assert(kkt_.isNE());
     info.Px.clear();
-    info.Py = std::move(fh_info.unreg_pivots);
+    info.Py.swap(fh_info.unreg_pivots);
   }
 
   info.num_2x2 = fh_info.num_2x2;

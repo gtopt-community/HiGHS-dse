@@ -1,6 +1,7 @@
 #include "KktMatrix.h"
 
 #include "ipm/hipo/auxiliary/Auxiliary.h"
+#include "ipm/hipo/auxiliary/VectorOperations.h"
 
 namespace hipo {
 
@@ -93,10 +94,13 @@ Int KktMatrix::buildASvalues(const std::vector<double>& scaling) {
   const HighsHessian& Q = model.Q();
   const Int n = model.A().num_col_;
 
-  for (Int i = 0; i < n; ++i) {
-    valAS[ptrAS[i]] = scaling.empty() ? -1.0 : -scaling[i];
-    if (model.qp()) valAS[ptrAS[i]] -= model.Q().diag(i);
-  }
+  forVector(n, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      double val = scaling.empty() ? -1.0 : -scaling[i];
+      if (model.qp()) val -= model.Q().diag(i);
+      valAS[ptrAS[i]] = val;
+    }
+  });
 
   info.times[kMatrixValuesTime] += clock.stop();
 
@@ -364,10 +368,14 @@ std::string KktMatrix::nla() const {
 void KktMatrix::staticReg(std::vector<double>& reg) const {
   const Int n = model.n();
   const Int m = model.m();
-  reg.clear();
-  if (isAS())
-    for (Int j = 0; j < n; ++j) reg.push_back(controls.regP(j));
-  for (Int i = 0; i < m; ++i) reg.push_back(controls.regD(i));
+  const Int offset = isAS() ? n : 0;
+  reg.resize(offset + m);
+  forVector(offset, [&](Int start, Int end) {
+    for (Int j = start; j < end; ++j) reg[j] = controls.regP(j);
+  });
+  forVector(m, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) reg[offset + i] = controls.regD(i);
+  });
 }
 
 bool KktMatrix::isAS() const { return AS_ready && !NE_ready; }

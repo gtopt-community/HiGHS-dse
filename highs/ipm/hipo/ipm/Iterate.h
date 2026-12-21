@@ -23,7 +23,6 @@ struct NewtonDir {
 
   NewtonDir(Int m, Int n);
   void clear();
-  void add(const NewtonDir& d);
   // *this = a + b
   void setSum(const NewtonDir& a, const NewtonDir& b);
   void swap(NewtonDir& d);
@@ -77,8 +76,11 @@ struct Iterate {
   // clear existing data
   void clearIter();
   void clearRes();
-  void clearDir();
   void clearIres();
+
+  // check if every component is finite, with one pass over the vectors
+  bool isIterFinite() const;
+  bool isDirFinite(const NewtonDir& d) const;
 
   // check if any component is nan or infinite
   bool isNan() const;
@@ -155,7 +157,7 @@ struct Iterate {
   // (the computation of res7 takes into account only the components for which
   // the correspoding upper/lower bounds are finite)
   // ===================================================================================
-  std::vector<double> residual7(const Residuals& r) const;
+  void residual7(const Residuals& r, std::vector<double>& res7) const;
 
   // ===================================================================================
   // Compute:

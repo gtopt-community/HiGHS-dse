@@ -144,6 +144,7 @@ class FHsolver {
 
   // Extract the regularisation values used, including static and dynamic.
   void getRegularisation(double* reg);
+  const std::vector<double>& regularisation() const { return N_.reg(); }
 
   // Memory held for the factorisation and the solves, in bytes
   Int64 heldBytes() const { return memory_.heldBytes() + N_.heldBytes(); }

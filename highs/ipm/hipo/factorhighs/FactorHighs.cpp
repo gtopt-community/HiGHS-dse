@@ -7,6 +7,7 @@
 #include "ReturnValues.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
 #include "ipm/hipo/auxiliary/Logger.h"
+#include "ipm/hipo/auxiliary/VectorOperations.h"
 #include "parallel/HighsParallel.h"
 
 namespace hipo {
@@ -20,9 +21,13 @@ void FHsolver::setRegularisation(double reg_p, double reg_d) {
 }
 
 void FHsolver::setRegularisationEntries(const double* reg, Int n) {
-  if (reg)
-    memory_.static_reg.assign(reg, reg + n);
-  else
+  if (reg) {
+    memory_.static_reg.resize(n);
+    double* static_reg = memory_.static_reg.data();
+    forVector(n, [=](Int start, Int end) {
+      std::copy(reg + start, reg + end, static_reg + start);
+    });
+  } else
     memory_.static_reg.clear();
 }
 
@@ -97,7 +102,6 @@ void FHsolver::setParallel(bool tree, bool node) {
   options_.parallel_tree = tree;
   options_.parallel_node = node;
 }
-
 
 void FHsolver::setParallelSolve(bool forward, bool backward, bool diag) {
   options_.parallel_forward = forward;

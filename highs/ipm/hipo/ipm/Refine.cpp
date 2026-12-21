@@ -36,8 +36,9 @@ void Solver::refine(NewtonDir& delta) {
   for (Int iter = 0; iter < controls_.refine_max_iter; ++iter) {
     if (error < controls_.refine_tol) break;
 
-    correction.clear();
+    // every component is overwritten, unless the solve fails
     solve6x6(correction, it_->ires);
+    if (info_.error) correction.clear();
 
     temp.setSum(delta, correction);
 

@@ -19,9 +19,9 @@ void Numeric::computeAnySwaps() {
   // compute which blocks of columns require swaps
   // one entry per column, of which only the first n_blocks of each supernode
   // are used
-  any_swaps_.assign(swaps_.size(), 0);
+  vectorFill(any_swaps_, static_cast<Int>(swaps_.size()), (char)0);
   const Int nb = options_.nb;
-  for (Int sn = 0; sn < S_->sn(); ++sn) {
+  auto computeSn = [&](Int sn) {
     const Int sn_start = S_->snStart(sn);
     const Int sn_size = S_->snStart(sn + 1) - sn_start;
     const Int n_blocks = (sn_size - 1) / nb + 1;
@@ -35,7 +35,10 @@ void Numeric::computeAnySwaps() {
         }
       }
     }
-  }
+  };
+  forVector(S_->sn(), [&](Int start, Int end) {
+    for (Int sn = start; sn < end; ++sn) computeSn(sn);
+  });
 }
 
 Int Numeric::prepare() {
@@ -150,12 +153,12 @@ Int Numeric::backwardSolve(double* x, Int k) const {
   SOLVE_MULTIPLE(backwardSolve);
 }
 
-void Numeric::getReg(double* reg) {
+void Numeric::getReg(double* reg) const {
   std::memcpy(reg, total_reg_.data(), total_reg_.size() * sizeof(double));
 }
 
 void Numeric::getUnregPivots(std::vector<double>& unreg_pivots) const {
-  unreg_pivots = unreg_pivots_;
+  vectorCopy(unreg_pivots, unreg_pivots_);
 }
 
 Int64 Numeric::heldBytes() const {
@@ -166,10 +169,14 @@ Int64 Numeric::heldBytes() const {
 
 Int Numeric::num2x2() const {
   // only the first column of a 2x2 pivot stores a nonzero entry
-  Int num = 0;
-  for (double v : pivot_2x2_)
-    if (v != 0.0) ++num;
-  return num;
+  return reduceVector<Int>(
+      static_cast<Int>(pivot_2x2_.size()),
+      [&](Int start, Int end) {
+        Int num = 0;
+        for (Int i = start; i < end; ++i) num += pivot_2x2_[i] != 0.0;
+        return num;
+      },
+      [](Int& a, Int b) { a += b; });
 }
 
 void Numeric::inertia(Int& pos, Int& neg, Int& zero, double tol) const {

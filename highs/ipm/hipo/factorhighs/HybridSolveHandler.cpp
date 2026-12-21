@@ -5,6 +5,7 @@
 #include "FactorHighsSettings.h"
 #include "Swaps.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
+#include "ipm/hipo/auxiliary/VectorOperations.h"
 #include "parallel/HighsParallel.h"
 
 namespace hipo {
@@ -514,13 +515,34 @@ void HybridSolveHandler::diagSolve(double* x) const {
 
 void HybridSolveHandler::inertia(Int& pos, Int& neg, Int& zero,
                                  double tol) const {
-  pos = 0;
-  neg = 0;
-  zero = 0;
+  struct Inertia {
+    Int pos = 0;
+    Int neg = 0;
+    Int zero = 0;
+  };
+  const Inertia inertia = reduceVector<Inertia>(
+      S_.sn(),
+      [&](Int start, Int end) {
+        Inertia local;
+        inertiaRange(start, end, local.pos, local.neg, local.zero, tol);
+        return local;
+      },
+      [](Inertia& a, const Inertia& b) {
+        a.pos += b.pos;
+        a.neg += b.neg;
+        a.zero += b.zero;
+      });
+  pos = inertia.pos;
+  neg = inertia.neg;
+  zero = inertia.zero;
+}
 
+void HybridSolveHandler::inertiaRange(Int sn_begin, Int sn_end, Int& pos,
+                                      Int& neg, Int& zero, double tol) const {
+  // Add the inertia of the supernodes in a range to pos, neg and zero
   const Int nb = options_.nb;
 
-  for (Int sn = 0; sn < S_.sn(); ++sn) {
+  for (Int sn = sn_begin; sn < sn_end; ++sn) {
     // leading size of supernode
     const Int ldSn = S_.ptr(sn + 1) - S_.ptr(sn);
 

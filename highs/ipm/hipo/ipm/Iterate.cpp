@@ -1,5 +1,6 @@
 #include "Iterate.h"
 
+#include <array>
 #include <cmath>
 
 #include "Parameters.h"
@@ -31,26 +32,31 @@ Int64 Iterate::heldBytes() const {
 NewtonDir::NewtonDir(Int m, Int n)
     : x(n, 0.0), y(m, 0.0), xl(n, 0.0), xu(n, 0.0), zl(n, 0.0), zu(n, 0.0) {}
 
+// Vectors of a direction with one entry per column; y has one per row
+static const std::array<std::vector<double> NewtonDir::*, 5> kColumnVectors = {
+    {&NewtonDir::x, &NewtonDir::xl, &NewtonDir::xu, &NewtonDir::zl,
+     &NewtonDir::zu}};
+
 void NewtonDir::clear() {
-  for (std::vector<double>* v : {&x, &y, &xl, &xu, &zl, &zu})
-    forVector(static_cast<Int>(v->size()), [&](Int start, Int end) {
-      std::fill(v->begin() + start, v->begin() + end, 0.0);
-    });
+  forVector(static_cast<Int>(y.size()), [&](Int start, Int end) {
+    std::fill(y.begin() + start, y.begin() + end, 0.0);
+  });
+  forVector(static_cast<Int>(x.size()), [&](Int start, Int end) {
+    for (auto v : kColumnVectors)
+      std::fill((this->*v).begin() + start, (this->*v).begin() + end, 0.0);
+  });
 }
 
 void NewtonDir::setSum(const NewtonDir& a, const NewtonDir& b) {
   auto sum = [](std::vector<double>& v, const std::vector<double>& va,
-                const std::vector<double>& vb) {
-    forVector(static_cast<Int>(v.size()), [&](Int start, Int end) {
-      for (Int i = start; i < end; ++i) v[i] = va[i] + vb[i];
-    });
+                const std::vector<double>& vb, Int start, Int end) {
+    for (Int i = start; i < end; ++i) v[i] = va[i] + vb[i];
   };
-  sum(x, a.x, b.x);
-  sum(y, a.y, b.y);
-  sum(xl, a.xl, b.xl);
-  sum(xu, a.xu, b.xu);
-  sum(zl, a.zl, b.zl);
-  sum(zu, a.zu, b.zu);
+  forVector(static_cast<Int>(y.size()),
+            [&](Int start, Int end) { sum(y, a.y, b.y, start, end); });
+  forVector(static_cast<Int>(x.size()), [&](Int start, Int end) {
+    for (auto v : kColumnVectors) sum(this->*v, a.*v, b.*v, start, end);
+  });
 }
 
 void NewtonDir::swap(NewtonDir& d) {
@@ -60,15 +66,6 @@ void NewtonDir::swap(NewtonDir& d) {
   xu.swap(d.xu);
   zl.swap(d.zl);
   zu.swap(d.zu);
-}
-
-void NewtonDir::add(const NewtonDir& d) {
-  vectorAdd(x, 1.0, d.x, 1.0);
-  vectorAdd(y, 1.0, d.y, 1.0);
-  vectorAdd(xl, 1.0, d.xl, 1.0);
-  vectorAdd(xu, 1.0, d.xu, 1.0);
-  vectorAdd(zl, 1.0, d.zl, 1.0);
-  vectorAdd(zu, 1.0, d.zu, 1.0);
 }
 
 Iterate::Iterate(Model& model_input, Info& info_input, const SolverControls& c)
@@ -90,6 +87,16 @@ bool Iterate::isNan() const {
 bool Iterate::isInf() const {
   return (isInfVector(x) || isInfVector(xl) || isInfVector(xu) ||
           isInfVector(y) || isInfVector(zl) || isInfVector(zu));
+}
+bool Iterate::isIterFinite() const {
+  return allFinite<1>(model.m(), {{y.data()}}) &&
+         allFinite<5>(model.n(),
+                      {{x.data(), xl.data(), xu.data(), zl.data(), zu.data()}});
+}
+bool Iterate::isDirFinite(const NewtonDir& d) const {
+  return allFinite<1>(model.m(), {{d.y.data()}}) &&
+         allFinite<5>(model.n(), {{d.x.data(), d.xl.data(), d.xu.data(),
+                                   d.zl.data(), d.zu.data()}});
 }
 bool Iterate::isResNan() const {
   return (isNanVector(res.r1) || isNanVector(res.r2) || isNanVector(res.r3) ||
@@ -129,53 +136,74 @@ void Iterate::computeMu() {
     min_mu = mu;
 }
 void Iterate::computeScaling() {
-  scaling.assign(model.n(), 0.0);
+  scaling.resize(model.n());
 
-  for (Int i = 0; i < model.n(); ++i) {
-    if (model.hasLb(i)) scaling[i] += zl[i] / xl[i];
-    if (model.hasUb(i)) scaling[i] += zu[i] / xu[i];
+  // extremes of theta
+  struct Extremes {
+    double min = kHighsInf;
+    double max = 0.0;
+  };
+  const Extremes theta = reduceVector<Extremes>(
+      model.n(),
+      [&](Int start, Int end) {
+        Extremes local;
+        for (Int i = start; i < end; ++i) {
+          double d = 0.0;
+          if (model.hasLb(i)) d += zl[i] / xl[i];
+          if (model.hasUb(i)) d += zu[i] / xu[i];
 
-    // slow down the growth of theta
-    if (scaling[i] < 1e-12) scaling[i] = sqrt(1e-12 * scaling[i]);
-  }
+          // slow down the growth of theta
+          if (d < 1e-12) d = sqrt(1e-12 * d);
+          scaling[i] = d;
 
-  // compute extremes of theta
-  history.back().min_theta = kHighsInf;
-  history.back().max_theta = 0.0;
-  for (double d : scaling) {
-    if (d != 0.0) {
-      history.back().min_theta = std::min(history.back().min_theta, 1.0 / d);
-      history.back().max_theta = std::max(history.back().max_theta, 1.0 / d);
-    }
-  }
+          if (d != 0.0) {
+            local.min = std::min(local.min, 1.0 / d);
+            local.max = std::max(local.max, 1.0 / d);
+          }
+        }
+        return local;
+      },
+      [](Extremes& a, const Extremes& b) {
+        a.min = std::min(a.min, b.min);
+        a.max = std::max(a.max, b.max);
+      });
+  history.back().min_theta = theta.min;
+  history.back().max_theta = theta.max;
 }
 void Iterate::products() {
-  double& min_prod = history.back().min_prod;
-  double& max_prod = history.back().max_prod;
-  Int& num_small = history.back().num_small_prod;
-  Int& num_large = history.back().num_large_prod;
-
-  min_prod = kHighsInf;
-  max_prod = 0.0;
-  num_small = 0;
-  num_large = 0;
-
-  for (Int i = 0; i < model.n(); ++i) {
-    if (model.hasLb(i)) {
-      double prod = xl[i] * zl[i] / mu;
-      min_prod = std::min(min_prod, prod);
-      max_prod = std::max(max_prod, prod);
-      if (prod < kSmallProduct) ++num_small;
-      if (prod > kLargeProduct) ++num_large;
+  struct Products {
+    double min = kHighsInf;
+    double max = 0.0;
+    Int small = 0;
+    Int large = 0;
+    void add(double prod) {
+      min = std::min(min, prod);
+      max = std::max(max, prod);
+      if (prod < kSmallProduct) ++small;
+      if (prod > kLargeProduct) ++large;
     }
-    if (model.hasUb(i)) {
-      double prod = xu[i] * zu[i] / mu;
-      min_prod = std::min(min_prod, prod);
-      max_prod = std::max(max_prod, prod);
-      if (prod < kSmallProduct) ++num_small;
-      if (prod > kLargeProduct) ++num_large;
-    }
-  }
+  };
+  const Products products = reduceVector<Products>(
+      model.n(),
+      [&](Int start, Int end) {
+        Products local;
+        for (Int i = start; i < end; ++i) {
+          if (model.hasLb(i)) local.add(xl[i] * zl[i] / mu);
+          if (model.hasUb(i)) local.add(xu[i] * zu[i] / mu);
+        }
+        return local;
+      },
+      [](Products& a, const Products& b) {
+        a.min = std::min(a.min, b.min);
+        a.max = std::max(a.max, b.max);
+        a.small += b.small;
+        a.large += b.large;
+      });
+  IterationRecord& record = history.back();
+  record.min_prod = products.min;
+  record.max_prod = products.max;
+  record.num_small_prod = products.small;
+  record.num_large_prod = products.large;
 }
 
 void Iterate::indicators() {
@@ -226,64 +254,88 @@ void Iterate::dualInfeas() {
 }
 void Iterate::primalInfeasUnscaled() {
   // relative infinity norm of unscaled primal residuals
-  pinf = 0.0;
-  for (Int i = 0; i < model.m(); ++i) {
-    double val = std::abs(res.r1[i]);
-    if (model.scaled()) val /= model.rowScale(i);
-    pinf = std::max(pinf, val);
-  }
-  for (Int i = 0; i < model.n(); ++i) {
-    double val = std::abs(res.r2[i]);
-    if (model.scaled()) val *= model.colScale(i);
-    pinf = std::max(pinf, val);
+  const bool scaled = model.scaled();
+  const double row_norm = maxVector(model.m(), [&](Int start, Int end) {
+    double norm = 0.0;
+    for (Int i = start; i < end; ++i) {
+      double val = std::abs(res.r1[i]);
+      if (scaled) val /= model.rowScale(i);
+      norm = std::max(norm, val);
+    }
+    return norm;
+  });
+  const double col_norm = maxVector(model.n(), [&](Int start, Int end) {
+    double norm = 0.0;
+    for (Int i = start; i < end; ++i) {
+      double val = std::abs(res.r2[i]);
+      if (scaled) val *= model.colScale(i);
+      norm = std::max(norm, val);
 
-    val = std::abs(res.r3[i]);
-    if (model.scaled()) val *= model.colScale(i);
-    pinf = std::max(pinf, val);
-  }
-  pinf /= (1.0 + model.normUnscaledRhs());
+      val = std::abs(res.r3[i]);
+      if (scaled) val *= model.colScale(i);
+      norm = std::max(norm, val);
+    }
+    return norm;
+  });
+  pinf = std::max(row_norm, col_norm) / (1.0 + model.normUnscaledRhs());
 }
 void Iterate::dualInfeasUnscaled() {
   // relative infinity norm of unscaled dual residual
-  dinf = 0.0;
-  for (Int i = 0; i < model.n(); ++i) {
-    double val = std::abs(res.r4[i]);
-    if (model.scaled()) val /= model.colScale(i);
-    dinf = std::max(dinf, val);
-  }
+  const bool scaled = model.scaled();
+  dinf = maxVector(model.n(), [&](Int start, Int end) {
+    double norm = 0.0;
+    for (Int i = start; i < end; ++i) {
+      double val = std::abs(res.r4[i]);
+      if (scaled) val /= model.colScale(i);
+      norm = std::max(norm, val);
+    }
+    return norm;
+  });
   dinf /= (1.0 + model.normUnscaledObj());
 }
 
 void Iterate::residual1234() {
   Clock clock;
+  const HighsSparseMatrix& A = model.A();
 
   // res1
-  res.r1 = model.b();
-  model.A().alphaProductPlusY(-1.0, x, res.r1);
-
-  // res2
-  for (Int i = 0; i < model.n(); ++i) {
-    if (model.hasLb(i))
-      res.r2[i] = model.lb(i) - x[i] + xl[i];
-    else
-      res.r2[i] = 0.0;
+  if (model.hasARowwise() && parallelVector(model.m())) {
+    // each entry is computed by one task, in the order of the product by
+    // columns, so the result is the same
+    const HighsSparseMatrix& AR = model.ARowwise();
+    forVector(model.m(), [&](Int start, Int end) {
+      for (Int row = start; row < end; ++row) {
+        double sum = model.b()[row];
+        for (Int el = AR.start_[row]; el < AR.start_[row + 1]; ++el)
+          sum -= AR.value_[el] * x[AR.index_[el]];
+        res.r1[row] = sum;
+      }
+    });
+  } else {
+    res.r1 = model.b();
+    A.alphaProductPlusY(-1.0, x, res.r1);
   }
 
-  // res3
-  for (Int i = 0; i < model.n(); ++i) {
-    if (model.hasUb(i))
-      res.r3[i] = model.ub(i) - x[i] - xu[i];
-    else
-      res.r3[i] = 0.0;
-  }
+  forVector(model.n(), [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      const bool lb = model.hasLb(i);
+      const bool ub = model.hasUb(i);
 
-  // res4
-  res.r4 = model.c();
-  model.A().alphaProductPlusY(-1.0, y, res.r4, true);
-  for (Int i = 0; i < model.n(); ++i) {
-    if (model.hasLb(i)) res.r4[i] -= zl[i];
-    if (model.hasUb(i)) res.r4[i] += zu[i];
-  }
+      // res2
+      res.r2[i] = lb ? model.lb(i) - x[i] + xl[i] : 0.0;
+
+      // res3
+      res.r3[i] = ub ? model.ub(i) - x[i] - xu[i] : 0.0;
+
+      // res4
+      double sum = model.c()[i];
+      for (Int el = A.start_[i]; el < A.start_[i + 1]; ++el)
+        sum -= A.value_[el] * y[A.index_[el]];
+      if (lb) sum -= zl[i];
+      if (ub) sum += zu[i];
+      res.r4[i] = sum;
+    }
+  });
   if (model.qp()) model.Q().alphaProductPlusY(1.0, x, res.r4);
 
   info.times[kResidualsTime] += clock.stop();
@@ -291,25 +343,18 @@ void Iterate::residual1234() {
 void Iterate::residual56(double sigma) {
   Clock clock;
 
-  for (Int i = 0; i < model.n(); ++i) {
-    // res5
-    if (model.hasLb(i))
-      res.r5[i] = sigma * mu - xl[i] * zl[i];
-    else
-      res.r5[i] = 0.0;
-
-    // res6
-    if (model.hasUb(i))
-      res.r6[i] = sigma * mu - xu[i] * zu[i];
-    else
-      res.r6[i] = 0.0;
-  }
+  forVector(model.n(), [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      res.r5[i] = model.hasLb(i) ? sigma * mu - xl[i] * zl[i] : 0.0;
+      res.r6[i] = model.hasUb(i) ? sigma * mu - xu[i] * zu[i] : 0.0;
+    }
+  });
 
   info.times[kResidualsTime] += clock.stop();
 }
 
-std::vector<double> Iterate::residual7(const Residuals& r) const {
-  std::vector<double> res7(model.n());
+void Iterate::residual7(const Residuals& r, std::vector<double>& res7) const {
+  res7.resize(model.n());
   forVector(model.n(), [&](Int start, Int end) {
     for (Int i = start; i < end; ++i) {
       res7[i] = r.r4[i];
@@ -317,7 +362,6 @@ std::vector<double> Iterate::residual7(const Residuals& r) const {
       if (model.hasUb(i)) res7[i] += ((r.r6[i] - zu[i] * r.r3[i]) / xu[i]);
     }
   });
-  return res7;
 }
 std::vector<double> Iterate::residual8(const Residuals& r,
                                        const std::vector<double>& res7) const {
@@ -353,7 +397,6 @@ void Iterate::clearRes() {
   res.r5.assign(model.n(), 0.0);
   res.r6.assign(model.n(), 0.0);
 }
-void Iterate::clearDir() { delta.clear(); }
 void Iterate::clearIres() {
   ires.r1.assign(model.m(), 0.0);
   ires.r2.assign(model.n(), 0.0);
@@ -566,6 +609,57 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
   const Int m = model.m();
   const Int n = model.n();
   assert((Int)Rp.size() == n && (Int)Rd.size() == m);
+  const bool qp = model.qp();
+
+  // Residuals of the blocks with one row per column of A: r2, r3, r5, r6, and
+  // the part of r4 that does not depend on A and Q, already in ires.r4 and
+  // iabs.r4, computed in the same loop as A^T * dy, to go through the vectors
+  // only once. ires2 = res2 - dx + dxl iabs2 = |dx| + |dxl| ires3 = res3 - dx -
+  // dxu iabs3 = |dx| + |dxu| ires5 = res5 - zl * dxl - xl * dzl iabs5 = |zl| *
+  // |dxl| + |xl| * |dzl| ires6 = res6 - zu * dxu - xu * dzu iabs6 = |zu| *
+  // |dxu| + |xu| * |dzu|
+  auto columnBlocks = [&](Int i, bool abs) {
+    double r4 = ires.r4[i];
+    double abs4 = abs ? iabs.r4[i] : 0.0;
+    if (model.hasLb(i)) {
+      r4 -= dzl[i];
+      ires.r2[i] = res.r2[i] - dx[i] + dxl[i];
+      ires.r5[i] = res.r5[i] - zl[i] * dxl[i] - xl[i] * dzl[i];
+      if (abs) {
+        abs4 += std::abs(dzl[i]);
+        iabs.r2[i] = std::abs(dx[i]) + std::abs(dxl[i]);
+        iabs.r5[i] = std::abs(zl[i]) * std::abs(dxl[i]) +
+                     std::abs(xl[i]) * std::abs(dzl[i]);
+      }
+    } else {
+      ires.r2[i] = 0.0;
+      ires.r5[i] = 0.0;
+      if (abs) {
+        iabs.r2[i] = 0.0;
+        iabs.r5[i] = 0.0;
+      }
+    }
+    if (model.hasUb(i)) {
+      r4 += dzu[i];
+      ires.r3[i] = res.r3[i] - dx[i] - dxu[i];
+      ires.r6[i] = res.r6[i] - zu[i] * dxu[i] - xu[i] * dzu[i];
+      if (abs) {
+        abs4 += std::abs(dzu[i]);
+        iabs.r3[i] = std::abs(dx[i]) + std::abs(dxu[i]);
+        iabs.r6[i] = std::abs(zu[i]) * std::abs(dxu[i]) +
+                     std::abs(xu[i]) * std::abs(dzu[i]);
+      }
+    } else {
+      ires.r3[i] = 0.0;
+      ires.r6[i] = 0.0;
+      if (abs) {
+        iabs.r3[i] = 0.0;
+        iabs.r6[i] = 0.0;
+      }
+    }
+    ires.r4[i] = r4 + Rp[i] * dx[i];
+    if (abs) iabs.r4[i] = abs4 + std::abs(Rp[i]) * std::abs(dx[i]);
+  };
 
   // res1,2,3,4,5,6 contain the rhs of the linear system
 
@@ -603,11 +697,13 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
         for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el)
           prod += A.value_[el] * dy[A.index_[el]];
         ires.r4[col] = res.r4[col] - prod;
-        if (!compute_abs) continue;
-        double abs_prod = 0.0;
-        for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el)
-          abs_prod += std::abs(A.value_[el]) * std::abs(dy[A.index_[el]]);
-        iabs.r4[col] = abs_prod;
+        if (compute_abs) {
+          double abs_prod = 0.0;
+          for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el)
+            abs_prod += std::abs(A.value_[el]) * std::abs(dy[A.index_[el]]);
+          iabs.r4[col] = abs_prod;
+        }
+        columnBlocks(col, compute_abs);
       }
     });
   } else {
@@ -647,23 +743,11 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
         ires.r4[col] = res.r4[col] - prod;
       }
     }
+
+    for (Int col = 0; col < n; ++col) columnBlocks(col, compute_abs);
   }
 
-  forVector(n, [&](Int start, Int end) {
-    for (Int i = start; i < end; ++i) {
-      if (model.hasLb(i)) ires.r4[i] -= dzl[i];
-      if (model.hasUb(i)) ires.r4[i] += dzu[i];
-      ires.r4[i] += Rp[i] * dx[i];
-
-      if (compute_abs) {
-        if (model.hasLb(i)) iabs.r4[i] += std::abs(dzl[i]);
-        if (model.hasUb(i)) iabs.r4[i] += std::abs(dzu[i]);
-        iabs.r4[i] += std::abs(Rp[i]) * std::abs(dx[i]);
-      }
-    }
-  });
-
-  if (model.qp()) {
+  if (qp) {
     // Q is stored as lower triangle
     const HighsHessian& Q = model.Q();
     assert(Q.format_ == HessianFormat::kTriangular);
@@ -692,66 +776,6 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
       }
     }
   }
-
-  // ires2 = res2 - dx + dxl
-  // iabs2 = |dx| + |dxl|
-  forVector(n, [&](Int start, Int end) {
-    for (Int i = start; i < end; ++i) {
-      if (model.hasLb(i)) {
-        ires.r2[i] = res.r2[i] - dx[i] + dxl[i];
-        if (compute_abs) iabs.r2[i] = std::abs(dx[i]) + std::abs(dxl[i]);
-      } else {
-        ires.r2[i] = 0.0;
-        if (compute_abs) iabs.r2[i] = 0.0;
-      }
-    }
-  });
-
-  // ires3 = res3 - dx - dxu
-  // iabs3 = |dx| + |dxu|
-  forVector(n, [&](Int start, Int end) {
-    for (Int i = start; i < end; ++i) {
-      if (model.hasUb(i)) {
-        ires.r3[i] = res.r3[i] - dx[i] - dxu[i];
-        if (compute_abs) iabs.r3[i] = std::abs(dx[i]) + std::abs(dxu[i]);
-      } else {
-        ires.r3[i] = 0.0;
-        if (compute_abs) iabs.r3[i] = 0.0;
-      }
-    }
-  });
-
-  // ires5 = res5 - zl * dxl - xl * dzl
-  // iabs5 = |zl| * |dxl| + |xl| * |dzl|
-  forVector(n, [&](Int start, Int end) {
-    for (Int i = start; i < end; ++i) {
-      if (model.hasLb(i)) {
-        ires.r5[i] = res.r5[i] - zl[i] * dxl[i] - xl[i] * dzl[i];
-        if (compute_abs)
-          iabs.r5[i] = std::abs(zl[i]) * std::abs(dxl[i]) +
-                       std::abs(xl[i]) * std::abs(dzl[i]);
-      } else {
-        ires.r5[i] = 0.0;
-        if (compute_abs) iabs.r5[i] = 0.0;
-      }
-    }
-  });
-
-  // ires6 = res6 - zu * dxu - xu * dzu
-  // iabs6 = |zu| * |dxu| + |xu| * |dzu|
-  forVector(n, [&](Int start, Int end) {
-    for (Int i = start; i < end; ++i) {
-      if (model.hasUb(i)) {
-        ires.r6[i] = res.r6[i] - zu[i] * dxu[i] - xu[i] * dzu[i];
-        if (compute_abs)
-          iabs.r6[i] = std::abs(zu[i]) * std::abs(dxu[i]) +
-                       std::abs(xu[i]) * std::abs(dzu[i]);
-      } else {
-        ires.r6[i] = 0.0;
-        if (compute_abs) iabs.r6[i] = 0.0;
-      }
-    }
-  });
 }
 
 void Iterate::assertConsistency(Int n, Int m) const {
@@ -764,12 +788,20 @@ void Iterate::assertConsistency(Int n, Int m) const {
 }
 
 void Iterate::makeStep(double alpha_primal, double alpha_dual) {
-  vectorAdd(x, 1.0, delta.x, alpha_primal);
-  vectorAdd(xl, 1.0, delta.xl, alpha_primal);
-  vectorAdd(xu, 1.0, delta.xu, alpha_primal);
-  vectorAdd(y, 1.0, delta.y, alpha_dual);
-  vectorAdd(zl, 1.0, delta.zl, alpha_dual);
-  vectorAdd(zu, 1.0, delta.zu, alpha_dual);
+  auto step = [](std::vector<double>& v, const std::vector<double>& dv,
+                 double alpha, Int start, Int end) {
+    for (Int i = start; i < end; ++i) v[i] = v[i] + alpha * dv[i];
+  };
+  forVector(model.m(), [&](Int start, Int end) {
+    step(y, delta.y, alpha_dual, start, end);
+  });
+  forVector(model.n(), [&](Int start, Int end) {
+    step(x, delta.x, alpha_primal, start, end);
+    step(xl, delta.xl, alpha_primal, start, end);
+    step(xu, delta.xu, alpha_primal, start, end);
+    step(zl, delta.zl, alpha_dual, start, end);
+    step(zu, delta.zu, alpha_dual, start, end);
+  });
 }
 
 void Iterate::saveBest(double feas_tol, double opt_tol, Int iter) {
@@ -794,12 +826,12 @@ void Iterate::saveBest(double feas_tol, double opt_tol, Int iter) {
   if (violation_magnitude < best_violation_magnitude ||
       (violation_magnitude == best_violation_magnitude &&
        violation < best_violation)) {
-    best_x = x;
-    best_xl = xl;
-    best_xu = xu;
-    best_y = y;
-    best_zl = zl;
-    best_zu = zu;
+    vectorCopy(best_x, x);
+    vectorCopy(best_xl, xl);
+    vectorCopy(best_xu, xu);
+    vectorCopy(best_y, y);
+    vectorCopy(best_zl, zl);
+    vectorCopy(best_zu, zu);
     best_violation = violation;
     best_violation_magnitude = violation_magnitude;
     best_iter = iter;

@@ -32,6 +32,10 @@ class FactorHighsSolver : public LinearSolver {
 
   std::vector<double> as_buffer_;
 
+  // kept to avoid allocating them at each factorisation
+  std::vector<double> static_reg_;
+  FHinfo fh_info_;
+
   std::string ordering_AS_ = "none";
   std::string ordering_NE_ = "none";
 
