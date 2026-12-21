@@ -237,14 +237,14 @@ class Solver {
   // Functions for iterative refinement on the large 6x6 system
   // ===================================================================================
   void refine(NewtonDir& delta);
-  double computeComponentwiseError(const NewtonDir& delta) const;
+  double computeComponentwiseError(const ResidualNorms& res_norms) const;
   // norms that do not change during the refinement of a direction
   struct RefineNorms {
     double Rd, Rp, xl, xu, zl, zu;
     double res[6];
   };
   RefineNorms refineNorms() const;
-  double computeBlockwiseError(const NewtonDir& delta,
+  double computeBlockwiseError(const ResidualNorms& res_norms,
                                const RefineNorms& norms) const;
 
   // ===================================================================================

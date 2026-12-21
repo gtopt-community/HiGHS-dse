@@ -1,6 +1,7 @@
 #ifndef HIPO_ITERATE_H
 #define HIPO_ITERATE_H
 
+#include <array>
 #include <vector>
 
 #include "Diagnostics.h"
@@ -30,6 +31,13 @@ struct NewtonDir {
 
 struct Residuals {
   std::vector<double> r1, r2, r3, r4, r5, r6;
+};
+
+// Infinity norms of a direction and of the residuals of the 6x6 system for it:
+// rows has dy and r1; cols has dx, dxl, dxu, dzl, dzu, r2, r3, r4, r5, r6
+struct ResidualNorms {
+  std::array<double, 2> rows{};
+  std::array<double, 10> cols{};
 };
 
 struct Iterate {
@@ -180,8 +188,9 @@ struct Iterate {
   // Compute residual of 6x6 linear system for iterative refinement in ires,
   // and |6x6 matrix| * |d| in iabs, with a single pass over A and Q.
   // ===================================================================================
-  // iabs is computed only if compute_abs is true.
-  void residuals6x6(const NewtonDir& d, bool compute_abs);
+  // iabs is computed only if compute_abs is true. Returns the norms of d and
+  // ires.
+  ResidualNorms residuals6x6(const NewtonDir& d, bool compute_abs);
 
   void makeStep(double alpha_primal, double alpha_dual);
 

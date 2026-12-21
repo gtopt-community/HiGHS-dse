@@ -599,7 +599,7 @@ void Iterate::finalResiduals() const {
   }
 }
 
-void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
+ResidualNorms Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
   const std::vector<double>& dx = d.x;
   const std::vector<double>& dy = d.y;
   const std::vector<double>& dxl = d.xl;
@@ -661,6 +661,15 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
     if (abs) iabs.r4[i] = abs4 + std::abs(Rp[i]) * std::abs(dx[i]);
   };
 
+  // vectors in the order of ResidualNorms
+  ResidualNorms norms;
+  const std::array<const double*, 2> row_vectors = {
+      {dy.data(), ires.r1.data()}};
+  const std::array<const double*, 10> col_vectors = {
+      {dx.data(), dxl.data(), dxu.data(), dzl.data(), dzu.data(),
+       ires.r2.data(), ires.r3.data(), ires.r4.data(), ires.r5.data(),
+       ires.r6.data()}};
+
   // res1,2,3,4,5,6 contain the rhs of the linear system
 
   // ires1 = res1 - A * dx - Rd * dy
@@ -677,8 +686,11 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
   if (model.hasARowwise() && parallelVector(m) && parallelVector(n)) {
     // Each entry is computed by one task, in the order of the loops below, so
     // the result is the same.
+    // The norms are computed on short blocks, while they are in cache.
     const HighsSparseMatrix& AR = model.ARowwise();
-    forVector(m, [&](Int start, Int end) {
+    const Int kBlock = 1 << 10;
+
+    auto rowBlock = [&](Int start, Int end) {
       for (Int row = start; row < end; ++row) {
         double sum = res.r1[row] - Rd[row] * dy[row];
         for (Int el = AR.start_[row]; el < AR.start_[row + 1]; ++el)
@@ -690,8 +702,8 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
           abs_sum += std::abs(AR.value_[el]) * std::abs(dx[AR.index_[el]]);
         iabs.r1[row] = abs_sum;
       }
-    });
-    forVector(n, [&](Int start, Int end) {
+    };
+    auto colBlock = [&](Int start, Int end) {
       for (Int col = start; col < end; ++col) {
         double prod = 0.0;
         for (Int el = A.start_[col]; el < A.start_[col + 1]; ++el)
@@ -705,7 +717,35 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
         }
         columnBlocks(col, compute_abs);
       }
-    });
+    };
+
+    norms.rows = reduceVector<std::array<double, 2>>(
+        m,
+        [&](Int start, Int end) {
+          std::array<double, 2> local{};
+          for (Int i = start; i < end; i += kBlock) {
+            const Int last = std::min(end, i + kBlock);
+            rowBlock(i, last);
+            for (size_t k = 0; k < local.size(); ++k)
+              local[k] = std::max(local[k], maxAbs(row_vectors[k], i, last));
+          }
+          return local;
+        },
+        keepMax<2>);
+    norms.cols = reduceVector<std::array<double, 10>>(
+        n,
+        [&](Int start, Int end) {
+          std::array<double, 10> local{};
+          for (Int i = start; i < end; i += kBlock) {
+            const Int last = std::min(end, i + kBlock);
+            colBlock(i, last);
+            for (size_t k = 0; k < local.size(); ++k)
+              local[k] = std::max(local[k], maxAbs(col_vectors[k], i, last));
+          }
+          return local;
+        },
+        keepMax<10>);
+    if (!qp) return norms;
   } else {
     for (Int i = 0; i < m; ++i) ires.r1[i] = res.r1[i] - Rd[i] * dy[i];
 
@@ -776,6 +816,10 @@ void Iterate::residuals6x6(const NewtonDir& d, bool compute_abs) {
       }
     }
   }
+
+  norms.rows = infNorms<2>(m, row_vectors);
+  norms.cols = infNorms<10>(n, col_vectors);
+  return norms;
 }
 
 void Iterate::assertConsistency(Int n, Int m) const {

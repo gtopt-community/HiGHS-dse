@@ -136,6 +136,12 @@ std::array<double, K> infNorms(Int n, const std::array<const double*, K>& x) {
   return max;
 }
 
+// Keep in a the largest entries of a and b
+template <std::size_t K>
+void keepMax(std::array<double, K>& a, const std::array<double, K>& b) {
+  for (std::size_t k = 0; k < K; ++k) a[k] = std::max(a[k], b[k]);
+}
+
 // =======================================================================
 // COMPONENT-WISE VECTOR OPERATIONS
 // =======================================================================
