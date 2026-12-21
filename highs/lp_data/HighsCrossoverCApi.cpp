@@ -80,7 +80,7 @@ uint32_t highs_xover_abi_version(void) { return HIGHS_XOVER_ABI_VERSION; }
 const char* highs_xover_build_info(void) {
   return "gtopt-" HIGHS_XOVER_STRINGIFY(HIGHS_VERSION_MAJOR) "." HIGHS_XOVER_STRINGIFY(
       HIGHS_VERSION_MINOR) "." HIGHS_XOVER_STRINGIFY(
-      HIGHS_VERSION_PATCH) "-dse.4 " HIGHS_GITHASH " IPX"
+      HIGHS_VERSION_PATCH) "-dse.5 " HIGHS_GITHASH " IPX"
 #ifdef HIPO
       "+HiPO"
 #endif

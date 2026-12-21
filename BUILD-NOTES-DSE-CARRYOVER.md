@@ -236,6 +236,10 @@ default **0** => bit-identical to before):
   DSE update;
 - `2` Devex: price the solve with Devex.
 
+Since dse.5, option `dual_steepest_edge_initial_weights_max_work`
+(default **10**, inf = no limit) limits the work of the exact weights to
+that multiple of the work to factorize the basis; beyond it, unit weights.
+
 It acts only where the dual simplex would compute the weights: a
 non-logical basis without known weights that is not near-optimal
 (near-optimal already selects Devex). A logical basis keeps its unit

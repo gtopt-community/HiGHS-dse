@@ -1,4 +1,4 @@
-## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.2)
+## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.5)
 
 This branch carries experimental patches on top of upstream HiGHS 1.16.1
 (base `ae2dc9ee9`) so that dual steepest edge (DSE) weights - recomputed
@@ -60,6 +60,29 @@ METIS orderings stay serial, as in 1.16.1.
 `adaptive` is opt-in: on large LPs where `v1` stalls it converges without IPX
 and takes less than half the time, but on at least one small convex QP it ends
 "Unknown" close to the optimum, where `v1` is optimal.
+
+Crossover shortcut (`adaptive` engine, since dse.5): when HiPO stops
+optimal but its infeasibility after dropping to complementarity is above
+`start_crossover_tolerance`, IPX used to iterate (with its serial basis
+preconditioner) until its own test passed before crossover. Option
+`hipo_crossover_shortcut_tolerance` (default **1e-6**, 0 = off) lets
+crossover start from HiPO's point at once when that infeasibility is at most
+this value. If crossover gives no basis, IPX iterates as before; if the
+simplex clean-up after it does not end optimal, or uses more than
+`hipo_crossover_shortcut_cleanup_max_work` (default **100**) times the work
+to factorize the crossover basis (counted in synthetic ticks, so
+reproducible), the LP is solved again without the shortcut. The log says
+whether the shortcut was used, why not, and how the clean-up ended. On an LP
+with about 1M rows it took the solve from 3600 s without a solution to
+610 s.
+
+Exact initial dual steepest edge weights cost one BTRAN per row, which can
+take longer than the solve itself after a MIP adds cuts to an LP with about
+1M rows. Option `dual_steepest_edge_initial_weights_max_work` (default
+**10**, inf = no limit) limits that work to this multiple of the work to
+factorize the basis (synthetic ticks); beyond it the solve uses unit
+weights. When the time limit is reached while computing them, unit weights
+are used too.
 
 Log: each run lists its options that differ from the defaults
 ("Non-default options: ..."), and the header of HiPO names its engine.

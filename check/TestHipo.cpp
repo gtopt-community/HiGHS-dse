@@ -731,12 +731,38 @@ static HighsInt shortcutIterationLimit(Highs& h, const std::string& model,
   return -1;
 }
 
+// The defaults of gtopt-1.16.1-dse.5
+TEST_CASE("test-dse5-defaults", "[highs_hipo]") {
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  double value;
+  REQUIRE(h.getOptionValue("hipo_crossover_shortcut_tolerance", value) ==
+          HighsStatus::kOk);
+  REQUIRE(value == 1e-6);
+  REQUIRE(h.getOptionValue("hipo_crossover_shortcut_cleanup_max_work", value) ==
+          HighsStatus::kOk);
+  REQUIRE(value == 100);
+  REQUIRE(h.getOptionValue("dual_steepest_edge_initial_weights_max_work",
+                           value) == HighsStatus::kOk);
+  REQUIRE(value == 10);
+  HighsInt weights;
+  REQUIRE(h.getOptionValue("dual_steepest_edge_initial_weights", weights) ==
+          HighsStatus::kOk);
+  REQUIRE(weights == kDualSteepestEdgeInitialWeightsExact);
+  std::string engine;
+  REQUIRE(h.getOptionValue("hipo_engine", engine) == HighsStatus::kOk);
+  REQUIRE(engine == kHipoEngineV1);
+  // A MIP's LP solvers get the same values
+  REQUIRE(h.getOptions().hipo_crossover_shortcut_tolerance == 1e-6);
+  REQUIRE(h.getOptions().dual_steepest_edge_initial_weights_max_work == 10);
+}
+
 TEST_CASE("test-hipo-crossover-shortcut", "[highs_hipo]") {
   Highs h;
   h.setOptionValue("output_flag", dev_run);
   double value;
   h.getOptionValue("hipo_crossover_shortcut_tolerance", value);
-  REQUIRE(value == 0);
+  REQUIRE(value == 1e-6);
   h.getOptionValue("hipo_crossover_shortcut_cleanup_max_work", value);
   REQUIRE(value == 100);
   REQUIRE(h.setOptionValue("hipo_crossover_shortcut_tolerance", -1.0) ==
