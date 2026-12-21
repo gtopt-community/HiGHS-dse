@@ -3,6 +3,7 @@
 #include "Analyse.h"
 #include "DataCollector.h"
 #include "Factorise.h"
+#include "GraphReduction.h"
 #include "HighsExternalApi.h"
 #include "ReturnValues.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
@@ -160,7 +161,6 @@ static Int getFull(Int n, Int nz, const Int* rows, const Int* ptr,
                        full_rows_v);
 }
 
-// Runs f(a) and g(b) in parallel, for METIS to order two subgraphs at once
 Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
                            Int* perm, bool full_matrix_0, Int seed) const {
   HIPO_TIME_SCOPE(data_, kTimeAnalyseMetis);
@@ -177,25 +177,39 @@ Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
     full_rows = full_rows_v.data();
   }
 
-  idx_t options[METIS_NOPTIONS];
-  HighsExtras::metis::set_default_options(options);
-  options[METIS_OPTION_SEED] = seed;
+  // Order only what is left after eliminating the vertices of small degree
+  GraphReduction reduction;
+  reduction.run(n, full_ptr, full_rows);
+  const std::vector<Int>& core = reduction.core();
+  Int core_size = core.size();
+  logger_->printInfo("Reduced graph for metis: %d vertices of %d\n",
+                     (int)core_size, (int)n);
 
-  options[METIS_OPTION_DBGLVL] = 0;
+  Int* next = std::copy(reduction.eliminated().begin(),
+                        reduction.eliminated().end(), perm);
+  if (core_size > 0) {
+    idx_t options[METIS_NOPTIONS];
+    HighsExtras::metis::set_default_options(options);
+    options[METIS_OPTION_SEED] = seed;
 
-  // no2hop improves the quality of ordering in general
-  options[METIS_OPTION_NO2HOP] = 1;
+    options[METIS_OPTION_DBGLVL] = 0;
 
-  std::vector<Int> iperm(n);
+    // no2hop improves the quality of ordering in general
+    options[METIS_OPTION_NO2HOP] = 1;
 
-  Int status = HighsExtras::metis::nodeND(
-      &n, full_ptr, full_rows, nullptr, options, perm, iperm.data(),
-      options_.should_stop, options_.stop_data);
+    std::vector<Int> core_perm(core_size), core_iperm(core_size);
+    const Int status = HighsExtras::metis::nodeND(
+        &core_size, reduction.corePtr().data(), reduction.coreRows().data(),
+        nullptr, options, core_perm.data(), core_iperm.data(),
+        options_.should_stop, options_.stop_data);
+    if (status != METIS_OK) return status;
+    for (Int i : core_perm) *next++ = core[i];
+  }
 
   if (options_.one_indexing)
     for (Int i = 0; i < n; ++i) perm[i]++;
 
-  return status != METIS_OK;
+  return 0;
 }
 
 Int FHsolver::reorderAmd(Int n, Int nz, const Int* rows, const Int* ptr,
