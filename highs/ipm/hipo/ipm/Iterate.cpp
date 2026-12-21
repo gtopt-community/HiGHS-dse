@@ -216,8 +216,8 @@ void Iterate::pdGap() {
 void Iterate::primalInfeas() {
   // relative infinity norm of scaled primal residuals
   pinf = infNorm(res.r1);
-  pinf = std::max(pinf, infNorm(res.r2));
-  pinf = std::max(pinf, infNorm(res.r3));
+  for (double norm : infNorms<2>(model.n(), {{res.r2.data(), res.r3.data()}}))
+    pinf = std::max(pinf, norm);
   pinf /= (1.0 + model.normScaledRhs());
 }
 void Iterate::dualInfeas() {

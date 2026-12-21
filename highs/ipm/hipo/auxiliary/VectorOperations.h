@@ -2,6 +2,9 @@
 #define HIPO_VECTOR_OPERATIONS_H
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <vector>
 
 #include "ipm/hipo/auxiliary/IntConfig.h"
@@ -44,6 +47,48 @@ double maxVector(Int n, F&& f) {
   });
   double max = 0.0;
   for (double v : local) max = std::max(max, v);
+  return max;
+}
+
+// max_i |x[i]| for start <= i < end. As in std::max(max, |x[i]|), nan is
+// ignored. A few independent maxima are kept, so that the loop can be
+// vectorised without assumptions on nan.
+inline double maxAbs(const double* x, Int start, Int end) {
+  const Int kLanes = 16;
+  double lane[kLanes] = {};
+  Int i = start;
+  for (; i + kLanes <= end; i += kLanes)
+    for (Int k = 0; k < kLanes; ++k) {
+      const double v = std::fabs(x[i + k]);
+      lane[k] = lane[k] < v ? v : lane[k];
+    }
+  double max = 0.0;
+  for (; i < end; ++i) max = std::max(max, std::fabs(x[i]));
+  for (Int k = 0; k < kLanes; ++k) max = std::max(max, lane[k]);
+  return max;
+}
+
+// Infinity norms of K vectors of length n, with one parallel loop. On short
+// ranges, waking up the threads costs more than the norms.
+template <std::size_t K>
+std::array<double, K> infNorms(Int n, const std::array<const double*, K>& x) {
+  std::array<double, K> max{};
+  if (!parallelVector(n)) {
+    for (std::size_t k = 0; k < K; ++k) max[k] = maxAbs(x[k], 0, n);
+    return max;
+  }
+  const Int chunks = (n - 1) / kVectorChunk + 1;
+  std::vector<std::array<double, K>> local(chunks);
+  highs::parallel::for_each(0, chunks, [&](Int first, Int last) {
+    for (Int c = first; c < last; ++c) {
+      const Int start = c * kVectorChunk;
+      const Int end = std::min(n, start + kVectorChunk);
+      for (std::size_t k = 0; k < K; ++k)
+        local[c][k] = maxAbs(x[k], start, end);
+    }
+  });
+  for (const std::array<double, K>& chunk : local)
+    for (std::size_t k = 0; k < K; ++k) max[k] = std::max(max[k], chunk[k]);
   return max;
 }
 

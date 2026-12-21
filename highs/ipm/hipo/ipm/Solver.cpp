@@ -726,9 +726,9 @@ void Solver::recordFactorisationSignals() {
 
 void Solver::residualNorms(double* norms) const {
   norms[0] = infNorm(it_->res.r1);
-  norms[1] = infNorm(it_->res.r2);
-  norms[2] = infNorm(it_->res.r3);
-  norms[3] = infNorm(it_->res.r4);
+  const std::array<double, 3> cols = infNorms<3>(
+      n_, {{it_->res.r2.data(), it_->res.r3.data(), it_->res.r4.data()}});
+  std::copy(cols.begin(), cols.end(), norms + 1);
 }
 
 double Solver::stepToBoundary(const std::vector<double>& x,

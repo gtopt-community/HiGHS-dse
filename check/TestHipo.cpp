@@ -1,5 +1,6 @@
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 #include "HCheckConfig.h"
@@ -689,6 +690,45 @@ TEST_CASE("test-hipo-infeasible-network", "[highs_hipo]") {
       }
     }
   }
+}
+
+TEST_CASE("test-hipo-inf-norms", "[highs_hipo]") {
+  // Same value as the plain loop, for lengths around the vector lanes, the
+  // chunks and the serial/parallel threshold, wherever the maximum is
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  HighsTaskExecutor::shutdown(true);
+  highs::parallel::initialize_scheduler(4);
+  for (hipo::Int n :
+       {hipo::Int{0}, hipo::Int{1}, hipo::Int{15}, hipo::Int{16}, hipo::Int{17},
+        hipo::kVectorChunk + 1, hipo::kVectorParallelMin,
+        hipo::kVectorParallelMin + 7, 3 * hipo::kVectorParallelMin + 5}) {
+    std::vector<double> small(n), first(n), last(n), with_nan(n), zero(n);
+    for (hipo::Int i = 0; i < n; i++)
+      small[i] = first[i] = last[i] = with_nan[i] =
+          (i % 2 ? -1.0 : 1.0) * double(i % 97) / 97;
+    if (n > 0) {
+      first[0] = -3.0;
+      last[n - 1] = -5.0;
+      with_nan[n / 2] = nan;
+      if (n > 1) with_nan[n - 1] = 7.0;
+    }
+    auto plain = [](const std::vector<double>& x) {
+      double norm = 0.0;
+      for (double v : x) norm = std::max(norm, std::fabs(v));
+      return norm;
+    };
+    const auto norms =
+        hipo::infNorms<5>(n, {{small.data(), first.data(), last.data(),
+                               with_nan.data(), zero.data()}});
+    REQUIRE(norms[0] == plain(small));
+    REQUIRE(norms[1] == plain(first));
+    REQUIRE(norms[2] == plain(last));
+    REQUIRE(norms[3] == plain(with_nan));
+    REQUIRE(norms[4] == 0.0);
+    REQUIRE(hipo::infNorm(last) == plain(last));
+    REQUIRE(hipo::infNorm(with_nan) == plain(with_nan));
+  }
+  HighsTaskExecutor::shutdown(true);
 }
 
 TEST_CASE("test-hipo-parallel-vectors", "[highs_hipo]") {

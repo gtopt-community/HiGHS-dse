@@ -1,3 +1,4 @@
+#include <array>
 #include <functional>
 
 #include "Solver.h"
@@ -26,7 +27,8 @@ void Solver::refine(NewtonDir& delta) {
   info_.times[kRefinementResTime] += clock.stop();
 
   clock.start();
-  double error = computeBlockwiseError(delta);
+  const RefineNorms norms = refineNorms();
+  double error = computeBlockwiseError(delta, norms);
   info_.times[kRefinementErrorTime] += clock.stop();
 
   double old_error{};
@@ -46,7 +48,7 @@ void Solver::refine(NewtonDir& delta) {
     old_error = error;
 
     clock.start();
-    error = computeBlockwiseError(temp);
+    error = computeBlockwiseError(temp, norms);
     info_.times[kRefinementErrorTime] += clock.stop();
 
     // accept the correction if the error decreased
@@ -83,7 +85,41 @@ static double safeRatio(double num, double den) {
   return num / den;
 }
 
-double Solver::computeBlockwiseError(const NewtonDir& delta) const {
+Solver::RefineNorms Solver::refineNorms() const {
+  assert((Int)it_->Rp.size() == n_ && (Int)it_->Rd.size() == m_);
+  const Residuals& res = it_->res;
+
+  const std::array<double, 2> rows =
+      infNorms<2>(m_, {{it_->Rd.data(), res.r1.data()}});
+  const std::array<double, 6> cols =
+      infNorms<6>(n_, {{it_->Rp.data(), res.r2.data(), res.r3.data(),
+                        res.r4.data(), res.r5.data(), res.r6.data()}});
+
+  // only the entries with a bound count
+  auto normIfBound = [&](const std::vector<double>& v, bool lower) {
+    return maxVector(n_, [&](Int start, Int end) {
+      double norm{};
+      for (Int i = start; i < end; ++i)
+        if (lower ? model_.hasLb(i) : model_.hasUb(i))
+          norm = std::max(norm, std::abs(v[i]));
+      return norm;
+    });
+  };
+
+  RefineNorms norms;
+  norms.Rd = rows[0];
+  norms.Rp = cols[0];
+  norms.xl = normIfBound(it_->xl, true);
+  norms.xu = normIfBound(it_->xu, false);
+  norms.zl = normIfBound(it_->zl, true);
+  norms.zu = normIfBound(it_->zu, false);
+  norms.res[0] = rows[1];
+  for (Int k = 1; k < 6; ++k) norms.res[k] = cols[k];
+  return norms;
+}
+
+double Solver::computeBlockwiseError(const NewtonDir& delta,
+                                     const RefineNorms& norms) const {
   // Normwise backward error of each block k of the 6x6 system:
   //  eta_k = ||r_k|| / (||M_k|| * ||delta|| + ||rhs_k||),
   // where r_k, M_k and rhs_k are the residual, matrix and rhs of block k, and
@@ -95,66 +131,51 @@ double Solver::computeBlockwiseError(const NewtonDir& delta) const {
   // It does not require |A| * |dx| and similar products, so it costs O(m + n)
   // once the residual is known.
 
-  // rhs is in it_->res
+  // norms of the rhs, in it_->res, and of the diagonal blocks are in norms
   // residual of linear system is in it_->ires
+  const Residuals& ires = it_->ires;
 
-  const double norm_dx = infNorm(delta.x);
-  const double norm_dy = infNorm(delta.y);
-  const double norm_dxl = infNorm(delta.xl);
-  const double norm_dxu = infNorm(delta.xu);
-  const double norm_dzl = infNorm(delta.zl);
-  const double norm_dzu = infNorm(delta.zu);
-
-  // norms of diagonal blocks
-  double norm_Rd{}, norm_Rp{}, norm_xl{}, norm_xu{}, norm_zl{}, norm_zu{};
-  assert((Int)it_->Rp.size() == n_ && (Int)it_->Rd.size() == m_);
-  norm_Rd = infNorm(it_->Rd);
-  norm_Rp = infNorm(it_->Rp);
-  auto normIfBound = [&](const std::vector<double>& v, bool lower) {
-    return maxVector(n_, [&](Int start, Int end) {
-      double norm{};
-      for (Int i = start; i < end; ++i)
-        if (lower ? model_.hasLb(i) : model_.hasUb(i))
-          norm = std::max(norm, std::abs(v[i]));
-      return norm;
-    });
-  };
-  norm_xl = normIfBound(it_->xl, true);
-  norm_zl = normIfBound(it_->zl, true);
-  norm_xu = normIfBound(it_->xu, false);
-  norm_zu = normIfBound(it_->zu, false);
+  const std::array<double, 2> rows =
+      infNorms<2>(m_, {{delta.y.data(), ires.r1.data()}});
+  const std::array<double, 10> cols = infNorms<10>(
+      n_, {{delta.x.data(), delta.xl.data(), delta.xu.data(), delta.zl.data(),
+            delta.zu.data(), ires.r2.data(), ires.r3.data(), ires.r4.data(),
+            ires.r5.data(), ires.r6.data()}});
+  const double norm_dy = rows[0];
+  const double norm_dx = cols[0];
+  const double norm_dxl = cols[1];
+  const double norm_dxu = cols[2];
+  const double norm_dzl = cols[3];
+  const double norm_dzu = cols[4];
 
   double eta{};
 
   // First block: A * dx + Rd * dy
-  eta = std::max(eta, safeRatio(infNorm(it_->ires.r1),
-                                model_.normA() * norm_dx + norm_Rd * norm_dy +
-                                    infNorm(it_->res.r1)));
+  eta =
+      std::max(eta, safeRatio(rows[1], model_.normA() * norm_dx +
+                                           norms.Rd * norm_dy + norms.res[0]));
 
   // Second block: dx - dxl
-  eta = std::max(eta, safeRatio(infNorm(it_->ires.r2),
-                                norm_dx + norm_dxl + infNorm(it_->res.r2)));
+  eta = std::max(eta, safeRatio(cols[5], norm_dx + norm_dxl + norms.res[1]));
 
   // Third block: dx + dxu
-  eta = std::max(eta, safeRatio(infNorm(it_->ires.r3),
-                                norm_dx + norm_dxu + infNorm(it_->res.r3)));
+  eta = std::max(eta, safeRatio(cols[6], norm_dx + norm_dxu + norms.res[2]));
 
   // Fourth block: A^T * dy + dzl - dzu - (Q + Rp) * dx
-  eta =
-      std::max(eta, safeRatio(infNorm(it_->ires.r4),
-                              model_.normAt() * norm_dy + norm_dzl + norm_dzu +
-                                  (model_.normQ() + norm_Rp) * norm_dx +
-                                  infNorm(it_->res.r4)));
+  eta = std::max(
+      eta, safeRatio(cols[7], model_.normAt() * norm_dy + norm_dzl + norm_dzu +
+                                  (model_.normQ() + norms.Rp) * norm_dx +
+                                  norms.res[3]));
 
   // Fifth block: zl * dxl + xl * dzl
-  eta = std::max(eta, safeRatio(infNorm(it_->ires.r5),
-                                norm_zl * norm_dxl + norm_xl * norm_dzl +
-                                    infNorm(it_->res.r5)));
+  eta =
+      std::max(eta, safeRatio(cols[8], norms.zl * norm_dxl +
+                                           norms.xl * norm_dzl + norms.res[4]));
 
   // Sixth block: zu * dxu + xu * dzu
-  eta = std::max(eta, safeRatio(infNorm(it_->ires.r6),
-                                norm_zu * norm_dxu + norm_xu * norm_dzu +
-                                    infNorm(it_->res.r6)));
+  eta =
+      std::max(eta, safeRatio(cols[9], norms.zu * norm_dxu +
+                                           norms.xu * norm_dzu + norms.res[5]));
 
   return eta;
 }
@@ -183,13 +204,11 @@ double Solver::computeComponentwiseError(const NewtonDir& delta) const {
   // |6x6 matrix| * |delta| is in it_->iabs, computed together with the
   // residuals in it_->residuals6x6(delta, true).
 
-  double inf_norm_delta{};
-  inf_norm_delta = std::max(inf_norm_delta, infNorm(delta.x));
-  inf_norm_delta = std::max(inf_norm_delta, infNorm(delta.xl));
-  inf_norm_delta = std::max(inf_norm_delta, infNorm(delta.xu));
-  inf_norm_delta = std::max(inf_norm_delta, infNorm(delta.y));
-  inf_norm_delta = std::max(inf_norm_delta, infNorm(delta.zl));
-  inf_norm_delta = std::max(inf_norm_delta, infNorm(delta.zu));
+  double inf_norm_delta = infNorm(delta.y);
+  for (double norm :
+       infNorms<5>(n_, {{delta.x.data(), delta.xl.data(), delta.xu.data(),
+                         delta.zl.data(), delta.zu.data()}}))
+    inf_norm_delta = std::max(inf_norm_delta, norm);
 
   // rhs is in it_->res
   // residual of linear system is in it_->ires

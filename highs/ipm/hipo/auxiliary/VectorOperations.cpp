@@ -47,11 +47,7 @@ double norm2(const std::vector<double>& x) {
 }
 
 double infNorm(const std::vector<double>& x) {
-  return maxVector(static_cast<Int>(x.size()), [&](Int start, Int end) {
-    double norm{};
-    for (Int i = start; i < end; ++i) norm = std::max(norm, std::fabs(x[i]));
-    return norm;
-  });
+  return infNorms<1>(static_cast<Int>(x.size()), {{x.data()}})[0];
 }
 
 bool isNanVector(const std::vector<double>& x) {

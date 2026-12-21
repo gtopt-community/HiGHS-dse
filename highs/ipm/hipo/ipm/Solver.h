@@ -230,7 +230,14 @@ class Solver {
   // ===================================================================================
   void refine(NewtonDir& delta);
   double computeComponentwiseError(const NewtonDir& delta) const;
-  double computeBlockwiseError(const NewtonDir& delta) const;
+  // norms that do not change during the refinement of a direction
+  struct RefineNorms {
+    double Rd, Rp, xl, xu, zl, zu;
+    double res[6];
+  };
+  RefineNorms refineNorms() const;
+  double computeBlockwiseError(const NewtonDir& delta,
+                               const RefineNorms& norms) const;
 
   // ===================================================================================
   // Signals collected in it_->history, to detect numerical trouble:
