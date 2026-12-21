@@ -41,6 +41,28 @@ void Numeric::computeAnySwaps() {
   });
 }
 
+void Numeric::copyDiagonal() {
+  inv_diag_.resize(S_->size());
+  const Int nb = options_.nb;
+  auto copySn = [&](Int sn) {
+    const Int sn_start = S_->snStart(sn);
+    const Int sn_size = S_->snStart(sn + 1) - sn_start;
+    // leading size of the block, and its first entry
+    Int64 ld = S_->ptr(sn + 1) - S_->ptr(sn);
+    const double* block = (*factor_)[sn];
+    for (Int first = 0; first < sn_size; first += nb) {
+      const Int jb = std::min(nb, sn_size - first);
+      for (Int col = 0; col < jb; ++col)
+        inv_diag_[sn_start + first + col] = block[col + (Int64)jb * col];
+      block += ld * jb;
+      ld -= jb;
+    }
+  };
+  forVector(S_->sn(), [&](Int start, Int end) {
+    for (Int sn = start; sn < end; ++sn) copySn(sn);
+  });
+}
+
 Int Numeric::prepare() {
   if (!factor_ || !S_ || !data_ || !scratch_) return kRetInvalidPointer;
 
@@ -49,7 +71,7 @@ Int Numeric::prepare() {
                      SH_parallel_forward_ == options_.parallel_forward &&
                      SH_parallel_backward_ == options_.parallel_backward;
   if (!reuse) {
-    const FactorPivots pivots{swaps_, any_swaps_, pivot_2x2_};
+    const FactorPivots pivots{swaps_, any_swaps_, pivot_2x2_, inv_diag_};
     SH_.reset(new HybridSolveHandler(*S_, *factor_, pivots, *data_, options_,
                                      *scratch_));
     SH_symbolic_ = S_;
@@ -59,6 +81,7 @@ Int Numeric::prepare() {
   }
 
   if (options_.pivoting) computeAnySwaps();
+  copyDiagonal();
   return kRetOk;
 }
 
@@ -163,8 +186,9 @@ void Numeric::getUnregPivots(std::vector<double>& unreg_pivots) const {
 
 Int64 Numeric::heldBytes() const {
   return vectorBytes(swaps_) + vectorBytes(any_swaps_) +
-         vectorBytes(pivot_2x2_) + vectorBytes(total_reg_) +
-         vectorBytes(unreg_pivots_) + (SH_ ? SH_->heldBytes() : 0);
+         vectorBytes(pivot_2x2_) + vectorBytes(inv_diag_) +
+         vectorBytes(total_reg_) + vectorBytes(unreg_pivots_) +
+         (SH_ ? SH_->heldBytes() : 0);
 }
 
 Int Numeric::num2x2() const {

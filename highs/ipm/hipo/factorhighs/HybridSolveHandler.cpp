@@ -21,6 +21,7 @@ HybridSolveHandler::HybridSolveHandler(
       swaps_{pivots.swaps},
       any_swaps_{pivots.any_swaps},
       pivot_2x2_{pivots.pivot_2x2},
+      inv_diag_{pivots.inv_diag},
       scratch_{scratch} {}
 
 void HybridSolveHandler::processForwardSn(Int sn, double* x, double* work,
@@ -72,34 +73,28 @@ void HybridSolveHandler::processForwardSn(Int sn, double* x, double* work,
     }
 
     HIPO_TIME_BEGIN(data_, kTimeSolveDense);
-    for (Int row = 0; row < jb; ++row) {
-      for (Int col = 0; col < row; ++col) {
-        x[x_start + row] -= factor_[sn][col + jb * row] * x[x_start + col];
-      }
+    const double* L = factor_[sn];
+    const Int* rows = S_.rowsPtr(start_row);
+    double* x_sn = &x[x_start];
+    for (Int row = 0; row < jb; ++row, L += jb) {
+      double val = x_sn[row];
+      for (Int col = 0; col < row; ++col) val -= L[col] * x_sn[col];
+      x_sn[row] = val;
     }
 
-    for (Int row = jb; row < ldSn; ++row) {
-      if (defer) {
-        assert(end_col_in_task >= 0);
-        const Int row_to_write = S_.rows(start_row + row);
-        if (row_to_write < end_col_in_task) {
-          for (Int col = 0; col < jb; ++col) {
-            x[S_.rows(start_row + row)] -=
-                factor_[sn][col + jb * row] * x[x_start + col];
-          }
-        } else {
-          task_rows_[task].push_back(S_.rows(start_row + row));
-          task_vals_[task].push_back(0.0);
-          for (Int col = 0; col < jb; ++col)
-            task_vals_[task].back() +=
-                factor_[sn][col + jb * row] * x[x_start + col];
-        }
-      } else {
-        for (Int col = 0; col < jb; ++col) {
-          x[S_.rows(start_row + row)] -=
-              factor_[sn][col + jb * row] * x[x_start + col];
-        }
-      }
+    // rows are sorted, so the deferred ones come last
+    Int row = jb;
+    for (; row < ldSn; ++row, L += jb) {
+      if (defer && rows[row] >= end_col_in_task) break;
+      double val = x[rows[row]];
+      for (Int col = 0; col < jb; ++col) val -= L[col] * x_sn[col];
+      x[rows[row]] = val;
+    }
+    for (; row < ldSn; ++row, L += jb) {
+      double val = 0.0;
+      for (Int col = 0; col < jb; ++col) val += L[col] * x_sn[col];
+      task_rows_[task].push_back(rows[row]);
+      task_vals_[task].push_back(val);
     }
     HIPO_TIME_END(data_);
 
@@ -286,17 +281,18 @@ void HybridSolveHandler::processBackwardSn(Int sn, double* x,
     }
 
     HIPO_TIME_BEGIN(data_, kTimeSolveDense);
+    const Int* rows = S_.rowsPtr(start_row);
+    double* x_sn = &x[x_start];
+    const double* L = factor_[sn] + (Int64)jb * ldSn;
     for (Int row = ldSn - 1; row >= jb; --row) {
-      for (Int col = jb - 1; col >= 0; --col) {
-        x[x_start + col] -=
-            factor_[sn][col + row * jb] * x[S_.rows(start_row + row)];
-      }
+      L -= jb;
+      const double val = x[rows[row]];
+      for (Int col = 0; col < jb; ++col) x_sn[col] -= L[col] * val;
     }
-
     for (Int row = jb - 1; row >= 0; --row) {
-      for (Int col = row - 1; col >= 0; --col) {
-        x[x_start + col] -= factor_[sn][col + row * jb] * x[x_start + row];
-      }
+      L -= jb;
+      const double val = x_sn[row];
+      for (Int col = 0; col < row; ++col) x_sn[col] -= L[col] * val;
     }
     HIPO_TIME_END(data_);
 
@@ -411,9 +407,6 @@ void HybridSolveHandler::backwardSolve(double* x) const {
 void HybridSolveHandler::processDiagSn(Int sn, double* x) const {
   const Int nb = options_.nb;
 
-  // leading size of supernode
-  const Int ldSn = S_.ptr(sn + 1) - S_.ptr(sn);
-
   // number of columns in the supernode
   const Int sn_size = S_.snStart(sn + 1) - S_.snStart(sn);
 
@@ -422,9 +415,6 @@ void HybridSolveHandler::processDiagSn(Int sn, double* x) const {
 
   // number of blocks of columns
   const Int n_blocks = (sn_size - 1) / nb + 1;
-
-  // index to access diagonal part of block
-  Int diag_start{};
 
   // go through blocks of columns for this supernode
   for (Int j = 0; j < n_blocks; ++j) {
@@ -447,6 +437,7 @@ void HybridSolveHandler::processDiagSn(Int sn, double* x) const {
     HIPO_TIME_BEGIN(data_, kTimeSolveDense);
 
     const double* current_2x2 = &pivot_2x2_[sn_start + nb * j];
+    const double* inv_diag = &inv_diag_[sn_start + nb * j];
     Int step = 1;
 
     // go through columns of block
@@ -454,15 +445,14 @@ void HybridSolveHandler::processDiagSn(Int sn, double* x) const {
       if (current_2x2[col] == 0.0) {
         // 1x1 pivots
         step = 1;
-        const double inv_d = factor_[sn][diag_start + col + jb * col];
-        x[sn_start + nb * j + col] *= inv_d;
+        x[sn_start + nb * j + col] *= inv_diag[col];
       } else {
         // 2x2 pivots
         step = 2;
 
         // inverse of 2x2 pivot
-        const double i_d1 = factor_[sn][diag_start + col + jb * col];
-        const double i_d2 = factor_[sn][diag_start + col + 1 + jb * (col + 1)];
+        const double i_d1 = inv_diag[col];
+        const double i_d2 = inv_diag[col + 1];
         const double i_off = current_2x2[col];
 
         double x1 = x[sn_start + nb * j + col];
@@ -480,12 +470,6 @@ void HybridSolveHandler::processDiagSn(Int sn, double* x) const {
       // apply inverse swaps
       permuteWithSwaps(&x[sn_start + nb * j], current_swaps, jb, true);
     }
-
-    // move diag_start forward by number of diagonal entries in block
-    diag_start += jb * jb;
-
-    // move diag_start forward by number of sub-diagonal entries in block
-    diag_start += (ldSn - nb * j - jb) * jb;
   }
 }
 
@@ -543,23 +527,18 @@ void HybridSolveHandler::inertiaRange(Int sn_begin, Int sn_end, Int& pos,
   const Int nb = options_.nb;
 
   for (Int sn = sn_begin; sn < sn_end; ++sn) {
-    // leading size of supernode
-    const Int ldSn = S_.ptr(sn + 1) - S_.ptr(sn);
-
     // number of columns in the supernode
     const Int sn_size = S_.snStart(sn + 1) - S_.snStart(sn);
 
     // number of blocks of columns
     const Int n_blocks = (sn_size - 1) / nb + 1;
 
-    // index to access diagonal part of block
-    Int diag_start{};
-
     // go through blocks of columns for this supernode
     for (Int j = 0; j < n_blocks; ++j) {
       // number of columns in the block
       const Int jb = std::min(nb, sn_size - nb * j);
       const double* current_2x2 = &pivot_2x2_[S_.snStart(sn) + nb * j];
+      const double* inv_diag = &inv_diag_[S_.snStart(sn) + nb * j];
       Int step = 1;
 
       // go through columns of block
@@ -567,8 +546,7 @@ void HybridSolveHandler::inertiaRange(Int sn_begin, Int sn_end, Int& pos,
         if (current_2x2[col] == 0.0) {
           // 1x1 pivots
           step = 1;
-          const double inv_d = factor_[sn][diag_start + col + jb * col];
-          const double pivot = 1.0 / inv_d;
+          const double pivot = 1.0 / inv_diag[col];
 
           if (pivot > tol)
             ++pos;
@@ -582,9 +560,8 @@ void HybridSolveHandler::inertiaRange(Int sn_begin, Int sn_end, Int& pos,
           step = 2;
 
           // inverse of 2x2 pivot
-          const double i_d1 = factor_[sn][diag_start + col + jb * col];
-          const double i_d2 =
-              factor_[sn][diag_start + col + 1 + jb * (col + 1)];
+          const double i_d1 = inv_diag[col];
+          const double i_d2 = inv_diag[col + 1];
           const double i_off = current_2x2[col];
 
           // determinant and trace of inverse
@@ -619,12 +596,6 @@ void HybridSolveHandler::inertiaRange(Int sn_begin, Int sn_end, Int& pos,
           }
         }
       }
-
-      // move diag_start forward by number of diagonal entries in block
-      diag_start += jb * jb;
-
-      // move diag_start forward by number of sub-diagonal entries in block
-      diag_start += (ldSn - nb * j - jb) * jb;
     }
   }
 }
