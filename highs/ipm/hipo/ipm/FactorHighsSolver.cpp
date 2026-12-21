@@ -575,6 +575,7 @@ Int FactorHighsSolver::chooseOrdering(const std::vector<Int>& rows,
   auto run_ordering_and_analyse = [&](Int i) {
     logger_.printInfo("Running %s for %s\n", orderings_to_try[i].c_str(),
                       nla.c_str());
+    Clock clock;
 
     if (n > 0) {
       if (orderings_to_try[i] == kHipoMetisString) {
@@ -611,12 +612,14 @@ Int FactorHighsSolver::chooseOrdering(const std::vector<Int>& rows,
       return;
     }
 
-    logger_.printInfo("Finished %s for %s\n", orderings_to_try[i].c_str(),
-                      nla.c_str());
+    const double ordering_time = clock.stop();
 
     failure[i] =
         FH.analyse(symbolics[i], ptr.size() - 1, rows.size(), rows.data(),
                    ptr.data(), signs.data(), permutations[i].data());
+    logger_.printInfo("Finished %s for %s: ordering %.2f, symbolic %.2f\n",
+                      orderings_to_try[i].c_str(), nla.c_str(), ordering_time,
+                      clock.stop() - ordering_time);
 
     if (failure[i] && logger_.debug(2)) {
       logger_.print("Failed symbolic:");
