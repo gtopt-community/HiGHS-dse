@@ -1,6 +1,8 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "HCheckConfig.h"
@@ -11,10 +13,12 @@
 #include "io/Filereader.h"
 #include "ipm/hipo/factorhighs/FactorHighs.h"
 #include "ipm/hipo/factorhighs/FactorHighs_c_api.h"
+#include "ipm/hipo/factorhighs/GraphReduction.h"
 #include "ipm/hipo/ipm/Solver.h"
 #include "ipm/hipo/ipm/Status.h"
 #include "lp_data/HighsCallback.h"
 #include "parallel/HighsParallel.h"
+#include "util/HighsRandom.h"
 #include "util/stringutil.h"
 
 const bool dev_run = false;
@@ -386,6 +390,110 @@ TEST_CASE("test-hipo-parallel-metis", "[highs_hipo]") {
   REQUIRE(perm_serial == perm_parallel);
 
   HighsTaskExecutor::shutdown(true);
+}
+
+// Full adjacency lists, without diagonal, of the graph with the given edges
+static void fullGraph(hipo::Int n,
+                      const std::vector<std::pair<hipo::Int, hipo::Int>>& edges,
+                      std::vector<hipo::Int>& ptr,
+                      std::vector<hipo::Int>& rows) {
+  std::vector<std::set<hipo::Int>> adj(n);
+  for (const auto& e : edges) {
+    if (e.first == e.second) continue;
+    adj[e.first].insert(e.second);
+    adj[e.second].insert(e.first);
+  }
+  ptr.assign(1, 0);
+  rows.clear();
+  for (const auto& a : adj) {
+    rows.insert(rows.end(), a.begin(), a.end());
+    ptr.push_back(static_cast<hipo::Int>(rows.size()));
+  }
+}
+
+TEST_CASE("test-hipo-graph-reduction", "[highs_hipo]") {
+  using Edges = std::vector<std::pair<hipo::Int, hipo::Int>>;
+  std::vector<hipo::Int> ptr, rows;
+  hipo::GraphReduction reduction;
+
+  // Paths, cycles and trees have an empty core, a clique is its own core
+  const hipo::Int n = 50;
+  Edges path, cycle, tree, clique;
+  for (hipo::Int i = 1; i < n; i++) {
+    path.push_back({i - 1, i});
+    cycle.push_back({i, (i + 1) % n});
+    tree.push_back({(i - 1) / 3, i});
+    for (hipo::Int j = 0; j < i; j++) clique.push_back({i, j});
+  }
+  cycle.push_back({0, 1});
+  for (const Edges& edges : {Edges{}, path, cycle, tree}) {
+    fullGraph(n, edges, ptr, rows);
+    reduction.run(n, ptr.data(), rows.data());
+    REQUIRE(reduction.core().empty());
+    REQUIRE(reduction.corePtr() == std::vector<hipo::Int>{0});
+    REQUIRE(reduction.eliminated().size() == static_cast<size_t>(n));
+  }
+  fullGraph(n, clique, ptr, rows);
+  reduction.run(n, ptr.data(), rows.data());
+  REQUIRE(reduction.eliminated().empty());
+  REQUIRE(reduction.corePtr() == ptr);
+  REQUIRE(reduction.coreRows() == rows);
+
+  // Random sparse graphs: compare with an elimination done with sets
+  HighsRandom random(7);
+  for (hipo::Int trial = 0; trial < 100; trial++) {
+    const hipo::Int size = 1 + random.integer(60);
+    Edges edges;
+    const hipo::Int num_edges = random.integer(2 * size + 1);
+    for (hipo::Int k = 0; k < num_edges; k++)
+      edges.push_back({random.integer(size), random.integer(size)});
+    fullGraph(size, edges, ptr, rows);
+    reduction.run(size, ptr.data(), rows.data());
+
+    std::vector<std::set<hipo::Int>> adj(size);
+    for (hipo::Int v = 0; v < size; v++)
+      adj[v].insert(rows.begin() + ptr[v], rows.begin() + ptr[v + 1]);
+    for (hipo::Int v : reduction.eliminated()) {
+      REQUIRE(adj[v].size() <= 2);
+      for (hipo::Int u : adj[v]) {
+        for (hipo::Int w : adj[v])
+          if (u != w) adj[u].insert(w);
+        adj[u].erase(v);
+      }
+      adj[v].clear();
+    }
+
+    // every vertex is either eliminated or in the core, once
+    std::vector<hipo::Int> count(size, 0);
+    for (hipo::Int v : reduction.eliminated()) count[v]++;
+    for (hipo::Int v : reduction.core()) count[v]++;
+    REQUIRE(count == std::vector<hipo::Int>(size, 1));
+
+    const std::vector<hipo::Int>& core = reduction.core();
+    for (size_t i = 0; i < core.size(); i++) {
+      std::multiset<hipo::Int> found;
+      for (hipo::Int p = reduction.corePtr()[i]; p < reduction.corePtr()[i + 1];
+           p++)
+        found.insert(core[reduction.coreRows()[p]]);
+      REQUIRE(found.size() > 2);
+      REQUIRE(found == std::multiset<hipo::Int>(adj[core[i]].begin(),
+                                                adj[core[i]].end()));
+    }
+  }
+
+  // Ordering of a graph with an empty core and of one that is its own core
+  if (!HighsExternalApi::isAvailable<HighsExtras::metis>()) return;
+  hipo::FHsolver FH;
+  for (const Edges& edges : {tree, clique}) {
+    fullGraph(n, edges, ptr, rows);
+    std::vector<hipo::Int> perm(n, -1);
+    REQUIRE(FH.reorderMetis(n, ptr.back(), rows.data(), ptr.data(), perm.data(),
+                            true, 0) == 0);
+    std::set<hipo::Int> distinct(perm.begin(), perm.end());
+    REQUIRE(distinct.size() == static_cast<size_t>(n));
+    REQUIRE(*distinct.begin() == 0);
+    REQUIRE(*distinct.rbegin() == n - 1);
+  }
 }
 
 TEST_CASE("test-hipo-linear-solver", "[highs_hipo]") {
