@@ -177,7 +177,7 @@ double HighsLpRelaxation::slackUpper(HighsInt row,
 
 // The LP solvers of the MIP (the relaxation, its fall-back IPM solve and
 // the repair LP) solve as the user asked for an LP: scaling, LU backend,
-// IPM clean-up and dual steepest edge weight carry-over. They used to
+// HiPO, IPM clean-up and dual steepest edge weight carry-over. They used to
 // run with default options whatever the user set. With these options at
 // their defaults this is the upstream behaviour. The relaxation's
 // heuristic copies inherit them through the copy constructor, sub-MIPs
@@ -197,11 +197,31 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
   lp_solver.setOptionValue("gtlu_reuse_pivots", options.gtlu_reuse_pivots);
   lp_solver.setOptionValue("gtlu_density_mode", options.gtlu_density_mode);
   lp_solver.setOptionValue("gtlu_verify_solves", options.gtlu_verify_solves);
+  lp_solver.setOptionValue("hipo_system", options.hipo_system);
+  lp_solver.setOptionValue("hipo_parallel_type", options.hipo_parallel_type);
+  lp_solver.setOptionValue("hipo_ordering", options.hipo_ordering);
+  lp_solver.setOptionValue("hipo_factor", options.hipo_factor);
+  lp_solver.setOptionValue("hipo_block_size", options.hipo_block_size);
+  lp_solver.setOptionValue("hipo_parallel_force", options.hipo_parallel_force);
+  lp_solver.setOptionValue("hipo_parallel_forbid",
+                           options.hipo_parallel_forbid);
+  lp_solver.setOptionValue("hipo_serial_blas", options.hipo_serial_blas);
+  lp_solver.setOptionValue("hipo_stop_if_no_memory",
+                           options.hipo_stop_if_no_memory);
+  lp_solver.setOptionValue("hipo_engine", options.hipo_engine);
+  lp_solver.setOptionValue("hipo_crossover_shortcut_tolerance",
+                           options.hipo_crossover_shortcut_tolerance);
+  lp_solver.setOptionValue("hipo_crossover_shortcut_cleanup_max_work",
+                           options.hipo_crossover_shortcut_cleanup_max_work);
   lp_solver.setOptionValue("ipm_cleanup_simplex_strategy",
                            options.ipm_cleanup_simplex_strategy);
   lp_solver.setOptionValue(
       "ipm_cleanup_near_optimal_max_primal_infeasibility",
       options.ipm_cleanup_near_optimal_max_primal_infeasibility);
+  lp_solver.setOptionValue("dual_steepest_edge_initial_weights",
+                           options.dual_steepest_edge_initial_weights);
+  lp_solver.setOptionValue("dual_steepest_edge_initial_weights_max_work",
+                           options.dual_steepest_edge_initial_weights_max_work);
   lp_solver.setOptionValue("carry_over_dse_weights_when_adding_rows",
                            options.carry_over_dse_weights_when_adding_rows);
   lp_solver.setOptionValue("carry_over_dse_weights_when_deleting_rows",

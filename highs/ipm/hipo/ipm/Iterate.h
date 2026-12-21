@@ -1,6 +1,7 @@
 #ifndef HIPO_ITERATE_H
 #define HIPO_ITERATE_H
 
+#include <array>
 #include <vector>
 
 #include "Diagnostics.h"
@@ -23,7 +24,6 @@ struct NewtonDir {
 
   NewtonDir(Int m, Int n);
   void clear();
-  void add(const NewtonDir& d);
   // *this = a + b
   void setSum(const NewtonDir& a, const NewtonDir& b);
   void swap(NewtonDir& d);
@@ -31,6 +31,13 @@ struct NewtonDir {
 
 struct Residuals {
   std::vector<double> r1, r2, r3, r4, r5, r6;
+};
+
+// Infinity norms of a direction and of the residuals of the 6x6 system for it:
+// rows has dy and r1; cols has dx, dxl, dxu, dzl, dzu, r2, r3, r4, r5, r6
+struct ResidualNorms {
+  std::array<double, 2> rows{};
+  std::array<double, 10> cols{};
 };
 
 struct Iterate {
@@ -77,8 +84,11 @@ struct Iterate {
   // clear existing data
   void clearIter();
   void clearRes();
-  void clearDir();
   void clearIres();
+
+  // check if every component is finite, with one pass over the vectors
+  bool isIterFinite() const;
+  bool isDirFinite(const NewtonDir& d) const;
 
   // check if any component is nan or infinite
   bool isNan() const;
@@ -155,7 +165,7 @@ struct Iterate {
   // (the computation of res7 takes into account only the components for which
   // the correspoding upper/lower bounds are finite)
   // ===================================================================================
-  std::vector<double> residual7(const Residuals& r) const;
+  void residual7(const Residuals& r, std::vector<double>& res7) const;
 
   // ===================================================================================
   // Compute:
@@ -178,8 +188,9 @@ struct Iterate {
   // Compute residual of 6x6 linear system for iterative refinement in ires,
   // and |6x6 matrix| * |d| in iabs, with a single pass over A and Q.
   // ===================================================================================
-  // iabs is computed only if compute_abs is true.
-  void residuals6x6(const NewtonDir& d, bool compute_abs);
+  // iabs is computed only if compute_abs is true. Returns the norms of d and
+  // ires.
+  ResidualNorms residuals6x6(const NewtonDir& d, bool compute_abs);
 
   void makeStep(double alpha_primal, double alpha_dual);
 

@@ -80,6 +80,8 @@ void Solver::setOptions(const HighsOptions& highs_options) {
                highs_options.dual_feasibility_tolerance);
   options_.optimality_tol = highs_options.ipm_optimality_tolerance;
   options_.crossover_tol = highs_options.start_crossover_tolerance;
+  options_.crossover_shortcut_tol =
+      highs_options.hipo_crossover_shortcut_tolerance;
 
   if (highs_options.kkt_tolerance != kDefaultKktTolerance) {
     options_.feasibility_tol = highs_options.kkt_tolerance;
@@ -273,8 +275,6 @@ shouldTerminate Solver::prepareIter() {
     it_->computeMu();
   }
 
-  it_->clearDir();
-
   LS_->clear();
 
   it_->history.append();
@@ -376,7 +376,7 @@ isFailure Solver::correctors() {
   return false;
 }
 
-isFailure Solver::prepareIpx() {
+isFailure Solver::prepareIpx(const double start_crossover_tol) {
   assert(!model_.qp());
 
   ipx::Parameters ipx_param;
@@ -394,7 +394,8 @@ isFailure Solver::prepareIpx() {
 
   ipx_param.ipm_feasibility_tol = options_.feasibility_tol;
   ipx_param.ipm_optimality_tol = options_.optimality_tol;
-  ipx_param.start_crossover_tol = options_.crossover_tol;
+  ipx_param.start_crossover_tol =
+      start_crossover_tol > 0 ? start_crossover_tol : options_.crossover_tol;
   ipx_param.time_limit = options_.time_limit;
   ipx_param.timeless_log = options_.timeless_log;
   ipx_param.ipm_maxiter = options_.max_iter - iter_;
@@ -474,17 +475,30 @@ void Solver::refineWithIpx() {
   }
 }
 
-void Solver::crossoverWithIpx() {
-  // at the moment this is almost identical to refineWithIpx, but in the
-  // future it will use ipx_lps_.CrossoverFromStartingPoint
-  if (prepareIpx()) return;
-  if (prepareIpxStartingPoint()) return;
-  ipx_lps_.Solve();
-  info_.ipx_info = ipx_lps_.GetInfo();
+bool Solver::useCrossoverShortcut() {
+  const double tol = options_.crossover_shortcut_tol;
+  if (tol <= 0) return false;
+  it_->computeInfeasDrop(true, options_.feasibility_tol,
+                         options_.optimality_tol);
+  const double infeas_drop = it_->infeas_drop;
+  const char* reason = nullptr;
+  if (getStatus1() != kStatusOptimal)
+    reason = "HiPO did not stop optimal";
+  else if (infeas_drop <= 0)
+    reason = "the point is not feasible and optimal";
+  else if (infeas_drop < options_.crossover_tol)
+    reason = "IPX accepts the point without it";
+  else if (infeas_drop > tol)
+    reason = "the infeasibility after dropping is too large";
+  logger_.print(
+      "Crossover shortcut %s: infeasibility after dropping %.2e, "
+      "start_crossover_tolerance %.2e, shortcut tolerance %.2e%s%s\n",
+      reason ? "not used" : "used", infeas_drop, options_.crossover_tol, tol,
+      reason ? ", " : "", reason ? reason : "");
+  return reason == nullptr;
+}
 
-  // Hipo status_1 is optimal. If ipx fails, leave current hipo status,
-  // because optimal without crossover is better than failed status.
-
+void Solver::setStatusFromIpxCrossover() {
   const bool ipx_status_usable =
       info_.ipx_info.status_ipm != IPX_STATUS_not_run &&
       info_.ipx_info.status_ipm != IPX_STATUS_failed;
@@ -502,11 +516,47 @@ void Solver::crossoverWithIpx() {
   }
 }
 
+void Solver::crossoverWithIpx() {
+  // Hipo status_1 is optimal. If ipx fails, leave current hipo status,
+  // because optimal without crossover is better than failed status.
+  if (useCrossoverShortcut()) {
+    // IPX accepts the point when its infeasibility after dropping is within
+    // the shortcut tolerance, so normally runs crossover at once
+    if (prepareIpx(options_.crossover_shortcut_tol)) return;
+    if (prepareIpxStartingPoint()) return;
+    ipx_lps_.Solve();
+    info_.ipx_info = ipx_lps_.GetInfo();
+    const bool crossover_basis =
+        info_.ipx_info.status_crossover == IPX_STATUS_optimal ||
+        info_.ipx_info.status_crossover == IPX_STATUS_imprecise;
+    if (crossover_basis) {
+      info_.crossover_shortcut = true;
+      setStatusFromIpxCrossover();
+      return;
+    }
+    // A time limit is not passed by running IPX again
+    if (info_.ipx_info.status_crossover == IPX_STATUS_time_limit ||
+        info_.ipx_info.status_ipm == IPX_STATUS_time_limit) {
+      setStatusFromIpxCrossover();
+      return;
+    }
+    logger_.print(
+        "Crossover shortcut gave no basis, so run IPX iterations and "
+        "crossover\n");
+  }
+  if (prepareIpx()) return;
+  if (prepareIpxStartingPoint()) return;
+  ipx_lps_.Solve();
+  info_.ipx_info = ipx_lps_.GetInfo();
+  setStatusFromIpxCrossover();
+}
+
 isFailure Solver::solveNewtonSystem(NewtonDir& delta) {
   solve6x6(delta, it_->res);
   if (info_.error) return true;
 
   refine(delta);
+  if (it_->isDirFinite(delta)) return false;
   if (it_->isDirNan(delta)) {
     logger_.printInfo("Direction is nan\n");
     info_.error = kErrorNan;
@@ -537,7 +587,8 @@ void Solver::solve2x2(NewtonDir& delta, const Residuals& rhs) {
 
   std::vector<double>& theta_inv = it_->scaling;
 
-  std::vector<double> res7 = it_->residual7(rhs);
+  std::vector<double>& res7 = res7_;
+  it_->residual7(rhs, res7);
 
   // NORMAL EQUATIONS
   if (options_.nla == kHipoNormalEqString) {
@@ -624,10 +675,6 @@ void Solver::recoverDirection(NewtonDir& delta, const Residuals& rhs) {
         delta.xl[i] = 0.0;
         delta.zl[i] = 0.0;
       }
-    }
-  });
-  forVector(n_, [&](Int start, Int end) {
-    for (Int i = start; i < end; ++i) {
       if (model_.hasUb(i)) {
         delta.xu[i] = res3[i] - delta.x[i];
         delta.zu[i] = (res6[i] - zu[i] * delta.xu[i]) / xu[i];
@@ -645,7 +692,7 @@ void Solver::recordFactorisationSignals() {
   IterationRecord& record = it_->history.back();
   const double eps = std::numeric_limits<double>::epsilon();
 
-  FactorInfo info;
+  FactorInfo& info = factor_info_;
   LS_->getFactorInfo(info);
   const std::vector<double>& Px = info.Px;
   const std::vector<double>& Py = info.Py;
@@ -659,69 +706,138 @@ void Solver::recordFactorisationSignals() {
   record.num_pivots = normal_eq ? m_ : n_ + m_;
 
   // pivot statistics, 1x1 pivots only
-  record.num_dynamic_reg = 0;
-  record.num_wrong_sign = 0;
-  record.num_reg_dominated = 0;
-  record.max_reg = 0.0;
-  record.min_pivot = kHighsInf;
-  record.max_pivot = 0.0;
-
-  auto addPivot = [&](double p, double reg, double static_reg) {
+  struct PivotStats {
+    Int dynamic_reg = 0;
+    Int wrong_sign = 0;
+    Int reg_dominated = 0;
+    double max_reg = 0.0;
+    double min_pivot = kHighsInf;
+    double max_pivot = 0.0;
+    void add(const PivotStats& s) {
+      dynamic_reg += s.dynamic_reg;
+      wrong_sign += s.wrong_sign;
+      reg_dominated += s.reg_dominated;
+      max_reg = std::max(max_reg, s.max_reg);
+      min_pivot = std::min(min_pivot, s.min_pivot);
+      max_pivot = std::max(max_pivot, s.max_pivot);
+    }
+  };
+  auto addPivot = [&](PivotStats& s, double p, double reg, double static_reg) {
     if (!std::isfinite(p)) return;
     // the computed regularisation is exact up to rounding of the pivot
     if (std::abs(reg - static_reg) >
         1e-6 * static_reg + 1e2 * eps * std::abs(p))
-      ++record.num_dynamic_reg;
-    if (p + reg < 0.0) ++record.num_wrong_sign;
-    if (std::abs(p) < kPivotRegDominatedRatio * reg) ++record.num_reg_dominated;
-    record.max_reg = std::max(record.max_reg, reg);
-    record.min_pivot = std::min(record.min_pivot, std::abs(p + reg));
-    record.max_pivot = std::max(record.max_pivot, std::abs(p + reg));
+      ++s.dynamic_reg;
+    if (p + reg < 0.0) ++s.wrong_sign;
+    if (std::abs(p) < kPivotRegDominatedRatio * reg) ++s.reg_dominated;
+    s.max_reg = std::max(s.max_reg, reg);
+    s.min_pivot = std::min(s.min_pivot, std::abs(p + reg));
+    s.max_pivot = std::max(s.max_pivot, std::abs(p + reg));
   };
+  auto combine = [](PivotStats& a, const PivotStats& b) { a.add(b); };
+  PivotStats stats = reduceVector<PivotStats>(
+      (Int)Px.size(),
+      [&](Int start, Int end) {
+        PivotStats s;
+        for (Int i = start; i < end; ++i)
+          addPivot(s, Px[i], it_->Rp[i], controls_.regP(i));
+        return s;
+      },
+      combine);
+  stats.add(reduceVector<PivotStats>((Int)Py.size(),
+                                     [&](Int start, Int end) {
+                                       PivotStats s;
+                                       for (Int i = start; i < end; ++i)
+                                         addPivot(s, Py[i], it_->Rd[i],
+                                                  controls_.regD(i));
+                                       return s;
+                                     },
+                                     combine));
+  record.num_dynamic_reg = stats.dynamic_reg;
+  record.num_wrong_sign = stats.wrong_sign;
+  record.num_reg_dominated = stats.reg_dominated;
+  record.max_reg = stats.max_reg;
+  record.min_pivot = stats.min_pivot;
+  record.max_pivot = stats.max_pivot;
 
-  for (Int i = 0; i < (Int)Px.size(); ++i)
-    addPivot(Px[i], it_->Rp[i], controls_.regP(i));
-  for (Int i = 0; i < (Int)Py.size(); ++i)
-    addPivot(Py[i], it_->Rd[i], controls_.regD(i));
-
-  // nearly free columns, only for LPs: the bound m used by the detector holds
-  // only at a vertex
+  // Nearly free columns, only for LPs: the bound m used by the detector holds
+  // only at a vertex. Columns with a large dual residual absorbed by the
+  // regularisation.
+  struct ColumnSignals {
+    Int near_free = 0;
+    std::vector<Int> absorbed;
+  };
   const std::vector<double>& theta_inv = it_->scaling;
-  record.num_near_free = 0;
-  if (!model_.qp()) {
-    for (Int j = 0; j < n_; ++j)
-      if (theta_inv[j] < kNearFreeRatio * it_->Rp[j]) ++record.num_near_free;
-  }
-
-  // rows with a large residual absorbed by the regularisation
-  const HighsSparseMatrix& A = model_.A();
-  std::vector<double> diag(m_, 0.0);
-  for (Int j = 0; j < n_; ++j) {
-    double denom = theta_inv[j] + it_->Rp[j];
-    if (model_.qp()) denom += model_.Q().diag(j);
-    for (Int el = A.start_[j]; el < A.start_[j + 1]; ++el)
-      diag[A.index_[el]] += A.value_[el] * A.value_[el] / denom;
-  }
-  absorbed_rows_.clear();
-  for (Int i = 0; i < m_; ++i) {
-    const double tol =
-        options_.feasibility_tol * (1.0 + std::abs(model_.b()[i]));
-    if (diag[i] < it_->Rd[i] && std::abs(it_->res.r1[i]) > tol)
-      absorbed_rows_.push_back(i);
-  }
-  record.num_absorbed_rows = absorbed_rows_.size();
-
-  // columns with a large dual residual absorbed by the regularisation
-  absorbed_cols_.clear();
+  const bool qp = model_.qp();
   const double dual_tol =
       options_.feasibility_tol * (1.0 + model_.normScaledObj());
-  for (Int j = 0; j < n_; ++j) {
-    double diag_j = theta_inv[j];
-    if (model_.qp()) diag_j += model_.Q().diag(j);
-    if (diag_j < it_->Rp[j] && std::abs(it_->res.r4[j]) > dual_tol)
-      absorbed_cols_.push_back(j);
-  }
+  ColumnSignals cols = reduceVector<ColumnSignals>(
+      n_,
+      [&](Int start, Int end) {
+        ColumnSignals s;
+        for (Int j = start; j < end; ++j) {
+          if (!qp && theta_inv[j] < kNearFreeRatio * it_->Rp[j]) ++s.near_free;
+          double diag_j = theta_inv[j];
+          if (qp) diag_j += model_.Q().diag(j);
+          if (diag_j < it_->Rp[j] && std::abs(it_->res.r4[j]) > dual_tol)
+            s.absorbed.push_back(j);
+        }
+        return s;
+      },
+      [](ColumnSignals& a, const ColumnSignals& b) {
+        a.near_free += b.near_free;
+        a.absorbed.insert(a.absorbed.end(), b.absorbed.begin(),
+                          b.absorbed.end());
+      });
+  record.num_near_free = cols.near_free;
+  absorbed_cols_ = std::move(cols.absorbed);
   record.num_absorbed_cols = absorbed_cols_.size();
+
+  // rows with a large residual absorbed by the regularisation
+  auto denominator = [&](Int j) {
+    double denom = theta_inv[j] + it_->Rp[j];
+    if (qp) denom += model_.Q().diag(j);
+    return denom;
+  };
+  auto largeResidual = [&](Int i) {
+    const double tol =
+        options_.feasibility_tol * (1.0 + std::abs(model_.b()[i]));
+    return std::abs(it_->res.r1[i]) > tol;
+  };
+  if (model_.hasARowwise() && parallelVector(m_)) {
+    // the diagonal of the normal equations is needed only for the rows with a
+    // large residual; it is summed in the order of the loop by columns
+    const HighsSparseMatrix& AR = model_.ARowwise();
+    absorbed_rows_ = reduceVector<std::vector<Int>>(
+        m_,
+        [&](Int start, Int end) {
+          std::vector<Int> absorbed;
+          for (Int i = start; i < end; ++i) {
+            if (!largeResidual(i)) continue;
+            double diag = 0.0;
+            for (Int el = AR.start_[i]; el < AR.start_[i + 1]; ++el)
+              diag +=
+                  AR.value_[el] * AR.value_[el] / denominator(AR.index_[el]);
+            if (diag < it_->Rd[i]) absorbed.push_back(i);
+          }
+          return absorbed;
+        },
+        [](std::vector<Int>& a, const std::vector<Int>& b) {
+          a.insert(a.end(), b.begin(), b.end());
+        });
+  } else {
+    const HighsSparseMatrix& A = model_.A();
+    std::vector<double> diag(m_, 0.0);
+    for (Int j = 0; j < n_; ++j) {
+      const double denom = denominator(j);
+      for (Int el = A.start_[j]; el < A.start_[j + 1]; ++el)
+        diag[A.index_[el]] += A.value_[el] * A.value_[el] / denom;
+    }
+    absorbed_rows_.clear();
+    for (Int i = 0; i < m_; ++i)
+      if (diag[i] < it_->Rd[i] && largeResidual(i)) absorbed_rows_.push_back(i);
+  }
+  record.num_absorbed_rows = absorbed_rows_.size();
 }
 
 void Solver::residualNorms(double* norms) const {
@@ -731,81 +847,109 @@ void Solver::residualNorms(double* norms) const {
   std::copy(cols.begin(), cols.end(), norms + 1);
 }
 
-double Solver::stepToBoundary(const std::vector<double>& x,
-                              const std::vector<double>& dx,
-                              const std::vector<double>* cor, double weight,
-                              bool lo, Int* block) const {
-  // Compute the largest alpha s.t. x + alpha * dx >= 0.
-  // If cor is valid, consider x + alpha * (dx + w * cor) instead.
-  // Use lo=1 for xl and zl, lo=0 for xu and zu.
-  // Return the blocking index in block.
+void Solver::stepsToBoundary(const NewtonDir& delta, const NewtonDir* cor,
+                             const std::vector<double>& weights,
+                             std::vector<BoundarySteps>& steps) const {
+  // For each weight w and each of xl, xu, zl, zu, compute the largest alpha <=
+  // 1 s.t. v + alpha * (dv + w * cor) >= 0, and the blocking index.
 
   const double damp = 1.0 - 1e3 * std::numeric_limits<double>::epsilon();
+  const Int num_weights = weights.size();
 
-  // Each chunk computes its own step; the smallest one is returned, with ties
-  // broken by the index. Chunks are used also in serial, so that the result
-  // does not depend on the number of threads.
-  struct Step {
-    double alpha = 1.0;
-    Int block = -1;
+  struct Component {
+    const double* v;
+    const double* dv;
+    const double* cor;
+    bool lower;
   };
-  auto chunkStep = [&](Int start, Int end) {
-    Step step;
+  const std::array<Component, BoundarySteps::kCount> components = {
+      {{it_->xl.data(), delta.xl.data(), cor ? cor->xl.data() : nullptr, true},
+       {it_->xu.data(), delta.xu.data(), cor ? cor->xu.data() : nullptr, false},
+       {it_->zl.data(), delta.zl.data(), cor ? cor->zl.data() : nullptr, true},
+       {it_->zu.data(), delta.zu.data(), cor ? cor->zu.data() : nullptr,
+        false}}};
+
+  // Entries that decrease alpha are rare. A block of entries is first scanned
+  // without branches, so that the loop can be vectorised, and only the blocks
+  // with some of them are processed one entry at a time. The entries without
+  // bound are zero, and are excluded only by the second loop.
+  const Int kScan = 256;
+  auto blockStep = [&](const Component& c, double w, Int start, Int end,
+                       double& alpha, Int& block) {
+    double lowest = 0.0;
+    if (c.cor) {
+      for (Int i = start; i < end; ++i) {
+        const double v = c.v[i] + alpha * (c.dv[i] + c.cor[i] * w);
+        lowest = v < lowest ? v : lowest;
+      }
+    } else {
+      for (Int i = start; i < end; ++i) {
+        const double v = c.v[i] + alpha * (c.dv[i] + 0.0);
+        lowest = v < lowest ? v : lowest;
+      }
+    }
+    if (!(lowest < 0.0)) return;
     for (Int i = start; i < end; ++i) {
-      if ((lo && model_.hasLb(i)) || (!lo && model_.hasUb(i))) {
-        const double c = (cor ? (*cor)[i] * weight : 0.0);
-        if (x[i] + step.alpha * (dx[i] + c) < 0.0) {
-          step.alpha = -(x[i] * damp) / (dx[i] + c);
-          step.block = i;
+      if (c.lower ? !model_.hasLb(i) : !model_.hasUb(i)) continue;
+      const double d = c.dv[i] + (c.cor ? c.cor[i] * w : 0.0);
+      if (c.v[i] + alpha * d < 0.0) {
+        alpha = -(c.v[i] * damp) / d;
+        block = i;
+      }
+    }
+  };
+
+  // Each chunk computes its own steps; the smallest ones are returned, with
+  // ties broken by the index. Chunks are used also in serial, so that the
+  // result does not depend on the number of threads.
+  auto chunkSteps = [&](Int start, Int end, BoundarySteps* chunk) {
+    for (Int first = start; first < end; first += kScan) {
+      const Int last = std::min(end, first + kScan);
+      for (Int k = 0; k < BoundarySteps::kCount; ++k)
+        for (Int w = 0; w < num_weights; ++w)
+          blockStep(components[k], weights[w], first, last, chunk[w].alpha[k],
+                    chunk[w].block[k]);
+    }
+  };
+
+  steps.assign(num_weights, BoundarySteps{});
+  if (n_ < kVectorParallelMin) {
+    chunkSteps(0, n_, steps.data());
+    return;
+  }
+  const Int chunks = (n_ - 1) / kVectorChunk + 1;
+  std::vector<BoundarySteps> local(chunks * num_weights);
+  auto run = [&](Int first, Int last) {
+    for (Int c = first; c < last; ++c)
+      chunkSteps(c * kVectorChunk, std::min(n_, (c + 1) * kVectorChunk),
+                 &local[c * num_weights]);
+  };
+  if (parallelVector(n_))
+    highs::parallel::for_each(0, chunks, run);
+  else
+    run(0, chunks);
+  for (Int c = 0; c < chunks; ++c) {
+    for (Int w = 0; w < num_weights; ++w) {
+      const BoundarySteps& step = local[c * num_weights + w];
+      BoundarySteps& best = steps[w];
+      for (Int k = 0; k < BoundarySteps::kCount; ++k) {
+        if (step.block[k] >= 0 &&
+            (best.block[k] < 0 || step.alpha[k] < best.alpha[k])) {
+          best.alpha[k] = step.alpha[k];
+          best.block[k] = step.block[k];
         }
       }
     }
-    return step;
-  };
-
-  Step best;
-  if (n_ < kVectorParallelMin) {
-    best = chunkStep(0, n_);
-  } else {
-    const Int chunks = (n_ - 1) / kVectorChunk + 1;
-    std::vector<Step> steps(chunks);
-    auto run = [&](Int first, Int last) {
-      for (Int c = first; c < last; ++c)
-        steps[c] =
-            chunkStep(c * kVectorChunk, std::min(n_, (c + 1) * kVectorChunk));
-    };
-    if (parallelVector(n_))
-      highs::parallel::for_each(0, chunks, run);
-    else
-      run(0, chunks);
-    for (const Step& step : steps)
-      if (step.block >= 0 && (best.block < 0 || step.alpha < best.alpha))
-        best = step;
   }
-  if (block) *block = best.block;
-  return best.alpha;
 }
 
 void Solver::stepsToBoundary(double& alpha_primal, double& alpha_dual,
-                             const NewtonDir& delta, const NewtonDir* cor,
-                             double weight) const {
-  // compute primal and dual steps to boundary, given direction, corrector and
-  // weight.
-
-  Int block;
-  double axl = stepToBoundary(it_->xl, delta.xl, cor ? &(cor->xl) : nullptr,
-                              weight, true);
-  double axu = stepToBoundary(it_->xu, delta.xu, cor ? &(cor->xu) : nullptr,
-                              weight, false);
-  double azl = stepToBoundary(it_->zl, delta.zl, cor ? &(cor->zl) : nullptr,
-                              weight, true);
-  double azu = stepToBoundary(it_->zu, delta.zu, cor ? &(cor->zu) : nullptr,
-                              weight, false);
-
-  alpha_primal = std::min(axl, axu);
-  alpha_primal = std::min(alpha_primal, 1.0);
-  alpha_dual = std::min(azl, azu);
-  alpha_dual = std::min(alpha_dual, 1.0);
+                             const NewtonDir& delta) const {
+  // compute primal and dual steps to boundary, given direction
+  std::vector<BoundarySteps> steps;
+  stepsToBoundary(delta, nullptr, {0.0}, steps);
+  alpha_primal = steps[0].primal();
+  alpha_dual = steps[0].dual();
 }
 
 void Solver::stepSizes() {
@@ -823,11 +967,16 @@ void Solver::stepSizes() {
   const double gamma_a = 1.0 / (1.0 - gamma_f);
 
   // compute stepsizes and blocking components
-  Int block_xl, block_xu, block_zl, block_zu;
-  double alpha_xl = stepToBoundary(xl, dxl, nullptr, 0, true, &block_xl);
-  double alpha_xu = stepToBoundary(xu, dxu, nullptr, 0, false, &block_xu);
-  double alpha_zl = stepToBoundary(zl, dzl, nullptr, 0, true, &block_zl);
-  double alpha_zu = stepToBoundary(zu, dzu, nullptr, 0, false, &block_zu);
+  std::vector<BoundarySteps> steps;
+  stepsToBoundary(it_->delta, nullptr, {0.0}, steps);
+  const Int block_xl = steps[0].block[0];
+  const Int block_xu = steps[0].block[1];
+  const Int block_zl = steps[0].block[2];
+  const Int block_zu = steps[0].block[3];
+  const double alpha_xl = steps[0].alpha[0];
+  const double alpha_xu = steps[0].alpha[1];
+  const double alpha_zl = steps[0].alpha[2];
+  const double alpha_zu = steps[0].alpha[3];
 
   double max_p = std::min(alpha_xl, alpha_xu);
   double max_d = std::min(alpha_zl, alpha_zu);
@@ -1163,78 +1312,48 @@ void Solver::residualsMcc() {
   Clock clock;
 
   // compute right-hand side for multiple centrality correctors
-  std::vector<double>& xl = it_->xl;
-  std::vector<double>& xu = it_->xu;
-  std::vector<double>& zl = it_->zl;
-  std::vector<double>& zu = it_->zu;
-  std::vector<double>& res5 = it_->res.r5;
-  std::vector<double>& res6 = it_->res.r6;
-  double& mu = it_->mu;
-
-  it_->clearRes();
+  const std::vector<double>& xl = it_->xl;
+  const std::vector<double>& xu = it_->xu;
+  const std::vector<double>& zl = it_->zl;
+  const std::vector<double>& zu = it_->zu;
+  const NewtonDir& delta = it_->delta;
+  Residuals& res = it_->res;
 
   // stepsizes of current direction
   double alpha_p, alpha_d;
-  stepsToBoundary(alpha_p, alpha_d, it_->delta);
+  stepsToBoundary(alpha_p, alpha_d, delta);
 
   // compute increased stepsizes
   alpha_p = std::max(1.0, alpha_p + kMccIncreaseAlpha);
   alpha_d = std::max(1.0, alpha_d + kMccIncreaseAlpha);
 
-  // compute trial point
-  std::vector<double> xlt = xl;
-  std::vector<double> xut = xu;
-  std::vector<double> zlt = zl;
-  std::vector<double> zut = zu;
-  vectorAdd(xlt, 1.0, it_->delta.xl, alpha_p);
-  vectorAdd(xut, 1.0, it_->delta.xu, alpha_p);
-  vectorAdd(zlt, 1.0, it_->delta.zl, alpha_d);
-  vectorAdd(zut, 1.0, it_->delta.zu, alpha_d);
+  const double small = sigma_ * it_->mu * kGammaCorrector;
+  const double large = sigma_ * it_->mu / kGammaCorrector;
+  const double lowest = -sigma_ * it_->mu / kGammaCorrector;
 
-  // compute right-hand side for mcc
-  for (Int i = 0; i < n_; ++i) {
-    // res5
-    if (model_.hasLb(i)) {
-      double prod = xlt[i] * zlt[i];
-      if (prod < sigma_ * mu * kGammaCorrector) {
-        // prod is small, we add something positive to res5
+  // entry of res5 or res6, given the product at the trial point
+  auto correction = [&](double prod) {
+    // prod is small, use something positive
+    if (prod < small) return small - prod;
+    // prod is large, use something negative, not lower than -sigma*mu/gamma
+    if (prod > large) return std::max(large - prod, lowest);
+    return 0.0;
+  };
 
-        double temp = sigma_ * mu * kGammaCorrector - prod;
-        res5[i] += temp;
-
-      } else if (prod > sigma_ * mu / kGammaCorrector) {
-        // prod is large, we may subtract something large from res5.
-        // limit the amount to subtract to -sigma*mu/gamma
-
-        double temp = sigma_ * mu / kGammaCorrector - prod;
-        temp = std::max(temp, -sigma_ * mu / kGammaCorrector);
-        res5[i] += temp;
-      }
-    } else {
-      res5[i] = 0.0;
+  vectorFill(res.r1, m_, 0.0);
+  forVector(n_, [&](Int start, Int end) {
+    for (Int i = start; i < end; ++i) {
+      res.r2[i] = 0.0;
+      res.r3[i] = 0.0;
+      res.r4[i] = 0.0;
+      res.r5[i] = model_.hasLb(i) ? correction((xl[i] + alpha_p * delta.xl[i]) *
+                                               (zl[i] + alpha_d * delta.zl[i]))
+                                  : 0.0;
+      res.r6[i] = model_.hasUb(i) ? correction((xu[i] + alpha_p * delta.xu[i]) *
+                                               (zu[i] + alpha_d * delta.zu[i]))
+                                  : 0.0;
     }
-
-    // res6
-    if (model_.hasUb(i)) {
-      double prod = xut[i] * zut[i];
-      if (prod < sigma_ * mu * kGammaCorrector) {
-        // prod is small, we add something positive to res6
-
-        double temp = sigma_ * mu * kGammaCorrector - prod;
-        res6[i] += temp;
-
-      } else if (prod > sigma_ * mu / kGammaCorrector) {
-        // prod is large, we may subtract something large from res6.
-        // limit the amount to subtract to -sigma*mu/gamma
-
-        double temp = sigma_ * mu / kGammaCorrector - prod;
-        temp = std::max(temp, -sigma_ * mu / kGammaCorrector);
-        res6[i] += temp;
-      }
-    } else {
-      res6[i] = 0.0;
-    }
-  }
+  });
 
   info_.times[kResidualsTime] += clock.stop();
 }
@@ -1249,7 +1368,11 @@ isFailure Solver::centralityCorrectors() {
   for (cor = 0; cor < max_cor; ++cor) {
     residualsMcc();
 
-    NewtonDir corrector(m_, n_);
+    // every component is overwritten by solveNewtonSystem
+    NewtonDir& corrector = corrector_;
+    if (static_cast<Int>(corrector.x.size()) != n_ ||
+        static_cast<Int>(corrector.y.size()) != m_)
+      corrector = NewtonDir(m_, n_);
     if (solveNewtonSystem(corrector)) return true;
 
     double alpha_p, alpha_d;
@@ -1342,9 +1465,18 @@ void Solver::bestWeight(const NewtonDir& delta, const NewtonDir& corrector,
   const bool same_weight = model_.qp();
 
   // for each weight, compute stepsizes and save best ones
+  std::vector<double> weights;
   for (; w <= 1.0; w += step) {
-    double ap, ad;
-    stepsToBoundary(ap, ad, delta, &corrector, w);
+    weights.push_back(w);
+    if (step == 0.0) break;
+  }
+  std::vector<BoundarySteps> steps;
+  stepsToBoundary(delta, &corrector, weights, steps);
+
+  for (size_t k = 0; k < weights.size(); ++k) {
+    w = weights[k];
+    const double ap = steps[k].primal();
+    const double ad = steps[k].dual();
     if (same_weight) {
       if (std::min(ap, ad) > std::min(alpha_p, alpha_d)) {
         alpha_p = ap;
@@ -1362,13 +1494,26 @@ void Solver::bestWeight(const NewtonDir& delta, const NewtonDir& corrector,
         wd = w;
       }
     }
-
-    if (step == 0.0) break;
   }
 }
 
 shouldTerminate Solver::checkIterate() {
   bool terminate = false;
+
+  // Check with one parallel pass whether there is anything to report
+  const bool valid =
+      it_->isIterFinite() &&
+      reduceVector<char>(
+          n_,
+          [&](Int start, Int end) -> char {
+            for (Int i = start; i < end; ++i)
+              if ((model_.hasLb(i) && (it_->xl[i] < 0 || it_->zl[i] < 0)) ||
+                  (model_.hasUb(i) && (it_->xu[i] < 0 || it_->zu[i] < 0)))
+                return false;
+            return true;
+          },
+          [](char& a, char b) { a = a && b; });
+  if (valid) return false;
 
   if (it_->isNan()) {
     logger_.printInfo("\nIterate is nan\n");

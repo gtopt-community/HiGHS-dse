@@ -1,6 +1,8 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "HCheckConfig.h"
@@ -11,10 +13,12 @@
 #include "io/Filereader.h"
 #include "ipm/hipo/factorhighs/FactorHighs.h"
 #include "ipm/hipo/factorhighs/FactorHighs_c_api.h"
+#include "ipm/hipo/factorhighs/GraphReduction.h"
 #include "ipm/hipo/ipm/Solver.h"
 #include "ipm/hipo/ipm/Status.h"
 #include "lp_data/HighsCallback.h"
 #include "parallel/HighsParallel.h"
+#include "util/HighsRandom.h"
 #include "util/stringutil.h"
 
 const bool dev_run = false;
@@ -352,6 +356,146 @@ TEST_CASE("test-hipo-ordering-stop", "[highs_hipo]") {
           0);
 }
 
+TEST_CASE("test-hipo-parallel-metis", "[highs_hipo]") {
+  // The METIS ordering is the same in serial and in parallel
+  if (!HighsExternalApi::isAvailable<HighsExtras::metis>()) return;
+
+  // A running scheduler keeps its number of threads, so restart it with 4
+  HighsTaskExecutor::shutdown(true);
+  highs::parallel::initialize_scheduler(4);
+
+  // Lower triangle of a 2D grid, with the diagonal, in CSC format, large
+  // enough for the subgraphs to be ordered in parallel
+  const hipo::Int m = 300;
+  const hipo::Int n = m * m;
+  std::vector<hipo::Int> ptr = {0};
+  std::vector<hipo::Int> rows;
+  for (hipo::Int k = 0; k < n; k++) {
+    rows.push_back(k);
+    if (k % m < m - 1) rows.push_back(k + 1);
+    if (k + m < n) rows.push_back(k + m);
+    ptr.push_back(static_cast<hipo::Int>(rows.size()));
+  }
+  const hipo::Int nz = static_cast<hipo::Int>(rows.size());
+  std::vector<hipo::Int> perm_serial(n);
+  std::vector<hipo::Int> perm_parallel(n);
+
+  hipo::FHsolver FH;
+  FH.setParallelMetis(false);
+  REQUIRE(FH.reorderMetis(n, nz, rows.data(), ptr.data(), perm_serial.data(),
+                          false, 0) == 0);
+  FH.setParallelMetis(true);
+  REQUIRE(FH.reorderMetis(n, nz, rows.data(), ptr.data(), perm_parallel.data(),
+                          false, 0) == 0);
+  REQUIRE(perm_serial == perm_parallel);
+
+  HighsTaskExecutor::shutdown(true);
+}
+
+// Full adjacency lists, without diagonal, of the graph with the given edges
+static void fullGraph(hipo::Int n,
+                      const std::vector<std::pair<hipo::Int, hipo::Int>>& edges,
+                      std::vector<hipo::Int>& ptr,
+                      std::vector<hipo::Int>& rows) {
+  std::vector<std::set<hipo::Int>> adj(n);
+  for (const auto& e : edges) {
+    if (e.first == e.second) continue;
+    adj[e.first].insert(e.second);
+    adj[e.second].insert(e.first);
+  }
+  ptr.assign(1, 0);
+  rows.clear();
+  for (const auto& a : adj) {
+    rows.insert(rows.end(), a.begin(), a.end());
+    ptr.push_back(static_cast<hipo::Int>(rows.size()));
+  }
+}
+
+TEST_CASE("test-hipo-graph-reduction", "[highs_hipo]") {
+  using Edges = std::vector<std::pair<hipo::Int, hipo::Int>>;
+  std::vector<hipo::Int> ptr, rows;
+  hipo::GraphReduction reduction;
+
+  // Paths, cycles and trees have an empty core, a clique is its own core
+  const hipo::Int n = 50;
+  Edges path, cycle, tree, clique;
+  for (hipo::Int i = 1; i < n; i++) {
+    path.push_back({i - 1, i});
+    cycle.push_back({i, (i + 1) % n});
+    tree.push_back({(i - 1) / 3, i});
+    for (hipo::Int j = 0; j < i; j++) clique.push_back({i, j});
+  }
+  cycle.push_back({0, 1});
+  for (const Edges& edges : {Edges{}, path, cycle, tree}) {
+    fullGraph(n, edges, ptr, rows);
+    reduction.run(n, ptr.data(), rows.data());
+    REQUIRE(reduction.core().empty());
+    REQUIRE(reduction.corePtr() == std::vector<hipo::Int>{0});
+    REQUIRE(reduction.eliminated().size() == static_cast<size_t>(n));
+  }
+  fullGraph(n, clique, ptr, rows);
+  reduction.run(n, ptr.data(), rows.data());
+  REQUIRE(reduction.eliminated().empty());
+  REQUIRE(reduction.corePtr() == ptr);
+  REQUIRE(reduction.coreRows() == rows);
+
+  // Random sparse graphs: compare with an elimination done with sets
+  HighsRandom random(7);
+  for (hipo::Int trial = 0; trial < 100; trial++) {
+    const hipo::Int size = 1 + random.integer(60);
+    Edges edges;
+    const hipo::Int num_edges = random.integer(2 * size + 1);
+    for (hipo::Int k = 0; k < num_edges; k++)
+      edges.push_back({random.integer(size), random.integer(size)});
+    fullGraph(size, edges, ptr, rows);
+    reduction.run(size, ptr.data(), rows.data());
+
+    std::vector<std::set<hipo::Int>> adj(size);
+    for (hipo::Int v = 0; v < size; v++)
+      adj[v].insert(rows.begin() + ptr[v], rows.begin() + ptr[v + 1]);
+    for (hipo::Int v : reduction.eliminated()) {
+      REQUIRE(adj[v].size() <= 2);
+      for (hipo::Int u : adj[v]) {
+        for (hipo::Int w : adj[v])
+          if (u != w) adj[u].insert(w);
+        adj[u].erase(v);
+      }
+      adj[v].clear();
+    }
+
+    // every vertex is either eliminated or in the core, once
+    std::vector<hipo::Int> count(size, 0);
+    for (hipo::Int v : reduction.eliminated()) count[v]++;
+    for (hipo::Int v : reduction.core()) count[v]++;
+    REQUIRE(count == std::vector<hipo::Int>(size, 1));
+
+    const std::vector<hipo::Int>& core = reduction.core();
+    for (size_t i = 0; i < core.size(); i++) {
+      std::multiset<hipo::Int> found;
+      for (hipo::Int p = reduction.corePtr()[i]; p < reduction.corePtr()[i + 1];
+           p++)
+        found.insert(core[reduction.coreRows()[p]]);
+      REQUIRE(found.size() > 2);
+      REQUIRE(found == std::multiset<hipo::Int>(adj[core[i]].begin(),
+                                                adj[core[i]].end()));
+    }
+  }
+
+  // Ordering of a graph with an empty core and of one that is its own core
+  if (!HighsExternalApi::isAvailable<HighsExtras::metis>()) return;
+  hipo::FHsolver FH;
+  for (const Edges& edges : {tree, clique}) {
+    fullGraph(n, edges, ptr, rows);
+    std::vector<hipo::Int> perm(n, -1);
+    REQUIRE(FH.reorderMetis(n, ptr.back(), rows.data(), ptr.data(), perm.data(),
+                            true, 0) == 0);
+    std::set<hipo::Int> distinct(perm.begin(), perm.end());
+    REQUIRE(distinct.size() == static_cast<size_t>(n));
+    REQUIRE(*distinct.begin() == 0);
+    REQUIRE(*distinct.rbegin() == n - 1);
+  }
+}
+
 TEST_CASE("test-hipo-linear-solver", "[highs_hipo]") {
   // problem size
   const HighsInt n = 5;
@@ -531,6 +675,147 @@ TEST_CASE("hipo-no-progress-crossover", "[test_hipo]") {
   REQUIRE(std::abs(h.getInfo().objective_function_value - 5.4694658164e+06) <
           1e-6 * 5.4694658164e+06);
 
+  h.resetThreadScheduler(true);
+}
+
+// Solve with the adaptive engine, crossover on, HiPO stopped by an iteration
+// limit as soon as it is optimal but before IPX would accept its point.
+// Returns the log lines of the crossover shortcut
+static std::string solveHipoShortcut(Highs& h, const std::string& model,
+                                     const HighsInt iteration_limit,
+                                     const double tolerance,
+                                     const double max_work = 100) {
+  h.clearSolver();
+  h.setOptionValue("output_flag", true);
+  h.setOptionValue("log_to_console", dev_run);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+  h.setOptionValue("run_crossover", kHighsOnString);
+  h.setOptionValue("timeless_log", kHighsOnString);
+  h.setOptionValue("solve_relaxation", true);
+  h.setOptionValue("start_crossover_tolerance", 1e-12);
+  h.setOptionValue("ipm_iteration_limit", iteration_limit);
+  REQUIRE(h.setOptionValue("hipo_crossover_shortcut_tolerance", tolerance) ==
+          HighsStatus::kOk);
+  REQUIRE(h.setOptionValue("hipo_crossover_shortcut_cleanup_max_work",
+                           max_work) == HighsStatus::kOk);
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/" + model;
+  REQUIRE(h.readModel(filename) != HighsStatus::kError);
+  std::string log;
+  h.setCallback([&](int callback_type, const std::string& message,
+                    const HighsCallbackOutput*, HighsCallbackInput*, void*) {
+    if (callback_type != kCallbackLogging) return;
+    if (message.find("shortcut") != std::string::npos) log += message;
+  });
+  h.startCallback(kCallbackLogging);
+  h.run();
+  h.stopCallback(kCallbackLogging);
+  return log;
+}
+
+static bool shortcutUsed(const std::string& log) {
+  return log.find("Crossover shortcut used") != std::string::npos;
+}
+
+static bool shortcutUndone(const std::string& log) {
+  return log.find("solve again without the shortcut") != std::string::npos;
+}
+
+// The first iteration limit at which HiPO stops optimal with the shortcut
+// used, or -1
+static HighsInt shortcutIterationLimit(Highs& h, const std::string& model,
+                                       const HighsInt from, const HighsInt to) {
+  for (HighsInt limit = from; limit <= to; limit++)
+    if (shortcutUsed(solveHipoShortcut(h, model, limit, 1e10))) return limit;
+  return -1;
+}
+
+TEST_CASE("test-hipo-crossover-shortcut", "[highs_hipo]") {
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  double value;
+  h.getOptionValue("hipo_crossover_shortcut_tolerance", value);
+  REQUIRE(value == 0);
+  h.getOptionValue("hipo_crossover_shortcut_cleanup_max_work", value);
+  REQUIRE(value == 100);
+  REQUIRE(h.setOptionValue("hipo_crossover_shortcut_tolerance", -1.0) ==
+          HighsStatus::kError);
+  REQUIRE(h.setOptionValue("hipo_crossover_shortcut_cleanup_max_work", -1.0) ==
+          HighsStatus::kError);
+
+  // 25fv47 stopped once optimal: IPX has no iteration left, so without the
+  // shortcut there is no basis; with it, crossover starts from HiPO's point
+  const HighsInt limit = shortcutIterationLimit(h, "25fv47.mps", 15, 40);
+  REQUIRE(limit > 0);
+  std::string log = solveHipoShortcut(h, "25fv47.mps", limit, 0);
+  REQUIRE(log.empty());
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kIterationLimit);
+  const HighsInt off_ipm_iterations = h.getInfo().ipm_iteration_count;
+
+  log = solveHipoShortcut(h, "25fv47.mps", limit, 1e-6);
+  REQUIRE(shortcutUsed(log));
+  REQUIRE(!shortcutUndone(log));
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().basis_validity == kBasisValidityValid);
+  REQUIRE(h.getInfo().ipm_iteration_count == off_ipm_iterations);
+  REQUIRE(h.getInfo().crossover_iteration_count > 0);
+  REQUIRE(std::abs(h.getInfo().objective_function_value - 5.5018458883e+03) <
+          1e-8 * 5.5018458883e+03);
+
+  // A tolerance below the infeasibility after dropping: not used, as off
+  log = solveHipoShortcut(h, "25fv47.mps", limit, 1e-12);
+  REQUIRE(log.find("Crossover shortcut not used") != std::string::npos);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kIterationLimit);
+
+  // Without the iteration limit HiPO reaches the crossover tolerance itself:
+  // the shortcut is not used and the solve is the same as with it off
+  solveHipoShortcut(h, "25fv47.mps", kHighsIInf, 0);
+  const HighsSolution off_solution = h.getSolution();
+  const HighsInfo off_info = h.getInfo();
+  log = solveHipoShortcut(h, "25fv47.mps", kHighsIInf, 1e-6);
+  REQUIRE(!shortcutUsed(log));
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().ipm_iteration_count == off_info.ipm_iteration_count);
+  REQUIRE(h.getInfo().crossover_iteration_count ==
+          off_info.crossover_iteration_count);
+  REQUIRE(h.getSolution().col_value == off_solution.col_value);
+  REQUIRE(h.getSolution().row_dual == off_solution.row_dual);
+
+  // Infeasible LPs stay infeasible
+  for (const std::string model : {"bgetam.mps", "forest6.mps", "klein1.mps"}) {
+    solveHipoShortcut(h, model, kHighsIInf, 1e10);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+  }
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-crossover-shortcut-guard", "[highs_hipo]") {
+  // issue-3170 stopped once optimal: crossover from HiPO's point is
+  // imprecise, and the simplex clean-up finds the optimum
+  Highs h;
+  const std::string model = "issue-3170.mps";
+  const HighsInt limit = shortcutIterationLimit(h, model, 5, 40);
+  REQUIRE(limit > 0);
+  solveHipoShortcut(h, model, limit, 0);
+  const HighsModelStatus off_status = h.getModelStatus();
+  REQUIRE(off_status == HighsModelStatus::kIterationLimit);
+
+  std::string log = solveHipoShortcut(h, model, limit, 1e10);
+  REQUIRE(shortcutUsed(log));
+  REQUIRE(log.find("Clean-up after the HiPO crossover shortcut: Optimal") !=
+          std::string::npos);
+  REQUIRE(!shortcutUndone(log));
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::abs(h.getInfo().objective_function_value + 2.2130138816e+07) <
+          1e-8 * 2.2130138816e+07);
+
+  // With no work allowed, the clean-up stops and the LP is solved again
+  // without the shortcut: the result is as with the shortcut off
+  log = solveHipoShortcut(h, model, limit, 1e10, 0);
+  REQUIRE(shortcutUsed(log));
+  REQUIRE(shortcutUndone(log));
+  REQUIRE(h.getModelStatus() == off_status);
   h.resetThreadScheduler(true);
 }
 

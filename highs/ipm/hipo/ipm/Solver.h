@@ -1,7 +1,9 @@
 #ifndef HIPO_SOLVER_H
 #define HIPO_SOLVER_H
 
+#include <array>
 #include <string>
+#include <vector>
 
 #include "Centring.h"
 #include "Control.h"
@@ -76,6 +78,12 @@ class Solver {
   // used by refine, kept to avoid allocating them at each linear system
   NewtonDir correction_{0, 0};
   NewtonDir refined_{0, 0};
+
+  // also kept to avoid allocating them: the centrality corrector, res7 of
+  // solve2x2 and the information about the last factorisation
+  NewtonDir corrector_{0, 0};
+  std::vector<double> res7_;
+  FactorInfo factor_info_;
 
   // infeasibilities of each iteration, for stuckInfeasible
   std::vector<double> pinf_window_;
@@ -171,7 +179,11 @@ class Solver {
   // ===================================================================================
   // Interface with IPX
   // ===================================================================================
-  isFailure prepareIpx();
+  // A positive start_crossover_tol replaces options_.crossover_tol
+  isFailure prepareIpx(const double start_crossover_tol = 0);
+  // Whether crossover starts from HiPO's point without IPX iterations
+  bool useCrossoverShortcut();
+  void setStatusFromIpxCrossover();
   isFailure prepareIpxStartingPoint();
   void runIpx();
   void refineWithIpx();
@@ -229,14 +241,14 @@ class Solver {
   // Functions for iterative refinement on the large 6x6 system
   // ===================================================================================
   void refine(NewtonDir& delta);
-  double computeComponentwiseError(const NewtonDir& delta) const;
+  double computeComponentwiseError(const ResidualNorms& res_norms) const;
   // norms that do not change during the refinement of a direction
   struct RefineNorms {
     double Rd, Rp, xl, xu, zl, zu;
     double res[6];
   };
   RefineNorms refineNorms() const;
-  double computeBlockwiseError(const NewtonDir& delta,
+  double computeBlockwiseError(const ResidualNorms& res_norms,
                                const RefineNorms& norms) const;
 
   // ===================================================================================
@@ -263,16 +275,25 @@ class Solver {
   // If block is valid, the blocking index is returned.
   // ===================================================================================
 
-  // step to boundary for single direction
-  double stepToBoundary(const std::vector<double>& x,
-                        const std::vector<double>& dx,
-                        const std::vector<double>* cor, double weight, bool lo,
-                        Int* block = nullptr) const;
+  // Largest steps alpha <= 1 that keep xl, xu, zl, zu nonnegative, in this
+  // order, and the indices that block them, or -1
+  struct BoundarySteps {
+    static constexpr Int kCount = 4;
+    std::array<double, kCount> alpha{{1.0, 1.0, 1.0, 1.0}};
+    std::array<Int, kCount> block{{-1, -1, -1, -1}};
+    double primal() const { return std::min(alpha[0], alpha[1]); }
+    double dual() const { return std::min(alpha[2], alpha[3]); }
+  };
 
-  // primal and dual steps to boundary
+  // steps to boundary for the directions delta + w * cor, for each weight w,
+  // or for delta if cor is null
+  void stepsToBoundary(const NewtonDir& delta, const NewtonDir* cor,
+                       const std::vector<double>& weights,
+                       std::vector<BoundarySteps>& steps) const;
+
+  // primal and dual steps to boundary for a single direction
   void stepsToBoundary(double& alpha_primal, double& alpha_dual,
-                       const NewtonDir& delta, const NewtonDir* cor = nullptr,
-                       double weight = 1.0) const;
+                       const NewtonDir& delta) const;
 
   // ===================================================================================
   // Find stepsizes using Mehrotra heuristic.

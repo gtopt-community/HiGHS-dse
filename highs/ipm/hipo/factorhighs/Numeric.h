@@ -33,6 +33,10 @@ class Numeric {
   std::vector<char> any_swaps_{};
 
   std::vector<double> pivot_2x2_{};
+
+  // diagonal of the inverse of D, copied from the factor so that the diagonal
+  // solve does not go through all of it
+  std::vector<double> inv_diag_{};
   const Symbolic* S_ = nullptr;
   DataCollector* data_ = nullptr;
   FHoptions options_{};
@@ -59,6 +63,7 @@ class Numeric {
   std::vector<double> unreg_pivots_{};
 
   void computeAnySwaps();
+  void copyDiagonal();
 
   // factor valid and computed with the current version of the symbolic object
   bool ready() const;
@@ -78,7 +83,8 @@ class Numeric {
   Int diagSolve(double* x, Int k) const;
   Int backwardSolve(double* x, Int k) const;
 
-  void getReg(double* reg);
+  void getReg(double* reg) const;
+  const std::vector<double>& reg() const { return total_reg_; }
   void getUnregPivots(std::vector<double>& unreg_pivots) const;
   Int num2x2() const;
   void inertia(Int& pos, Int& neg, Int& zero, double tol) const;

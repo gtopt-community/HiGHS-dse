@@ -13,12 +13,15 @@ struct FactorPivots {
   // any_swaps[snStart(sn) + j] is nonzero if block j of supernode sn has a swap
   const std::vector<char>& any_swaps;
   const std::vector<double>& pivot_2x2;
+  // diagonal of the inverse of D
+  const std::vector<double>& inv_diag;
 };
 
 class HybridSolveHandler final : public SolveHandler {
   const std::vector<Int>& swaps_;
   const std::vector<char>& any_swaps_;
   const std::vector<double>& pivot_2x2_;
+  const std::vector<double>& inv_diag_;
 
   // gemv workspaces come from the arena; they never live across a taskWait,
   // so each thread holds at most one at a time
@@ -40,6 +43,8 @@ class HybridSolveHandler final : public SolveHandler {
   void backwardSolve(double* x) const override;
   void diagSolve(double* x) const override;
   void inertia(Int& pos, Int& neg, Int& zero, double tol) const override;
+  void inertiaRange(Int sn_begin, Int sn_end, Int& pos, Int& neg, Int& zero,
+                    double tol) const;
   Int64 heldBytes() const override;
 
   HybridSolveHandler(const Symbolic& S, const FactorStorage& factor,

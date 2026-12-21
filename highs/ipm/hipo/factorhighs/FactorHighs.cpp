@@ -3,10 +3,12 @@
 #include "Analyse.h"
 #include "DataCollector.h"
 #include "Factorise.h"
+#include "GraphReduction.h"
 #include "HighsExternalApi.h"
 #include "ReturnValues.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
 #include "ipm/hipo/auxiliary/Logger.h"
+#include "ipm/hipo/auxiliary/VectorOperations.h"
 #include "parallel/HighsParallel.h"
 
 namespace hipo {
@@ -20,9 +22,13 @@ void FHsolver::setRegularisation(double reg_p, double reg_d) {
 }
 
 void FHsolver::setRegularisationEntries(const double* reg, Int n) {
-  if (reg)
-    memory_.static_reg.assign(reg, reg + n);
-  else
+  if (reg) {
+    memory_.static_reg.resize(n);
+    double* static_reg = memory_.static_reg.data();
+    forVector(n, [=](Int start, Int end) {
+      std::copy(reg + start, reg + end, static_reg + start);
+    });
+  } else
     memory_.static_reg.clear();
 }
 
@@ -98,6 +104,9 @@ void FHsolver::setParallel(bool tree, bool node) {
   options_.parallel_node = node;
 }
 
+void FHsolver::setParallelMetis(bool parallel) {
+  options_.parallel_metis = parallel;
+}
 
 void FHsolver::setParallelSolve(bool forward, bool backward, bool diag) {
   options_.parallel_forward = forward;
@@ -157,6 +166,19 @@ static Int getFull(Int n, Int nz, const Int* rows, const Int* ptr,
 }
 
 // Runs f(a) and g(b) in parallel, for METIS to order two subgraphs at once
+static void metisForkCallback(void (*f)(void*), void* a, void (*g)(void*),
+                              void* b) {
+  highs::parallel::TaskGroup tg;
+  tg.spawn([f, a]() { f(a); });
+  g(b);
+  tg.taskWait();
+}
+static void metisSerialCallback(void (*f)(void*), void* a, void (*g)(void*),
+                                void* b) {
+  f(a);
+  g(b);
+}
+
 Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
                            Int* perm, bool full_matrix_0, Int seed) const {
   HIPO_TIME_SCOPE(data_, kTimeAnalyseMetis);
@@ -173,25 +195,44 @@ Int FHsolver::reorderMetis(Int n, Int nz, const Int* rows, const Int* ptr,
     full_rows = full_rows_v.data();
   }
 
-  idx_t options[METIS_NOPTIONS];
-  HighsExtras::metis::set_default_options(options);
-  options[METIS_OPTION_SEED] = seed;
+  // Order only what is left after eliminating the vertices of small degree
+  GraphReduction reduction;
+  reduction.run(n, full_ptr, full_rows);
+  const std::vector<Int>& core = reduction.core();
+  Int core_size = core.size();
+  logger_->printInfo("Reduced graph for metis: %d vertices of %d\n",
+                     (int)core_size, (int)n);
 
-  options[METIS_OPTION_DBGLVL] = 0;
+  Int* next = std::copy(reduction.eliminated().begin(),
+                        reduction.eliminated().end(), perm);
+  if (core_size > 0) {
+    idx_t options[METIS_NOPTIONS];
+    HighsExtras::metis::set_default_options(options);
+    options[METIS_OPTION_SEED] = seed;
 
-  // no2hop improves the quality of ordering in general
-  options[METIS_OPTION_NO2HOP] = 1;
+    options[METIS_OPTION_DBGLVL] = 0;
 
-  std::vector<Int> iperm(n);
+    // no2hop improves the quality of ordering in general
+    options[METIS_OPTION_NO2HOP] = 1;
 
-  Int status = HighsExtras::metis::nodeND(
-      &n, full_ptr, full_rows, nullptr, options, perm, iperm.data(),
-      options_.should_stop, options_.stop_data);
+    // Both callbacks give the same ordering. Without one, the subgraphs are
+    // ordered with a single sequence of random numbers, as in METIS 5.
+    const bool parallel =
+        options_.parallel_metis && highs::parallel::num_threads() > 1;
+    std::vector<Int> core_perm(core_size), core_iperm(core_size);
+    const Int status = HighsExtras::metis::nodeND(
+        &core_size, reduction.corePtr().data(), reduction.coreRows().data(),
+        nullptr, options, core_perm.data(), core_iperm.data(),
+        options_.should_stop, options_.stop_data,
+        parallel ? metisForkCallback : metisSerialCallback);
+    if (status != METIS_OK) return status;
+    for (Int i : core_perm) *next++ = core[i];
+  }
 
   if (options_.one_indexing)
     for (Int i = 0; i < n; ++i) perm[i]++;
 
-  return status != METIS_OK;
+  return 0;
 }
 
 Int FHsolver::reorderAmd(Int n, Int nz, const Int* rows, const Int* ptr,

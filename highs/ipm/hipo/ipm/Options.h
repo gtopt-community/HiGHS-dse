@@ -22,6 +22,9 @@ struct Options {
   double feasibility_tol = kIpmTolDefault;
   double optimality_tol = kIpmTolDefault;
   double crossover_tol = kIpmTolDefault;
+  // Crossover from HiPO's final point without IPX iterations when it stops
+  // optimal with infeasibility after dropping up to this value: 0 => off
+  double crossover_shortcut_tol = 0.0;
   bool refine_with_ipx = true;
   // Crossover from the IPX refinement's final iterate when it stops with no
   // progress (HighsOptions::ipm_no_progress_crossover[_tolerance])

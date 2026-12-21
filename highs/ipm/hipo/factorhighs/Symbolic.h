@@ -201,6 +201,7 @@ class Symbolic {
   Int sn() const { return sn_; }
   double fillin() const { return fillin_; }
   Int rows(Int64 i) const { return rows_[i]; }
+  const Int* rowsPtr(Int64 i) const { return &rows_[i]; }
   Int64 ptr(Int i) const { return ptr_[i]; }
   Int snStart(Int i) const { return sn_start_[i]; }
   Int snParent(Int i) const { return sn_parent_[i]; }

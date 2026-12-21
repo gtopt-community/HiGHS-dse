@@ -408,6 +408,14 @@ struct HighsOptionsStruct {
   HighsInt simplex_strategy;
   HighsInt ipm_cleanup_simplex_strategy;
   double ipm_cleanup_near_optimal_max_primal_infeasibility;
+  // HiPO (adaptive engine) crossover from its own final point, without IPX
+  // iterations, when HiPO stops optimal with infeasibility after dropping
+  // to complementarity up to this value: 0 => off (experimental)
+  double hipo_crossover_shortcut_tolerance;
+  // Limit on the work of the simplex clean-up after the shortcut, as a
+  // multiple of the work to factorize the crossover basis: beyond it, the LP
+  // is solved again without the shortcut (experimental)
+  double hipo_crossover_shortcut_cleanup_max_work;
   bool ipm_no_progress_crossover;
   double ipm_no_progress_crossover_tolerance;
   double postsolve_cleanup_near_optimal_max_primal_infeasibility;
@@ -557,6 +565,7 @@ struct HighsOptionsStruct {
   // from a non-logical basis without known weights: exact / unit /
   // Devex (0/1/2); 0 is the v1.16.1 behaviour (experimental)
   HighsInt dual_steepest_edge_initial_weights;
+  double dual_steepest_edge_initial_weights_max_work;
   //  bool allow_pdlp_cleanup;
   bool run_centring;
   HighsInt max_centring_steps;
@@ -653,6 +662,8 @@ struct HighsOptionsStruct {
         simplex_strategy(0),
         ipm_cleanup_simplex_strategy(-1),
         ipm_cleanup_near_optimal_max_primal_infeasibility(1e-3),
+        hipo_crossover_shortcut_tolerance(0),
+        hipo_crossover_shortcut_cleanup_max_work(100),
         ipm_no_progress_crossover(true),
         ipm_no_progress_crossover_tolerance(1e-3),
         postsolve_cleanup_near_optimal_max_primal_infeasibility(1e3),
@@ -765,6 +776,7 @@ struct HighsOptionsStruct {
         carry_over_dse_weights_when_deleting_rows(false),
         dual_steepest_edge_initial_weights(
             kDualSteepestEdgeInitialWeightsExact),
+        dual_steepest_edge_initial_weights_max_work(kHighsInf),
         //        allow_pdlp_cleanup(false),
         run_centring(false),
         max_centring_steps(0),
@@ -1070,6 +1082,26 @@ class HighsOptions : public HighsOptionsStruct {
         kHighsInf);
     records.push_back(record_double);
 
+    record_double = new OptionRecordDouble(
+        "hipo_crossover_shortcut_tolerance",
+        "HiPO (adaptive engine): when HiPO stops optimal, but its "
+        "infeasibility after dropping to complementarity is above "
+        "start_crossover_tolerance "
+        "and at most this value, crossover starts from HiPO's point without "
+        "IPX iterations. 0 => off (experimental)",
+        advanced, &hipo_crossover_shortcut_tolerance, 0.0, 0.0, kHighsInf);
+    records.push_back(record_double);
+
+    record_double = new OptionRecordDouble(
+        "hipo_crossover_shortcut_cleanup_max_work",
+        "Limit on the work of the simplex clean-up after the HiPO crossover "
+        "shortcut, as a multiple of the work to factorize the crossover basis: "
+        "beyond it, or if the clean-up does not end optimal, the LP is solved "
+        "again without the shortcut (experimental)",
+        advanced, &hipo_crossover_shortcut_cleanup_max_work, 0.0, 100.0,
+        kHighsInf);
+    records.push_back(record_double);
+
     record_bool = new OptionRecordBool(
         "ipm_no_progress_crossover",
         "When the IPM (HiPO, after its IPX restart, or IPX) stops with no "
@@ -1096,8 +1128,8 @@ class HighsOptions : public HighsOptionsStruct {
         "perturbation, and Devex rather than computing dual steepest edge "
         "weights for the postsolve basis (one BTRAN per row of the original "
         "LP)",
-        advanced, &postsolve_cleanup_near_optimal_max_primal_infeasibility,
-        0.0, 1e3, kHighsInf);
+        advanced, &postsolve_cleanup_near_optimal_max_primal_infeasibility, 0.0,
+        1e3, kHighsInf);
     records.push_back(record_double);
 
     record_int = new OptionRecordInt(
@@ -2104,6 +2136,15 @@ class HighsOptions : public HighsOptionsStruct {
         kDualSteepestEdgeInitialWeightsExact,
         kDualSteepestEdgeInitialWeightsMax);
     records.push_back(record_int);
+
+    record_double = new OptionRecordDouble(
+        "dual_steepest_edge_initial_weights_max_work",
+        "Limit on the work to compute exact initial dual steepest edge "
+        "weights, as a multiple of the work to factorize the basis: beyond "
+        "it, unit weights are used (experimental)",
+        advanced, &dual_steepest_edge_initial_weights_max_work, 0, kHighsInf,
+        kHighsInf);
+    records.push_back(record_double);
 
     record_bool = new OptionRecordBool(
         "less_infeasible_DSE_check", "Check whether LP is candidate for LiDSE",

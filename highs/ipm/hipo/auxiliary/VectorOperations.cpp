@@ -2,6 +2,8 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 namespace hipo {
 
@@ -62,6 +64,20 @@ bool isInfVector(const std::vector<double>& x) {
     if (std::isinf(x[i])) return true;
   }
   return false;
+}
+
+bool isFinite(const double* x, Int start, Int end) {
+  // The exponent of nan and infinity has all bits set, so adding one to it
+  // carries to the sign bit. No branches, so that the loop can be vectorised.
+  const std::uint64_t exponent = 0x7ff0000000000000ull;
+  const std::uint64_t one = 0x0010000000000000ull;
+  std::uint64_t carry = 0;
+  for (Int i = start; i < end; ++i) {
+    std::uint64_t bits;
+    std::memcpy(&bits, &x[i], sizeof(bits));
+    carry |= (bits & exponent) + one;
+  }
+  return !(carry >> 63);
 }
 
 }  // namespace hipo

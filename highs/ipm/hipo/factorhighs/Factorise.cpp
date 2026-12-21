@@ -12,6 +12,7 @@
 #include "ReturnValues.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
 #include "ipm/hipo/auxiliary/Logger.h"
+#include "ipm/hipo/auxiliary/VectorOperations.h"
 #include "parallel/HighsParallel.h"
 
 namespace hipo {
@@ -90,7 +91,9 @@ Factorise::Factorise(const Symbolic& S, Numeric& num, Int n, Int nz,
   const std::vector<double>& static_reg = memory.static_reg;
   if (!static_reg.empty()) {
     const std::vector<Int>& iperm = S_.iperm();
-    for (Int i = 0; i < n_; ++i) static_reg_[iperm[i]] = static_reg[i];
+    forVector(n_, [&](Int start, Int end) {
+      for (Int i = start; i < end; ++i) static_reg_[iperm[i]] = static_reg[i];
+    });
   } else {
     const std::vector<Int>& sign = S_.pivotSign();
     for (Int i = 0; i < n_; ++i)
@@ -441,10 +444,10 @@ Int Factorise::run() {
 
   // The outputs reuse the memory of the previous factorisation. The values are
   // reset here, as with fresh vectors.
-  total_reg_.assign(n_, 0.0);
-  unreg_pivots_.assign(n_, 0.0);
-  swaps_.assign(n_, 0);
-  pivot_2x2_.assign(n_, 0.0);
+  vectorFill(total_reg_, n_, 0.0);
+  vectorFill(unreg_pivots_, n_, 0.0);
+  vectorFill(swaps_, n_, (Int)0);
+  vectorFill(pivot_2x2_, n_, 0.0);
 
   // one (empty) contribution per supernode and group; allocated only if there
   // are more than before
@@ -474,8 +477,20 @@ Int Factorise::run() {
     return out_of_memory_.load() ? kRetOutOfMemory : kRetGeneric;
   }
 
-  permuteVector(total_reg_, S_.iperm());
-  permuteVector(unreg_pivots_, S_.iperm());
+  {
+    const std::vector<Int>& iperm = S_.iperm();
+    ScratchBuffer<double> buffer(scratch_, n_);
+    double* temp = buffer.data();
+    for (std::vector<double>* v : {&total_reg_, &unreg_pivots_}) {
+      double* x = v->data();
+      forVector(n_, [=](Int start, Int end) {
+        std::copy(x + start, x + end, temp + start);
+      });
+      forVector(n_, [&](Int start, Int end) {
+        for (Int i = start; i < end; ++i) x[i] = temp[iperm[i]];
+      });
+    }
+  }
 
   // complete the numerical object; the outputs are already in it
   num_.S_ = &S_;

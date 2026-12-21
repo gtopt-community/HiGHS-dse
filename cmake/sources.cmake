@@ -332,6 +332,7 @@ set(factor_highs_sources
     ipm/hipo/factorhighs/DenseKernels.cpp
     ipm/hipo/factorhighs/FactorHighs_c_api.cpp
     ipm/hipo/factorhighs/FactorHighs.cpp
+    ipm/hipo/factorhighs/GraphReduction.cpp
     ipm/hipo/factorhighs/Factorise.cpp
     ipm/hipo/factorhighs/HybridHybridFormatHandler.cpp
     ipm/hipo/factorhighs/HybridSolveHandler.cpp
@@ -370,6 +371,7 @@ set(factor_highs_headers
     ipm/hipo/factorhighs/DenseKernels.h
     ipm/hipo/factorhighs/FactorHighs_c_api.h
     ipm/hipo/factorhighs/FactorHighs.h
+    ipm/hipo/factorhighs/GraphReduction.h
     ipm/hipo/factorhighs/FactorHighsInfo.h
     ipm/hipo/factorhighs/FactorHighsOptions.h
     ipm/hipo/factorhighs/FactorHighsSettings.h
