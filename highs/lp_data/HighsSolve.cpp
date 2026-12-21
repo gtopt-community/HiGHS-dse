@@ -241,6 +241,7 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
       // Use IPM to solve the LP
       if (use_hipo) {
         // Use HiPO to solve the LP
+        solver_object.hipo_crossover_shortcut_ = false;
         call_status = solveCatchCall(
             options.log_options, "HiPO(LP)", solver_object.model_status_,
             [&] { return solveLpHipo(solver_object); });
@@ -327,10 +328,46 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
               options.simplex_near_optimal_max_primal_infeasibility;
           options.simplex_near_optimal_max_primal_infeasibility =
               options.ipm_cleanup_near_optimal_max_primal_infeasibility;
+          // After the HiPO crossover shortcut, the clean-up has a limit on
+          // its work: beyond it, or if it does not end optimal, the LP is
+          // solved again without the shortcut
+          const bool shortcut = solver_object.hipo_crossover_shortcut_;
+          HEkk& ekk = solver_object.ekk_instance_;
+          ekk.solve_work_limit_reached_ = false;
+          if (shortcut)
+            ekk.solve_work_limit_ =
+                options.hipo_crossover_shortcut_cleanup_max_work;
           return_status = simplexSolve();
+          ekk.solve_work_limit_ = kHighsInf;
           options.simplex_strategy = simplex_strategy;
           options.simplex_near_optimal_max_primal_infeasibility =
               near_optimal_max_primal_infeasibility;
+          if (shortcut) {
+            const HighsModelStatus status = solver_object.model_status_;
+            // Limits other than the work limit stop the solve without the
+            // shortcut too
+            const bool keep = return_status != HighsStatus::kError &&
+                              !ekk.solve_work_limit_reached_ &&
+                              (status == HighsModelStatus::kOptimal ||
+                               status == HighsModelStatus::kTimeLimit ||
+                               status == HighsModelStatus::kIterationLimit ||
+                               status == HighsModelStatus::kInterrupt);
+            highsLogUser(
+                options.log_options, HighsLogType::kInfo,
+                "Clean-up after the HiPO crossover shortcut: %s, work %.3g "
+                "times the factorization work%s\n",
+                utilModelStatusToString(status).c_str(),
+                ekk.solveWork() / ekk.solve_work_unit_,
+                keep ? "" : ", so solve again without the shortcut");
+            if (!keep) {
+              const double tolerance =
+                  options.hipo_crossover_shortcut_tolerance;
+              options.hipo_crossover_shortcut_tolerance = 0;
+              return_status = solveLp(solver_object, message);
+              options.hipo_crossover_shortcut_tolerance = tolerance;
+              return return_status;
+            }
+          }
           if (return_status == HighsStatus::kError) return return_status;
         }  // options.run_crossover == kHighsOnString
            // clang-format off

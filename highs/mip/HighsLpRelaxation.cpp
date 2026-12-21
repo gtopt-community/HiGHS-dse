@@ -209,6 +209,10 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
   lp_solver.setOptionValue("hipo_stop_if_no_memory",
                            options.hipo_stop_if_no_memory);
   lp_solver.setOptionValue("hipo_engine", options.hipo_engine);
+  lp_solver.setOptionValue("hipo_crossover_shortcut_tolerance",
+                           options.hipo_crossover_shortcut_tolerance);
+  lp_solver.setOptionValue("hipo_crossover_shortcut_cleanup_max_work",
+                           options.hipo_crossover_shortcut_cleanup_max_work);
   lp_solver.setOptionValue("ipm_cleanup_simplex_strategy",
                            options.ipm_cleanup_simplex_strategy);
   lp_solver.setOptionValue(

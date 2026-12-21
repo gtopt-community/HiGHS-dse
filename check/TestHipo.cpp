@@ -678,6 +678,147 @@ TEST_CASE("hipo-no-progress-crossover", "[test_hipo]") {
   h.resetThreadScheduler(true);
 }
 
+// Solve with the adaptive engine, crossover on, HiPO stopped by an iteration
+// limit as soon as it is optimal but before IPX would accept its point.
+// Returns the log lines of the crossover shortcut
+static std::string solveHipoShortcut(Highs& h, const std::string& model,
+                                     const HighsInt iteration_limit,
+                                     const double tolerance,
+                                     const double max_work = 100) {
+  h.clearSolver();
+  h.setOptionValue("output_flag", true);
+  h.setOptionValue("log_to_console", dev_run);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+  h.setOptionValue("run_crossover", kHighsOnString);
+  h.setOptionValue("timeless_log", kHighsOnString);
+  h.setOptionValue("solve_relaxation", true);
+  h.setOptionValue("start_crossover_tolerance", 1e-12);
+  h.setOptionValue("ipm_iteration_limit", iteration_limit);
+  REQUIRE(h.setOptionValue("hipo_crossover_shortcut_tolerance", tolerance) ==
+          HighsStatus::kOk);
+  REQUIRE(h.setOptionValue("hipo_crossover_shortcut_cleanup_max_work",
+                           max_work) == HighsStatus::kOk);
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/" + model;
+  REQUIRE(h.readModel(filename) != HighsStatus::kError);
+  std::string log;
+  h.setCallback([&](int callback_type, const std::string& message,
+                    const HighsCallbackOutput*, HighsCallbackInput*, void*) {
+    if (callback_type != kCallbackLogging) return;
+    if (message.find("shortcut") != std::string::npos) log += message;
+  });
+  h.startCallback(kCallbackLogging);
+  h.run();
+  h.stopCallback(kCallbackLogging);
+  return log;
+}
+
+static bool shortcutUsed(const std::string& log) {
+  return log.find("Crossover shortcut used") != std::string::npos;
+}
+
+static bool shortcutUndone(const std::string& log) {
+  return log.find("solve again without the shortcut") != std::string::npos;
+}
+
+// The first iteration limit at which HiPO stops optimal with the shortcut
+// used, or -1
+static HighsInt shortcutIterationLimit(Highs& h, const std::string& model,
+                                       const HighsInt from, const HighsInt to) {
+  for (HighsInt limit = from; limit <= to; limit++)
+    if (shortcutUsed(solveHipoShortcut(h, model, limit, 1e10))) return limit;
+  return -1;
+}
+
+TEST_CASE("test-hipo-crossover-shortcut", "[highs_hipo]") {
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  double value;
+  h.getOptionValue("hipo_crossover_shortcut_tolerance", value);
+  REQUIRE(value == 0);
+  h.getOptionValue("hipo_crossover_shortcut_cleanup_max_work", value);
+  REQUIRE(value == 100);
+  REQUIRE(h.setOptionValue("hipo_crossover_shortcut_tolerance", -1.0) ==
+          HighsStatus::kError);
+  REQUIRE(h.setOptionValue("hipo_crossover_shortcut_cleanup_max_work", -1.0) ==
+          HighsStatus::kError);
+
+  // 25fv47 stopped once optimal: IPX has no iteration left, so without the
+  // shortcut there is no basis; with it, crossover starts from HiPO's point
+  const HighsInt limit = shortcutIterationLimit(h, "25fv47.mps", 15, 40);
+  REQUIRE(limit > 0);
+  std::string log = solveHipoShortcut(h, "25fv47.mps", limit, 0);
+  REQUIRE(log.empty());
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kIterationLimit);
+  const HighsInt off_ipm_iterations = h.getInfo().ipm_iteration_count;
+
+  log = solveHipoShortcut(h, "25fv47.mps", limit, 1e-6);
+  REQUIRE(shortcutUsed(log));
+  REQUIRE(!shortcutUndone(log));
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().basis_validity == kBasisValidityValid);
+  REQUIRE(h.getInfo().ipm_iteration_count == off_ipm_iterations);
+  REQUIRE(h.getInfo().crossover_iteration_count > 0);
+  REQUIRE(std::abs(h.getInfo().objective_function_value - 5.5018458883e+03) <
+          1e-8 * 5.5018458883e+03);
+
+  // A tolerance below the infeasibility after dropping: not used, as off
+  log = solveHipoShortcut(h, "25fv47.mps", limit, 1e-12);
+  REQUIRE(log.find("Crossover shortcut not used") != std::string::npos);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kIterationLimit);
+
+  // Without the iteration limit HiPO reaches the crossover tolerance itself:
+  // the shortcut is not used and the solve is the same as with it off
+  solveHipoShortcut(h, "25fv47.mps", kHighsIInf, 0);
+  const HighsSolution off_solution = h.getSolution();
+  const HighsInfo off_info = h.getInfo();
+  log = solveHipoShortcut(h, "25fv47.mps", kHighsIInf, 1e-6);
+  REQUIRE(!shortcutUsed(log));
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().ipm_iteration_count == off_info.ipm_iteration_count);
+  REQUIRE(h.getInfo().crossover_iteration_count ==
+          off_info.crossover_iteration_count);
+  REQUIRE(h.getSolution().col_value == off_solution.col_value);
+  REQUIRE(h.getSolution().row_dual == off_solution.row_dual);
+
+  // Infeasible LPs stay infeasible
+  for (const std::string model : {"bgetam.mps", "forest6.mps", "klein1.mps"}) {
+    solveHipoShortcut(h, model, kHighsIInf, 1e10);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+  }
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-crossover-shortcut-guard", "[highs_hipo]") {
+  // issue-3170 stopped once optimal: crossover from HiPO's point is
+  // imprecise, and the simplex clean-up finds the optimum
+  Highs h;
+  const std::string model = "issue-3170.mps";
+  const HighsInt limit = shortcutIterationLimit(h, model, 5, 40);
+  REQUIRE(limit > 0);
+  solveHipoShortcut(h, model, limit, 0);
+  const HighsModelStatus off_status = h.getModelStatus();
+  REQUIRE(off_status == HighsModelStatus::kIterationLimit);
+
+  std::string log = solveHipoShortcut(h, model, limit, 1e10);
+  REQUIRE(shortcutUsed(log));
+  REQUIRE(log.find("Clean-up after the HiPO crossover shortcut: Optimal") !=
+          std::string::npos);
+  REQUIRE(!shortcutUndone(log));
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::abs(h.getInfo().objective_function_value + 2.2130138816e+07) <
+          1e-8 * 2.2130138816e+07);
+
+  // With no work allowed, the clean-up stops and the LP is solved again
+  // without the shortcut: the result is as with the shortcut off
+  log = solveHipoShortcut(h, model, limit, 1e10, 0);
+  REQUIRE(shortcutUsed(log));
+  REQUIRE(shortcutUndone(log));
+  REQUIRE(h.getModelStatus() == off_status);
+  h.resetThreadScheduler(true);
+}
+
 TEST_CASE("test-hipo-engine", "[highs_hipo]") {
   // Both HiPO engines solve LPs and QPs, with and without crossover
   Highs highs;

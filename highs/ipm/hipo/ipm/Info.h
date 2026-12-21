@@ -59,6 +59,10 @@ struct Info {
   // True if ipx was invoked, whether to refine solution or for crossover
   bool ipx_used = false;
 
+  // True if crossover started from HiPO's final point without IPX iterations
+  // (option crossover_shortcut_tol) and gave a basis
+  bool crossover_shortcut = false;
+
   // Info from ipx
   ipx::Info ipx_info;
 

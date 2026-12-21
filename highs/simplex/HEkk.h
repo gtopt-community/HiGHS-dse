@@ -303,6 +303,16 @@ class HEkk {
 
   double build_synthetic_tick_;
   double total_synthetic_tick_;
+  // Limit on the work of a solve, as a multiple of the work to factorize the
+  // basis that it starts from, measured in synthetic ticks so that it is
+  // reproducible: at the limit, the solve stops with kIterationLimit and
+  // solve_work_limit_reached_ is set
+  double solve_work_limit_ = kHighsInf;
+  bool solve_work_limit_reached_ = false;
+  double solveWork() const;
+  // Work of the solve before the last factorization, and unit of the limit
+  double solve_work_ = 0;
+  double solve_work_unit_ = 1;
   HighsInt debug_solve_call_num_;
   HighsInt debug_basis_id_;
   bool time_report_;

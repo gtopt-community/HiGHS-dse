@@ -440,18 +440,19 @@ HighsStatus solveHipo(const HighsOptions& options, HighsTimer& timer,
                       const HighsLp& lp, const HighsHessian& Q,
                       HighsBasis& highs_basis, HighsSolution& highs_solution,
                       HighsModelStatus& model_status, HighsInfo& highs_info,
-                      HighsCallback& callback) {
+                      HighsCallback& callback, bool* crossover_shortcut) {
   return (options.hipo_engine == kHipoEngineV1 ? solveHipoV1
                                                : solveHipoAdaptive)(
       options, timer, lp, Q, highs_basis, highs_solution, model_status,
-      highs_info, callback);
+      highs_info, callback, crossover_shortcut);
 }
 
 HighsStatus solveLpHipo(HighsLpSolverObject& solver_object) {
   return solveHipo(solver_object.options_, solver_object.timer_,
                    solver_object.lp_, HighsHessian{}, solver_object.basis_,
                    solver_object.solution_, solver_object.model_status_,
-                   solver_object.highs_info_, solver_object.callback_);
+                   solver_object.highs_info_, solver_object.callback_,
+                   &solver_object.hipo_crossover_shortcut_);
 }
 
 HighsStatus solveQpHipo(HighsQpSolverObject& solver_object) {

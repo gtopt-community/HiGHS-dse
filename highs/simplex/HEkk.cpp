@@ -1015,6 +1015,9 @@ HighsStatus HEkk::solve(const bool force_phase2) {
   previous_iteration_cycling_detected = -kHighsIInf;
 
   initialiseForSolve();
+  solve_work_ = 0;
+  solve_work_unit_ = std::max(1.0, simplex_nla_.build_synthetic_tick_);
+  solve_work_limit_reached_ = false;
 
   const HighsDebugStatus simplex_nla_status =
       simplex_nla_.debugCheckData("Before HEkk::solve()");
@@ -2523,7 +2526,11 @@ void HEkk::updateDualDevexWeights(const HVector* column,
   analysis_.simplexTimerStop(DevexUpdateWeightClock);
 }
 
+double HEkk::solveWork() const { return solve_work_ + total_synthetic_tick_; }
+
 void HEkk::resetSyntheticClock() {
+  this->solve_work_ +=
+      this->total_synthetic_tick_ + this->simplex_nla_.build_synthetic_tick_;
   this->build_synthetic_tick_ = this->simplex_nla_.build_synthetic_tick_;
   this->total_synthetic_tick_ = 0;
 }
@@ -3697,6 +3704,15 @@ bool HEkk::bailout() {
     model_status_ = HighsModelStatus::kTimeLimit;
   } else if (iteration_count_ >= options_->simplex_iteration_limit) {
     solve_bailout_ = true;
+    model_status_ = HighsModelStatus::kIterationLimit;
+  } else if (solve_work_limit_ < kHighsInf &&
+             solveWork() > solve_work_limit_ * solve_work_unit_) {
+    highsLogDev(options_->log_options, HighsLogType::kInfo,
+                "Simplex work %.3g exceeds the limit of %g times the "
+                "factorization work %.3g\n",
+                solveWork(), solve_work_limit_, solve_work_unit_);
+    solve_bailout_ = true;
+    solve_work_limit_reached_ = true;
     model_status_ = HighsModelStatus::kIterationLimit;
   } else if (callback_->user_callback &&
              callback_->active[kCallbackSimplexInterrupt]) {

@@ -40,6 +40,9 @@ class HighsLpSolverObject {
   HighsTimer& timer_;
   HighsProfiling* profiling_ = nullptr;
   HighsModelStatus model_status_ = HighsModelStatus::kNotset;
+  // Set by solveLpHipo: crossover started from HiPO's final point without
+  // IPX iterations
+  bool hipo_crossover_shortcut_ = false;
   void setProfiling(HighsProfiling* profiling) {
     assert(profiling);
     profiling_ = profiling;

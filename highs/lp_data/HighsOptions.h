@@ -408,6 +408,14 @@ struct HighsOptionsStruct {
   HighsInt simplex_strategy;
   HighsInt ipm_cleanup_simplex_strategy;
   double ipm_cleanup_near_optimal_max_primal_infeasibility;
+  // HiPO (adaptive engine) crossover from its own final point, without IPX
+  // iterations, when HiPO stops optimal with infeasibility after dropping
+  // to complementarity up to this value: 0 => off (experimental)
+  double hipo_crossover_shortcut_tolerance;
+  // Limit on the work of the simplex clean-up after the shortcut, as a
+  // multiple of the work to factorize the crossover basis: beyond it, the LP
+  // is solved again without the shortcut (experimental)
+  double hipo_crossover_shortcut_cleanup_max_work;
   bool ipm_no_progress_crossover;
   double ipm_no_progress_crossover_tolerance;
   double postsolve_cleanup_near_optimal_max_primal_infeasibility;
@@ -654,6 +662,8 @@ struct HighsOptionsStruct {
         simplex_strategy(0),
         ipm_cleanup_simplex_strategy(-1),
         ipm_cleanup_near_optimal_max_primal_infeasibility(1e-3),
+        hipo_crossover_shortcut_tolerance(0),
+        hipo_crossover_shortcut_cleanup_max_work(100),
         ipm_no_progress_crossover(true),
         ipm_no_progress_crossover_tolerance(1e-3),
         postsolve_cleanup_near_optimal_max_primal_infeasibility(1e3),
@@ -1069,6 +1079,26 @@ class HighsOptions : public HighsOptionsStruct {
         "perturbation, and Devex rather than computing dual steepest edge "
         "weights for the crossover basis (one BTRAN per row)",
         advanced, &ipm_cleanup_near_optimal_max_primal_infeasibility, 0.0, 1e-3,
+        kHighsInf);
+    records.push_back(record_double);
+
+    record_double = new OptionRecordDouble(
+        "hipo_crossover_shortcut_tolerance",
+        "HiPO (adaptive engine): when HiPO stops optimal, but its "
+        "infeasibility after dropping to complementarity is above "
+        "start_crossover_tolerance "
+        "and at most this value, crossover starts from HiPO's point without "
+        "IPX iterations. 0 => off (experimental)",
+        advanced, &hipo_crossover_shortcut_tolerance, 0.0, 0.0, kHighsInf);
+    records.push_back(record_double);
+
+    record_double = new OptionRecordDouble(
+        "hipo_crossover_shortcut_cleanup_max_work",
+        "Limit on the work of the simplex clean-up after the HiPO crossover "
+        "shortcut, as a multiple of the work to factorize the crossover basis: "
+        "beyond it, or if the clean-up does not end optimal, the LP is solved "
+        "again without the shortcut (experimental)",
+        advanced, &hipo_crossover_shortcut_cleanup_max_work, 0.0, 100.0,
         kHighsInf);
     records.push_back(record_double);
 

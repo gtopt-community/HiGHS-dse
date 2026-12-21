@@ -80,6 +80,8 @@ void Solver::setOptions(const HighsOptions& highs_options) {
                highs_options.dual_feasibility_tolerance);
   options_.optimality_tol = highs_options.ipm_optimality_tolerance;
   options_.crossover_tol = highs_options.start_crossover_tolerance;
+  options_.crossover_shortcut_tol =
+      highs_options.hipo_crossover_shortcut_tolerance;
 
   if (highs_options.kkt_tolerance != kDefaultKktTolerance) {
     options_.feasibility_tol = highs_options.kkt_tolerance;
@@ -374,7 +376,7 @@ isFailure Solver::correctors() {
   return false;
 }
 
-isFailure Solver::prepareIpx() {
+isFailure Solver::prepareIpx(const double start_crossover_tol) {
   assert(!model_.qp());
 
   ipx::Parameters ipx_param;
@@ -392,7 +394,8 @@ isFailure Solver::prepareIpx() {
 
   ipx_param.ipm_feasibility_tol = options_.feasibility_tol;
   ipx_param.ipm_optimality_tol = options_.optimality_tol;
-  ipx_param.start_crossover_tol = options_.crossover_tol;
+  ipx_param.start_crossover_tol =
+      start_crossover_tol > 0 ? start_crossover_tol : options_.crossover_tol;
   ipx_param.time_limit = options_.time_limit;
   ipx_param.timeless_log = options_.timeless_log;
   ipx_param.ipm_maxiter = options_.max_iter - iter_;
@@ -472,17 +475,30 @@ void Solver::refineWithIpx() {
   }
 }
 
-void Solver::crossoverWithIpx() {
-  // at the moment this is almost identical to refineWithIpx, but in the
-  // future it will use ipx_lps_.CrossoverFromStartingPoint
-  if (prepareIpx()) return;
-  if (prepareIpxStartingPoint()) return;
-  ipx_lps_.Solve();
-  info_.ipx_info = ipx_lps_.GetInfo();
+bool Solver::useCrossoverShortcut() {
+  const double tol = options_.crossover_shortcut_tol;
+  if (tol <= 0) return false;
+  it_->computeInfeasDrop(true, options_.feasibility_tol,
+                         options_.optimality_tol);
+  const double infeas_drop = it_->infeas_drop;
+  const char* reason = nullptr;
+  if (getStatus1() != kStatusOptimal)
+    reason = "HiPO did not stop optimal";
+  else if (infeas_drop <= 0)
+    reason = "the point is not feasible and optimal";
+  else if (infeas_drop < options_.crossover_tol)
+    reason = "IPX accepts the point without it";
+  else if (infeas_drop > tol)
+    reason = "the infeasibility after dropping is too large";
+  logger_.print(
+      "Crossover shortcut %s: infeasibility after dropping %.2e, "
+      "start_crossover_tolerance %.2e, shortcut tolerance %.2e%s%s\n",
+      reason ? "not used" : "used", infeas_drop, options_.crossover_tol, tol,
+      reason ? ", " : "", reason ? reason : "");
+  return reason == nullptr;
+}
 
-  // Hipo status_1 is optimal. If ipx fails, leave current hipo status,
-  // because optimal without crossover is better than failed status.
-
+void Solver::setStatusFromIpxCrossover() {
   const bool ipx_status_usable =
       info_.ipx_info.status_ipm != IPX_STATUS_not_run &&
       info_.ipx_info.status_ipm != IPX_STATUS_failed;
@@ -498,6 +514,41 @@ void Solver::crossoverWithIpx() {
     if (crossover_status_usable)
       setStatus2(IpxToHipoStatus(info_.ipx_info.status_crossover));
   }
+}
+
+void Solver::crossoverWithIpx() {
+  // Hipo status_1 is optimal. If ipx fails, leave current hipo status,
+  // because optimal without crossover is better than failed status.
+  if (useCrossoverShortcut()) {
+    // IPX accepts the point when its infeasibility after dropping is within
+    // the shortcut tolerance, so normally runs crossover at once
+    if (prepareIpx(options_.crossover_shortcut_tol)) return;
+    if (prepareIpxStartingPoint()) return;
+    ipx_lps_.Solve();
+    info_.ipx_info = ipx_lps_.GetInfo();
+    const bool crossover_basis =
+        info_.ipx_info.status_crossover == IPX_STATUS_optimal ||
+        info_.ipx_info.status_crossover == IPX_STATUS_imprecise;
+    if (crossover_basis) {
+      info_.crossover_shortcut = true;
+      setStatusFromIpxCrossover();
+      return;
+    }
+    // A time limit is not passed by running IPX again
+    if (info_.ipx_info.status_crossover == IPX_STATUS_time_limit ||
+        info_.ipx_info.status_ipm == IPX_STATUS_time_limit) {
+      setStatusFromIpxCrossover();
+      return;
+    }
+    logger_.print(
+        "Crossover shortcut gave no basis, so run IPX iterations and "
+        "crossover\n");
+  }
+  if (prepareIpx()) return;
+  if (prepareIpxStartingPoint()) return;
+  ipx_lps_.Solve();
+  info_.ipx_info = ipx_lps_.GetInfo();
+  setStatusFromIpxCrossover();
 }
 
 isFailure Solver::solveNewtonSystem(NewtonDir& delta) {
