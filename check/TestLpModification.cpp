@@ -2816,3 +2816,392 @@ TEST_CASE("LP-add-rows-extend-invert", "[highs_test_lp_modification]") {
     }
   }
 }
+
+namespace {
+// Synthetic LP for the extended-invert tests: bounded columns, rows of
+// every type (>=, <=, ranged, equality) through a known interior
+// point, so the LP is feasible, and coefficients over four orders of
+// magnitude, so that scaling matters
+HighsLp extendInvertSyntheticLp(const HighsInt num_col, const HighsInt num_row,
+                                const HighsUInt seed) {
+  HighsRandom random(seed);
+  HighsLp lp;
+  lp.num_col_ = num_col;
+  lp.num_row_ = num_row;
+  std::vector<double> x0(num_col);
+  for (HighsInt iCol = 0; iCol < num_col; iCol++) {
+    lp.col_cost_.push_back(10 * (random.fraction() - 0.3));
+    lp.col_lower_.push_back(0);
+    lp.col_upper_.push_back(5 + 10 * random.fraction());
+    x0[iCol] = lp.col_upper_[iCol] * (0.2 + 0.6 * random.fraction());
+  }
+  std::vector<std::vector<std::pair<HighsInt, double>>> col_entries(num_col);
+  for (HighsInt iRow = 0; iRow < num_row; iRow++) {
+    std::vector<HighsInt> used(num_col, 0);
+    double activity = 0;
+    const HighsInt row_count = 3 + random.integer(5);
+    for (HighsInt k = 0; k < row_count; k++) {
+      const HighsInt iCol = random.integer(num_col);
+      if (used[iCol]) continue;
+      used[iCol] = 1;
+      const double value = std::pow(10.0, random.integer(-2, 3)) *
+                           (0.5 + random.fraction()) *
+                           (random.fraction() < 0.3 ? -1 : 1);
+      col_entries[iCol].push_back({iRow, value});
+      activity += value * x0[iCol];
+    }
+    const double slack = 0.1 * (1 + std::fabs(activity));
+    switch (iRow % 4) {
+      case 0:
+        lp.row_lower_.push_back(activity - slack);
+        lp.row_upper_.push_back(kHighsInf);
+        break;
+      case 1:
+        lp.row_lower_.push_back(-kHighsInf);
+        lp.row_upper_.push_back(activity + slack);
+        break;
+      case 2:
+        lp.row_lower_.push_back(activity - slack);
+        lp.row_upper_.push_back(activity + slack);
+        break;
+      default:
+        lp.row_lower_.push_back(activity);
+        lp.row_upper_.push_back(activity);
+    }
+  }
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.num_col_ = num_col;
+  lp.a_matrix_.num_row_ = num_row;
+  lp.a_matrix_.start_.assign(1, 0);
+  for (HighsInt iCol = 0; iCol < num_col; iCol++) {
+    for (const auto& entry : col_entries[iCol]) {
+      lp.a_matrix_.index_.push_back(entry.first);
+      lp.a_matrix_.value_.push_back(entry.second);
+    }
+    lp.a_matrix_.start_.push_back(HighsInt(lp.a_matrix_.index_.size()));
+  }
+  return lp;
+}
+
+// Largest relative residual of B x = b and B^T y = c, with B the basis
+// matrix of the incumbent basis (slack columns are +e_i), b fixed per
+// row and c fixed per basic variable, so the solutions do not depend on
+// the order of the basic variables. Returns x by variable (slack of row
+// i at num_col + i) and y by row; negative when there is no invert
+double extendInvertBasisResidual(Highs& highs, std::vector<double>& x,
+                                 std::vector<double>& y) {
+  const HighsLp& lp = highs.getLp();
+  const HighsInt num_col = lp.num_col_;
+  const HighsInt num_row = lp.num_row_;
+  std::vector<HighsInt> basic_variables(num_row);
+  std::vector<double> rhs(num_row);
+  for (HighsInt iRow = 0; iRow < num_row; iRow++)
+    rhs[iRow] = 1.0 + (iRow % 7) - 0.5 * (iRow % 3);
+  std::vector<double> slot_x(num_row);
+  if (highs.getBasisSolve(rhs.data(), slot_x.data()) != HighsStatus::kOk)
+    return -1;
+  REQUIRE(highs.getBasicVariables(basic_variables.data()) == HighsStatus::kOk);
+  auto varIndex = [&](const HighsInt basic_variable) {
+    return basic_variable < 0 ? num_col - 1 - basic_variable : basic_variable;
+  };
+  std::vector<double> trans_rhs(num_row);
+  for (HighsInt iSlot = 0; iSlot < num_row; iSlot++)
+    trans_rhs[iSlot] = 1.0 + (varIndex(basic_variables[iSlot]) % 5) * 0.75;
+  y.assign(num_row, 0);
+  if (highs.getBasisTransposeSolve(trans_rhs.data(), y.data()) !=
+      HighsStatus::kOk)
+    return -1;
+  HighsSparseMatrix a_matrix = lp.a_matrix_;
+  a_matrix.ensureColwise();
+  x.assign(num_col + num_row, 0);
+  std::vector<double> bx(num_row, 0.0);
+  double x_norm = 0;
+  double y_norm = 0;
+  for (HighsInt iRow = 0; iRow < num_row; iRow++)
+    y_norm = std::max(y_norm, std::fabs(y[iRow]));
+  std::vector<double> bty(num_row, 0.0);
+  for (HighsInt iSlot = 0; iSlot < num_row; iSlot++) {
+    const HighsInt var = basic_variables[iSlot];
+    x[varIndex(var)] = slot_x[iSlot];
+    x_norm = std::max(x_norm, std::fabs(slot_x[iSlot]));
+    if (var < 0) {
+      bx[-1 - var] += slot_x[iSlot];
+      bty[iSlot] = y[-1 - var];
+    } else {
+      for (HighsInt iEl = a_matrix.start_[var]; iEl < a_matrix.start_[var + 1];
+           iEl++) {
+        bx[a_matrix.index_[iEl]] += a_matrix.value_[iEl] * slot_x[iSlot];
+        bty[iSlot] += a_matrix.value_[iEl] * y[a_matrix.index_[iEl]];
+      }
+    }
+  }
+  double residual = 0;
+  for (HighsInt iRow = 0; iRow < num_row; iRow++) {
+    residual =
+        std::max(residual, std::fabs(bx[iRow] - rhs[iRow]) / (1 + x_norm));
+    residual = std::max(residual,
+                        std::fabs(bty[iRow] - trans_rhs[iRow]) / (1 + y_norm));
+  }
+  return residual;
+}
+
+// Rows cutting off the incumbent optimum x*, of several types: the
+// objective cut c^T x >= f* + delta, then a <= row through a point
+// beyond x*, a ranged row about x* and an equality row through x*
+void extendInvertCutRows(const Highs& highs, const HighsInt num_cut,
+                         std::vector<double>& lower, std::vector<double>& upper,
+                         std::vector<HighsInt>& start,
+                         std::vector<HighsInt>& index,
+                         std::vector<double>& value) {
+  const HighsLp& lp = highs.getLp();
+  const std::vector<double>& col_value = highs.getSolution().col_value;
+  const double objective = highs.getInfo().objective_function_value;
+  lower.clear();
+  upper.clear();
+  start.clear();
+  index.clear();
+  value.clear();
+  for (HighsInt iCut = 0; iCut < num_cut; iCut++) {
+    start.push_back(HighsInt(index.size()));
+    double activity = 0;
+    for (HighsInt iCol = 0; iCol < lp.num_col_; iCol++) {
+      double coefficient = lp.col_cost_[iCol];
+      if (iCut > 0) coefficient = ((iCol + iCut) % 3) * (1 + 0.1 * iCut);
+      if (coefficient == 0) continue;
+      index.push_back(iCol);
+      value.push_back(coefficient);
+      activity += coefficient * col_value[iCol];
+    }
+    const double delta = 0.01 * (1 + std::fabs(activity));
+    switch (iCut % 4) {
+      case 0:
+        lower.push_back(objective + 0.01 * (1 + std::fabs(objective)));
+        upper.push_back(kHighsInf);
+        break;
+      case 1:
+        lower.push_back(-kHighsInf);
+        upper.push_back(activity + delta);
+        break;
+      case 2:
+        lower.push_back(activity - delta);
+        upper.push_back(activity + delta);
+        break;
+      default:
+        lower.push_back(activity);
+        upper.push_back(activity);
+    }
+  }
+}
+}  // namespace
+
+TEST_CASE("LP-add-rows-extend-invert-solve", "[highs_test_lp_modification]") {
+  // With "extend_invert_when_adding_rows" the invert survives addRow(s),
+  // extended by the new rows with their slacks basic. The extended
+  // invert must solve B x = b and B^T y = c to the accuracy of the
+  // invert it extends and of a fresh INVERT of the same basis, and the
+  // next run() must reach the optimum of a cold solve, with fewer
+  // INVERTs over the rounds than when the option is off. Checked on
+  // adlittle and two synthetic LPs, scaled and unscaled, for one cut
+  // (addRow) and for four cuts of all row types (addRows)
+  std::vector<std::pair<std::string, HighsLp>> models;
+  {
+    Highs read;
+    read.setOptionValue("output_flag", dev_run);
+    REQUIRE(read.readModel(std::string(HIGHS_DIR) +
+                           "/check/instances/adlittle.mps") ==
+            HighsStatus::kOk);
+    models.push_back({"adlittle", read.getLp()});
+  }
+  models.push_back({"synthetic-40x30", extendInvertSyntheticLp(40, 30, 7)});
+  models.push_back({"synthetic-120x80", extendInvertSyntheticLp(120, 80, 11)});
+  for (const auto& model : models) {
+    for (const HighsInt scale_strategy :
+         {kSimplexScaleStrategyChoose, kSimplexScaleStrategyOff}) {
+      for (const HighsInt num_cut : {1, 4}) {
+        CAPTURE(model.first, scale_strategy, num_cut);
+        // Number of edge weight set-ups (dev log) in the last run of
+        // each twin
+        HighsInt edge_weight_setup[2] = {0, 0};
+        // Twin solvers with the option on and off
+        Highs on;
+        Highs off;
+        for (Highs* highs : {&on, &off}) {
+          // The dev log reports how dual simplex sets up edge weights
+          highs->setOptionValue("output_flag", true);
+          highs->setOptionValue("log_to_console", dev_run);
+          highs->setOptionValue("log_dev_level", kHighsLogDevLevelDetailed);
+          HighsInt& count = edge_weight_setup[highs == &on ? 0 : 1];
+          highs->setCallback(
+              [&count](int callback_type, const std::string& message,
+                       const HighsCallbackOutput*, HighsCallbackInput*, void*) {
+                if (callback_type == kCallbackLogging &&
+                    message.find("steepest edge weights") != std::string::npos)
+                  count++;
+              });
+          highs->startCallback(kCallbackLogging);
+          REQUIRE(highs->setOptionValue("solver", "simplex") ==
+                  HighsStatus::kOk);
+          REQUIRE(highs->setOptionValue("presolve", "off") == HighsStatus::kOk);
+          REQUIRE(highs->setOptionValue("simplex_scale_strategy",
+                                        scale_strategy) == HighsStatus::kOk);
+          REQUIRE(highs->setOptionValue("extend_invert_when_adding_rows",
+                                        highs == &on) == HighsStatus::kOk);
+          REQUIRE(highs->passModel(model.second) == HighsStatus::kOk);
+          REQUIRE(highs->run() == HighsStatus::kOk);
+          REQUIRE(highs->getModelStatus() == HighsModelStatus::kOptimal);
+        }
+        HighsInt on_num_invert = 0;
+        HighsInt off_num_invert = 0;
+        for (HighsInt round = 0; round < 3; round++) {
+          CAPTURE(round);
+          if (on.getModelStatus() != HighsModelStatus::kOptimal) break;
+          std::vector<double> lower, upper, value;
+          std::vector<HighsInt> start, index;
+          extendInvertCutRows(on, num_cut, lower, upper, start, index, value);
+          // The accuracy of the invert before the extension (with the
+          // updates since its INVERT)
+          std::vector<double> x, y;
+          const double pre_residual = extendInvertBasisResidual(on, x, y);
+          REQUIRE(pre_residual >= 0);
+          for (Highs* highs : {&on, &off}) {
+            REQUIRE(highs->hasInvert());
+            if (num_cut == 1) {
+              REQUIRE(highs->addRow(lower[0], upper[0], HighsInt(index.size()),
+                                    index.data(),
+                                    value.data()) == HighsStatus::kOk);
+            } else {
+              REQUIRE(highs->addRows(num_cut, lower.data(), upper.data(),
+                                     HighsInt(index.size()), start.data(),
+                                     index.data(),
+                                     value.data()) == HighsStatus::kOk);
+            }
+          }
+          REQUIRE(on.hasInvert());
+          REQUIRE(!off.hasInvert());
+          // The extended invert against a fresh INVERT of the same basis
+          std::vector<double> fresh_x, fresh_y;
+          const double residual = extendInvertBasisResidual(on, x, y);
+          Highs fresh;
+          fresh.setOptionValue("output_flag", dev_run);
+          fresh.setOptionValue("simplex_scale_strategy", scale_strategy);
+          REQUIRE(fresh.passModel(on.getLp()) == HighsStatus::kOk);
+          REQUIRE(fresh.setBasis(on.getBasis()) == HighsStatus::kOk);
+          std::vector<HighsInt> basic_variables(on.getLp().num_row_);
+          REQUIRE(fresh.getBasicVariables(basic_variables.data()) ==
+                  HighsStatus::kOk);
+          const double fresh_residual =
+              extendInvertBasisResidual(fresh, fresh_x, fresh_y);
+          CAPTURE(pre_residual, residual, fresh_residual);
+          REQUIRE(residual >= 0);
+          REQUIRE(fresh_residual >= 0);
+          // Round-off level: no worse than the invert it extends, or a
+          // fresh INVERT, by more than a small factor
+          REQUIRE(residual <=
+                  1e-13 + 100 * std::max(pre_residual, fresh_residual));
+          double x_diff = 0;
+          double y_diff = 0;
+          for (size_t iVar = 0; iVar < x.size(); iVar++)
+            x_diff = std::max(x_diff, std::fabs(x[iVar] - fresh_x[iVar]) /
+                                          (1 + std::fabs(fresh_x[iVar])));
+          for (size_t iRow = 0; iRow < y.size(); iRow++)
+            y_diff = std::max(y_diff, std::fabs(y[iRow] - fresh_y[iRow]) /
+                                          (1 + std::fabs(fresh_y[iRow])));
+          // The solutions agree with those of the fresh INVERT up to the
+          // error of the invert that is extended, amplified by the
+          // conditioning of B (an indexing error gives O(1) differences)
+          CAPTURE(x_diff, y_diff);
+          REQUIRE(x_diff <= 1e-6);
+          REQUIRE(y_diff <= 1e-6);
+          // The next run reaches the optimum of a cold solve, with fewer
+          // INVERTs than when the invert is discarded
+          Highs cold;
+          cold.setOptionValue("output_flag", dev_run);
+          REQUIRE(cold.passModel(on.getLp()) == HighsStatus::kOk);
+          REQUIRE(cold.run() == HighsStatus::kOk);
+          edge_weight_setup[0] = 0;
+          edge_weight_setup[1] = 0;
+          for (Highs* highs : {&on, &off}) {
+            REQUIRE(highs->run() == HighsStatus::kOk);
+            REQUIRE(highs->getModelStatus() == cold.getModelStatus());
+            if (cold.getModelStatus() != HighsModelStatus::kOptimal) continue;
+            const double objective = cold.getInfo().objective_function_value;
+            REQUIRE(std::fabs(highs->getInfo().objective_function_value -
+                              objective) <= 1e-7 * (1 + std::fabs(objective)));
+          }
+          // The run after the extension sets up edge weights as the
+          // run after a fresh INVERT does (dual steepest edge, or Devex
+          // when near-optimal), not the Dantzig pricing of cleared
+          // simplex info
+          CAPTURE(edge_weight_setup[0], edge_weight_setup[1]);
+          REQUIRE(edge_weight_setup[1] > 0);
+          REQUIRE(edge_weight_setup[0] == edge_weight_setup[1]);
+          on_num_invert += on.getSimplexStats().num_invert;
+          off_num_invert += off.getSimplexStats().num_invert;
+        }
+        // Each run of the twin without the option starts with an INVERT
+        CAPTURE(on_num_invert, off_num_invert);
+        REQUIRE(on_num_invert < off_num_invert);
+        on.resetThreadScheduler(true);
+      }
+    }
+  }
+}
+
+TEST_CASE("LP-add-rows-extend-invert-fallback",
+          "[highs_test_lp_modification]") {
+  // An extended invert that fails its accuracy check
+  // (extend_invert_check_tolerance; negative always fails) is discarded
+  // with a log line, and the next run() INVERTs from scratch and solves
+  // the enlarged LP
+  for (const double tolerance : {1e-6, -1.0}) {
+    CAPTURE(tolerance);
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("log_dev_level", kHighsLogDevLevelInfo);
+    REQUIRE(highs.setOptionValue("solver", "simplex") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("presolve", "off") == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("extend_invert_when_adding_rows", true) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("extend_invert_check_tolerance", tolerance) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.passModel(extendInvertSyntheticLp(40, 30, 7)) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    std::vector<double> lower, upper, value;
+    std::vector<HighsInt> start, index;
+    extendInvertCutRows(highs, 4, lower, upper, start, index, value);
+    HighsInt num_discarded = 0;
+    highs.setCallback([&](int callback_type, const std::string& message,
+                          const HighsCallbackOutput*, HighsCallbackInput*,
+                          void*) {
+      if (callback_type != kCallbackLogging) return;
+      if (message.find("Extended INVERT discarded for a fresh INVERT") !=
+          std::string::npos)
+        num_discarded++;
+    });
+    highs.startCallback(kCallbackLogging);
+    REQUIRE(highs.addRows(4, lower.data(), upper.data(), HighsInt(index.size()),
+                          start.data(), index.data(),
+                          value.data()) == HighsStatus::kOk);
+    highs.stopCallback(kCallbackLogging);
+    const bool discarded = tolerance < 0;
+    REQUIRE(num_discarded == (discarded ? 1 : 0));
+    REQUIRE(highs.hasInvert() == !discarded);
+    Highs cold;
+    cold.setOptionValue("output_flag", dev_run);
+    REQUIRE(cold.passModel(highs.getLp()) == HighsStatus::kOk);
+    REQUIRE(cold.run() == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == cold.getModelStatus());
+    if (cold.getModelStatus() == HighsModelStatus::kOptimal) {
+      const double objective = cold.getInfo().objective_function_value;
+      REQUIRE(std::fabs(highs.getInfo().objective_function_value - objective) <=
+              1e-7 * (1 + std::fabs(objective)));
+    }
+    // A fresh INVERT starts the run after the fallback
+    if (discarded) REQUIRE(highs.getSimplexStats().num_invert >= 1);
+    highs.resetThreadScheduler(true);
+  }
+}
