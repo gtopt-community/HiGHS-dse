@@ -3,6 +3,7 @@
 #include <memory>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "HCheckConfig.h"
@@ -513,6 +514,140 @@ TEST_CASE("LuBackend-solve-original-permuted-basis", "[highs_lu_backend]") {
       REQUIRE(lu->solveOriginal(transpose, x.data()) == 0);
       REQUIRE(solveResidual(n, start, index, value, x, b, transpose) < 1e-12);
     }
+  }
+}
+
+TEST_CASE("LuBackend-condest-lp-basis", "[highs_lu_backend]") {
+  // The condition estimate of a basis of an LP, with structural and
+  // logical (identity) columns, is a lower bound of kappa_1(B) = |B|_1
+  // |B^{-1}|_1 within a factor of n, computed here from the dense B
+  const HighsInt num_row = 6;
+  const HighsInt num_col = 6;
+  // column j of A: 2 + j on row j, -1 on row (j + 1) % num_row, and 0.5 on
+  // row (j + 3) % num_row
+  std::vector<HighsInt> start = {0}, index;
+  std::vector<double> value;
+  for (HighsInt j = 0; j < num_col; j++) {
+    std::vector<std::pair<HighsInt, double>> entries = {
+        {j, 2.0 + j}, {(j + 1) % num_row, -1.0}, {(j + 3) % num_row, 0.5}};
+    std::sort(entries.begin(), entries.end());
+    for (const auto& e : entries) {
+      index.push_back(e.first);
+      value.push_back(e.second);
+    }
+    start.push_back(static_cast<HighsInt>(index.size()));
+  }
+  // structural columns 0, 2, 4 and the logicals of rows 1, 3, 5
+  const std::vector<HighsInt> basis = {0, num_col + 1, 2, num_col + 3, 4,
+                                       num_col + 5};
+  std::vector<double> dense(num_row * num_row, 0.0);  // dense[i * n + k]
+  for (HighsInt k = 0; k < num_row; k++) {
+    const HighsInt var = basis[k];
+    if (var >= num_col) {
+      dense[(var - num_col) * num_row + k] = 1.0;
+    } else {
+      for (HighsInt el = start[var]; el < start[var + 1]; el++)
+        dense[index[el] * num_row + k] = value[el];
+    }
+  }
+  double norm_b = 0.0;
+  for (HighsInt k = 0; k < num_row; k++) {
+    double s = 0.0;
+    for (HighsInt i = 0; i < num_row; i++) s += std::fabs(dense[i * num_row + k]);
+    norm_b = std::max(norm_b, s);
+  }
+  // |B^{-1}|_1 by Gauss-Jordan with partial pivoting
+  std::vector<double> a = dense, inv(num_row * num_row, 0.0);
+  for (HighsInt i = 0; i < num_row; i++) inv[i * num_row + i] = 1.0;
+  for (HighsInt c = 0; c < num_row; c++) {
+    HighsInt p = c;
+    for (HighsInt r = c + 1; r < num_row; r++)
+      if (std::fabs(a[r * num_row + c]) > std::fabs(a[p * num_row + c])) p = r;
+    REQUIRE(std::fabs(a[p * num_row + c]) > 1e-12);
+    for (HighsInt k = 0; k < num_row; k++) {
+      std::swap(a[c * num_row + k], a[p * num_row + k]);
+      std::swap(inv[c * num_row + k], inv[p * num_row + k]);
+    }
+    const double pivot = a[c * num_row + c];
+    for (HighsInt k = 0; k < num_row; k++) {
+      a[c * num_row + k] /= pivot;
+      inv[c * num_row + k] /= pivot;
+    }
+    for (HighsInt r = 0; r < num_row; r++) {
+      if (r == c) continue;
+      const double f = a[r * num_row + c];
+      for (HighsInt k = 0; k < num_row; k++) {
+        a[r * num_row + k] -= f * a[c * num_row + k];
+        inv[r * num_row + k] -= f * inv[c * num_row + k];
+      }
+    }
+  }
+  double norm_inv = 0.0;
+  for (HighsInt k = 0; k < num_row; k++) {
+    double s = 0.0;
+    for (HighsInt i = 0; i < num_row; i++) s += std::fabs(inv[i * num_row + k]);
+    norm_inv = std::max(norm_inv, s);
+  }
+  const double kappa = norm_b * norm_inv;
+
+  std::vector<HighsLuBackendType> backends = {HighsLuBackendType::kHighs};
+  for (const HighsLuBackendType backend :
+       {HighsLuBackendType::kGtlu, HighsLuBackendType::kGtluBasis})
+    if (isHighsLuBackendCompiled(backend)) backends.push_back(backend);
+  for (const HighsLuBackendType backend : backends) {
+    CAPTURE(static_cast<int>(backend));
+    HighsLuConfig config;
+    config.backend = backend;
+    std::unique_ptr<HighsLuBackend> lu = createHighsLuBackend(config);
+    REQUIRE(lu != nullptr);
+    std::vector<HighsInt> basic_index = basis;
+    lu->setup(num_col, num_row, num_row, start.data(), index.data(),
+              value.data(), basic_index.data(), 0.1, 1e-10, nullptr);
+    REQUIRE(lu->build() == 0);
+    const double estimate = lu->condest();
+    CAPTURE(estimate, kappa);
+    REQUIRE(estimate >= 1.0);
+    REQUIRE(estimate <= kappa * (1 + 1e-9));
+    REQUIRE(estimate >= kappa / num_row);
+  }
+}
+
+TEST_CASE("LuBackend-gtlu-basis-reuse-pivots", "[highs_lu_backend]") {
+  // gtlu_reuse_pivots: a later INVERT of gtlu_basis refactors in the
+  // previous pivot order rather than factoring afresh
+  if (!isHighsLuBackendCompiled(HighsLuBackendType::kGtluBasis)) return;
+  const HighsInt n = 64;
+  std::vector<HighsInt> start, index;
+  std::vector<double> value;
+  makeAdverseBasis(n, start, index, value);
+  HighsRandom random;
+  std::vector<double> b(n);
+  for (HighsInt i = 0; i < n; i++) b[i] = random.fraction() - 0.5;
+  for (const bool reuse : {false, true}) {
+    CAPTURE(reuse);
+    HighsOptions options;
+    options.simplex_lu_backend = "gtlu_basis";
+    options.gtlu_reuse_pivots = reuse;
+    HighsLuConfig config;
+    std::string error_message;
+    REQUIRE(resolveHighsLuConfig(options, false, config, error_message));
+    REQUIRE(config.backend == HighsLuBackendType::kGtluBasis);
+    REQUIRE(config.reuse_pivots == reuse);
+    std::unique_ptr<HighsLuBackend> lu = createHighsLuBackend(config);
+    REQUIRE(lu != nullptr);
+    std::vector<HighsInt> basic_index(n);
+    std::iota(basic_index.begin(), basic_index.end(), HighsInt{0});
+    lu->setup(n, n, n, start.data(), index.data(), value.data(),
+              basic_index.data(), 0.1, 1e-10, nullptr);
+    for (HighsInt k = 0; k < 3; k++) {
+      REQUIRE(lu->build() == 0);
+      std::vector<double> x = b;
+      REQUIRE(lu->solveOriginal(false, x.data()) == 0);
+      REQUIRE(solveResidual(n, start, index, value, x, b, false) < 1e-12);
+    }
+    const HighsLuDiagnostics& diagnostics = lu->diagnostics();
+    REQUIRE(diagnostics.num_refactorizations == (reuse ? 2 : 0));
+    REQUIRE(diagnostics.num_factorizations == (reuse ? 1 : 3));
   }
 }
 
