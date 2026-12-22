@@ -602,3 +602,46 @@ TEST_CASE("test-hipo-warm-start", "[highs_hipo]") {
   }
   highs.resetThreadScheduler(true);
 }
+
+TEST_CASE("test-hipo-warm-start-gap", "[highs_hipo]") {
+  // hipo_warm_start_gap is the relative duality gap to which the warm
+  // start point is re-centred: it reaches both engines, and changes the
+  // number of iterations of the warm started solve, not its optimum
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    CAPTURE(engine);
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    highs.setOptionValue("hipo_engine", engine);
+    highs.setOptionValue("run_crossover", kHighsOffString);
+    highs.setOptionValue("presolve", kHighsOffString);
+    REQUIRE(highs.readModel(filename) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    const HighsSolution start = highs.getSolution();
+    HighsLp lp = highs.getLp();
+    for (HighsInt iCol = 0; iCol < lp.num_col_; iCol += 10)
+      lp.col_cost_[iCol] *= 1.01;
+
+    std::vector<HighsInt> iterations;
+    std::vector<double> objectives;
+    for (const double gap : {1e-2, 1e-5}) {
+      CAPTURE(gap);
+      REQUIRE(highs.setOptionValue("hipo_warm_start", true) ==
+              HighsStatus::kOk);
+      REQUIRE(highs.setOptionValue("hipo_warm_start_gap", gap) ==
+              HighsStatus::kOk);
+      REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+      REQUIRE(highs.setSolution(start) == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+      iterations.push_back(highs.getInfo().ipm_iteration_count);
+      objectives.push_back(highs.getObjectiveValue());
+    }
+    REQUIRE(std::abs(objectives[1] - objectives[0]) <
+            1e-6 * std::abs(objectives[0]));
+    REQUIRE(iterations[1] != iterations[0]);
+    highs.resetThreadScheduler(true);
+  }
+}
