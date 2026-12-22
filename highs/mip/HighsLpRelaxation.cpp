@@ -177,7 +177,8 @@ double HighsLpRelaxation::slackUpper(HighsInt row,
 
 // The LP solvers of the MIP (the relaxation, its fall-back IPM solve and
 // the repair LP) solve as the user asked for an LP: scaling, LU backend,
-// HiPO, IPM clean-up and dual steepest edge weight carry-over. They used to
+// HiPO, IPM clean-up and no-progress crossover, the clean-up after
+// postsolve and dual steepest edge weight carry-over. They used to
 // run with default options whatever the user set. With these options at
 // their defaults this is the upstream behaviour. The relaxation's
 // heuristic copies inherit them through the copy constructor, sub-MIPs
@@ -218,12 +219,21 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
   lp_solver.setOptionValue(
       "ipm_cleanup_near_optimal_max_primal_infeasibility",
       options.ipm_cleanup_near_optimal_max_primal_infeasibility);
+  lp_solver.setOptionValue("ipm_no_progress_crossover",
+                           options.ipm_no_progress_crossover);
+  lp_solver.setOptionValue("ipm_no_progress_crossover_tolerance",
+                           options.ipm_no_progress_crossover_tolerance);
+  lp_solver.setOptionValue(
+      "postsolve_cleanup_near_optimal_max_primal_infeasibility",
+      options.postsolve_cleanup_near_optimal_max_primal_infeasibility);
   lp_solver.setOptionValue("dual_steepest_edge_initial_weights",
                            options.dual_steepest_edge_initial_weights);
   lp_solver.setOptionValue("dual_steepest_edge_initial_weights_max_work",
                            options.dual_steepest_edge_initial_weights_max_work);
   lp_solver.setOptionValue("carry_over_dse_weights_when_adding_rows",
                            options.carry_over_dse_weights_when_adding_rows);
+  lp_solver.setOptionValue("carry_over_dse_weights_when_adding_cols",
+                           options.carry_over_dse_weights_when_adding_cols);
   lp_solver.setOptionValue("carry_over_dse_weights_when_deleting_rows",
                            options.carry_over_dse_weights_when_deleting_rows);
   lp_solver.setOptionValue(

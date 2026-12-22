@@ -3515,3 +3515,149 @@ TEST_CASE("mip-restart-root-basis", "[highs_test_mip_solver]") {
   h.setOptionValue("output_flag", dev_run);
   REQUIRE(h.setOptionValue("mip_restart_root_basis", 3) == HighsStatus::kError);
 }
+
+// The options of the gtopt fork that change how an LP is solved
+static bool isForkLpSolverOption(const std::string& name) {
+  for (const std::string prefix :
+       {"carry_over_dse_weights_", "dual_steepest_edge_initial_weights",
+        "gtlu_", "hipo_", "ipm_cleanup_", "ipm_no_progress_crossover",
+        "postsolve_cleanup_", "simplex_scale_strategy", "simplex_lu_backend",
+        "crossover_lu_backend"})
+    if (name.compare(0, prefix.size(), prefix) == 0) return true;
+  return false;
+}
+
+// Sets the option to a valid value other than its default; returns false if
+// there is none
+static bool setNonDefaultOption(Highs& h, const OptionRecord& record) {
+  const std::string& name = record.name;
+  switch (record.type) {
+    case HighsOptionType::kBool: {
+      const auto& r = static_cast<const OptionRecordBool&>(record);
+      return h.setOptionValue(name, !r.default_value) == HighsStatus::kOk;
+    }
+    case HighsOptionType::kInt: {
+      const auto& r = static_cast<const OptionRecordInt&>(record);
+      const HighsInt value =
+          r.default_value < r.upper_bound ? r.default_value + 1 : r.lower_bound;
+      return value != r.default_value &&
+             h.setOptionValue(name, value) == HighsStatus::kOk;
+    }
+    case HighsOptionType::kDouble: {
+      const auto& r = static_cast<const OptionRecordDouble&>(record);
+      double value = 2 * r.default_value + 1;
+      if (value > r.upper_bound) value = r.lower_bound;
+      return value != r.default_value &&
+             h.setOptionValue(name, value) == HighsStatus::kOk;
+    }
+    case HighsOptionType::kString: {
+      const auto& r = static_cast<const OptionRecordString&>(record);
+      for (const std::string value :
+           {"gtlu_basis", "highs", "btf_amd", "pf", "normaleq", "tree", "amd",
+            "uplooking", kHipoEngineAdaptive.c_str()})
+        if (value != r.default_value &&
+            h.setOptionValue(name, value) == HighsStatus::kOk)
+          return true;
+      return false;
+    }
+  }
+  return false;
+}
+
+static void requireSameOptionValue(const Highs& user, const Highs& lp_solver,
+                                   const OptionRecord& record) {
+  const std::string& name = record.name;
+  CAPTURE(name);
+  switch (record.type) {
+    case HighsOptionType::kBool: {
+      bool u, l;
+      REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
+      REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
+      REQUIRE(u == l);
+      break;
+    }
+    case HighsOptionType::kInt: {
+      HighsInt u, l;
+      REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
+      REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
+      REQUIRE(u == l);
+      break;
+    }
+    case HighsOptionType::kDouble: {
+      double u, l;
+      REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
+      REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
+      REQUIRE(u == l);
+      break;
+    }
+    case HighsOptionType::kString: {
+      std::string u, l;
+      REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
+      REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
+      REQUIRE(u == l);
+      break;
+    }
+  }
+}
+
+TEST_CASE("mip-lp-solver-fork-options", "[highs_test_mip_solver]") {
+  // Every LP solver option of the fork, set to a value other than its
+  // default, reaches the LPs that a MIP solves: the relaxation, its
+  // heuristic copies, the fall-back IPM solve and the repair LP (both set
+  // by passLpSolverOptions) and a sub-MIP's relaxation. The options are
+  // found by name, so an option added later is checked too
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/egout.mps";
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  std::vector<const OptionRecord*> records;
+  for (const OptionRecord* record : highs.getOptions().records) {
+    if (!isForkLpSolverOption(record->name)) continue;
+#ifndef HIGHS_WITH_GTLU
+    // Without gtlu only "highs" is a valid LU backend
+    if (record->name == "simplex_lu_backend") continue;
+#endif
+    CAPTURE(record->name);
+    REQUIRE(setNonDefaultOption(highs, *record));
+    records.push_back(record);
+  }
+  // Options of each group of the fork are there
+  for (const std::string name :
+       {"carry_over_dse_weights_when_adding_rows",
+        "carry_over_dse_weights_when_adding_cols",
+        "carry_over_dse_weights_when_deleting_rows",
+        "carry_over_dse_weights_when_setting_identical_basis",
+        "dual_steepest_edge_initial_weights_max_work", "hipo_engine",
+        "hipo_crossover_shortcut_tolerance", "ipm_no_progress_crossover",
+        "ipm_no_progress_crossover_tolerance",
+        "postsolve_cleanup_near_optimal_max_primal_infeasibility",
+        "simplex_scale_strategy"}) {
+    CAPTURE(name);
+    REQUIRE(std::count_if(
+                records.begin(), records.end(),
+                [&](const OptionRecord* r) { return r->name == name; }) == 1);
+  }
+  REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+  HighsCallback callback(&highs);
+  HighsSolution solution;
+  HighsMipSolver mipsolver(callback, highs.getOptions(), highs.getLp(),
+                           solution);
+  mipsolver.mipdata_ =
+      std::unique_ptr<HighsMipSolverData>(new HighsMipSolverData(mipsolver));
+  HighsLpRelaxation heuristic_lp(mipsolver.mipdata_->getLp());
+  Highs lp_solver;
+  passLpSolverOptions(lp_solver, highs.getOptions());
+  HighsOptions submip_options = highs.getOptions();
+  HighsMipSolver submip(callback, submip_options, highs.getLp(), solution,
+                        /*submip=*/true, /*submip_level=*/1);
+  submip.mipdata_ =
+      std::unique_ptr<HighsMipSolverData>(new HighsMipSolverData(submip));
+  for (const OptionRecord* record : records) {
+    requireSameOptionValue(highs, mipsolver.mipdata_->getLp().getLpSolver(),
+                           *record);
+    requireSameOptionValue(highs, heuristic_lp.getLpSolver(), *record);
+    requireSameOptionValue(highs, lp_solver, *record);
+    requireSameOptionValue(highs, submip.mipdata_->getLp().getLpSolver(),
+                           *record);
+  }
+}
