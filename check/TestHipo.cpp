@@ -1150,3 +1150,40 @@ TEST_CASE("test-hipo-parallel-vectors", "[highs_hipo]") {
   REQUIRE(solution[0].col_value == solution[1].col_value);
   REQUIRE(solution[0].row_dual == solution[1].row_dual);
 }
+
+TEST_CASE("test-hipo-ordering-log-timeless", "[highs_hipo]") {
+  // HiPO logs each ordering it tries with its times, but not with
+  // timeless_log, whose log must not depend on the run
+  for (const std::string timeless : {kHighsOffString, kHighsOnString}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+    highs.setOptionValue("timeless_log", timeless);
+    // The orderings are logged at development level
+    highs.setOptionValue("log_dev_level", kHighsLogDevLevelInfo);
+    std::vector<std::string> finished;
+    highs.setCallback([&](int callback_type, const std::string& message,
+                          const HighsCallbackOutput*, HighsCallbackInput*,
+                          void*) {
+      if (callback_type != kCallbackLogging) return;
+      if (message.find("Finished ") != std::string::npos)
+        finished.push_back(message);
+    });
+    highs.startCallback(kCallbackLogging);
+    REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                            "/check/instances/25fv47.mps") == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(!finished.empty());
+    for (const std::string& line : finished) {
+      CAPTURE(line);
+      REQUIRE((line.find(": ordering ") != std::string::npos) ==
+              (timeless == kHighsOffString));
+      REQUIRE((line.find(", symbolic ") != std::string::npos) ==
+              (timeless == kHighsOffString));
+    }
+    highs.resetThreadScheduler(true);
+  }
+}
