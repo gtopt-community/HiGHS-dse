@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -474,6 +475,43 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
     REQUIRE(solveResidual(n, start, index, value, x_gtlu, b, false) < 1e-11);
   }
 #endif
+}
+
+TEST_CASE("LuBackend-solve-original-permuted-basis", "[highs_lu_backend]") {
+  // solveOriginal solves with the matrix in the order of its columns, the
+  // variables, whatever the order of the basic variables in basic_index:
+  // the slots of the factor are mapped back through basic_index
+  const HighsInt n = 64;
+  std::vector<HighsInt> start, index;
+  std::vector<double> value;
+  makeAdverseBasis(n, start, index, value);
+  HighsRandom random;
+  std::vector<double> b(n);
+  for (HighsInt i = 0; i < n; i++) b[i] = random.fraction() - 0.5;
+
+  std::vector<HighsLuBackendType> backends = {HighsLuBackendType::kHighs};
+  for (const HighsLuBackendType backend :
+       {HighsLuBackendType::kGtlu, HighsLuBackendType::kGtluBasis})
+    if (isHighsLuBackendCompiled(backend)) backends.push_back(backend);
+  for (const HighsLuBackendType backend : backends) {
+    CAPTURE(static_cast<int>(backend));
+    HighsLuConfig config;
+    config.backend = backend;
+    std::unique_ptr<HighsLuBackend> lu = createHighsLuBackend(config);
+    REQUIRE(lu != nullptr);
+    // basic variable of slot i: a permutation far from the identity
+    std::vector<HighsInt> basic_index(n);
+    for (HighsInt i = 0; i < n; i++) basic_index[i] = (37 * i + 5) % n;
+    lu->setup(n, n, n, start.data(), index.data(), value.data(),
+              basic_index.data(), 0.1, 1e-10, nullptr);
+    REQUIRE(lu->build() == 0);
+    for (const bool transpose : {false, true}) {
+      CAPTURE(transpose);
+      std::vector<double> x = b;
+      REQUIRE(lu->solveOriginal(transpose, x.data()) == 0);
+      REQUIRE(solveResidual(n, start, index, value, x, b, transpose) < 1e-12);
+    }
+  }
 }
 
 TEST_CASE("LuBackend-c-api", "[highs_lu_backend]") {
@@ -1192,3 +1230,4 @@ TEST_CASE("LuBackend-gtlu-unavailable-error", "[highs_lu_backend]") {
   }
 }
 #endif
+
