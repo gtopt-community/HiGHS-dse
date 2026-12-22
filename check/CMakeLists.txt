@@ -626,3 +626,20 @@ if (BUILD_EXTRA_UNIT_TESTS AND BUILD_EXTRA_UNIT_ONLY)
     endif()
 
 endif()
+
+# exp/basis-dump: smoke test of the dump of the linear systems
+# (HIGHS_LU_DUMP_DIR), run in its own process since the dump directory is
+# read once per process
+if (TARGET highs-bin)
+  set(BASIS_DUMP_HIGHS_EXE $<TARGET_FILE:highs-bin>)
+elseif (TARGET highs AND NOT FAST_BUILD)
+  set(BASIS_DUMP_HIGHS_EXE $<TARGET_FILE:highs>)
+endif()
+if (BASIS_DUMP_HIGHS_EXE)
+  add_test(NAME basis-dump-smoke
+    COMMAND ${CMAKE_COMMAND}
+      -DHIGHS_EXE=${BASIS_DUMP_HIGHS_EXE}
+      -DMODEL=${PROJECT_SOURCE_DIR}/check/instances/afiro.mps
+      -DDUMP_DIR=${CMAKE_CURRENT_BINARY_DIR}/basis-dump-smoke
+      -P ${PROJECT_SOURCE_DIR}/check/basis_dump_smoke.cmake)
+endif()
