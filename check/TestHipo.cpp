@@ -2,6 +2,7 @@
 #include <iostream>
 #include <limits>
 #include <set>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -1184,6 +1185,41 @@ TEST_CASE("test-hipo-ordering-log-timeless", "[highs_hipo]") {
       REQUIRE((line.find(", symbolic ") != std::string::npos) ==
               (timeless == kHighsOffString));
     }
+    highs.resetThreadScheduler(true);
+  }
+}
+
+TEST_CASE("test-hipo-engine-dispatch", "[highs_hipo]") {
+  // hipo_engine selects the engine that runs: each logs its name
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    highs.setOptionValue("run_crossover", kHighsOffString);
+    REQUIRE(highs.setOptionValue("hipo_engine", engine) == HighsStatus::kOk);
+    std::vector<std::string> engine_lines;
+    highs.setCallback([&](int callback_type, const std::string& message,
+                          const HighsCallbackOutput*, HighsCallbackInput*,
+                          void*) {
+      if (callback_type != kCallbackLogging) return;
+      if (message.find("Engine:") != std::string::npos)
+        engine_lines.push_back(message);
+    });
+    highs.startCallback(kCallbackLogging);
+    REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                            "/check/instances/afiro.mps") == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    CAPTURE(engine);
+    REQUIRE(engine_lines.size() == 1);
+    // the line comes in a block of the log
+    const std::string& block = engine_lines[0];
+    std::istringstream line(block.substr(block.find("Engine:")));
+    std::string label, name;
+    line >> label >> name;
+    REQUIRE(label == "Engine:");
+    REQUIRE(name == engine);
     highs.resetThreadScheduler(true);
   }
 }
