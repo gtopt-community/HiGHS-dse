@@ -257,3 +257,47 @@ TEST_CASE("issue-3710", "[highs_crossover]") {
   REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
   REQUIRE(h.getInfo().objective_function_value == 4);
 }
+
+TEST_CASE("crossover-kkt-tolerance", "[highs_crossover]") {
+  // Upstream issue 3982: a kkt_tolerance other than its default sets both
+  // feasibility tolerances of the IPX crossover run by Highs::crossover, as
+  // it does for an IPM solve. From the same interior point of 25fv47, a
+  // loose kkt_tolerance changes the crossover result; an unset one gives
+  // the result of the feasibility tolerances
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  Highs ipm;
+  ipm.setOptionValue("output_flag", dev_run);
+  ipm.setOptionValue("solver", kIpxString);
+  ipm.setOptionValue("run_crossover", kHighsOffString);
+  ipm.setOptionValue("presolve", kHighsOffString);
+  REQUIRE(ipm.readModel(filename) == HighsStatus::kOk);
+  REQUIRE(ipm.run() == HighsStatus::kOk);
+  const HighsSolution interior = ipm.getSolution();
+  REQUIRE(interior.dual_valid);
+
+  auto crossover = [&](const double kkt_tolerance) {
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    if (kkt_tolerance > 0)
+      REQUIRE(h.setOptionValue("kkt_tolerance", kkt_tolerance) ==
+              HighsStatus::kOk);
+    REQUIRE(h.readModel(filename) == HighsStatus::kOk);
+    h.crossover(interior);
+    REQUIRE(h.getBasis().valid);
+    return std::make_pair(h.getSolution(), h.getInfo());
+  };
+  const auto tight = crossover(-1);
+  REQUIRE(tight.second.num_primal_infeasibilities == 0);
+  REQUIRE(tight.second.num_dual_infeasibilities == 0);
+  REQUIRE(tight.second.crossover_iteration_count > 0);
+  for (const double kkt_tolerance : {1e-4, 1e-2}) {
+    const auto loose = crossover(kkt_tolerance);
+    REQUIRE(loose.second.crossover_iteration_count > 0);
+    REQUIRE((loose.first.col_dual != tight.first.col_dual ||
+             loose.first.row_dual != tight.first.row_dual ||
+             loose.second.crossover_iteration_count !=
+                 tight.second.crossover_iteration_count));
+  }
+  ipm.resetThreadScheduler(true);
+}
