@@ -1520,6 +1520,10 @@ void HEkkDual::chooseRow() {
       // which are not too small, since this can make the row look
       // unreasonably attractive
       if (acceptDualSteepestEdgeWeight(updated_edge_weight)) break;
+      // The BTRAN of a rejected candidate is lost work that the synthetic
+      // clock does not see (only the accepted row_ep reaches it, through
+      // the FTRAN-DSE vector): the work limit counts it
+      ekk_instance_.solve_untimed_work_ += row_ep.synthetic_tick;
       // Weight error is unacceptable so look for another
       // candidate. Of course, it's possible that the same
       // candidate is chosen, but the weight will be correct (so
@@ -1875,6 +1879,7 @@ void HEkkDual::chooseColumnSlice(HVector* row_ep) {
       analysis->num_row_price++;
     }
   }
+  ekk_instance_.countPriceWork(*row_ep, use_col_price);
   analysis->simplexTimerStart(PriceChuzc1Clock);
   // Row_ep:         PACK + CC1
 

@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <set>
@@ -843,6 +844,41 @@ TEST_CASE("test-hipo-crossover-shortcut-guard", "[highs_hipo]") {
   REQUIRE(shortcutUsed(log));
   REQUIRE(shortcutUndone(log));
   REQUIRE(h.getModelStatus() == off_status);
+  h.resetThreadScheduler(true);
+}
+
+// The work of the clean-up after the shortcut, from its log line, in
+// multiples of the factorization work, or -1
+static double shortcutCleanupWork(const std::string& log) {
+  const std::string key = "work ";
+  const size_t at = log.find("Clean-up after the HiPO crossover shortcut");
+  if (at == std::string::npos) return -1;
+  const size_t w = log.find(key, at);
+  if (w == std::string::npos) return -1;
+  return std::atof(log.c_str() + w + key.size());
+}
+
+TEST_CASE("test-hipo-crossover-shortcut-guard-work", "[highs_hipo]") {
+  // The guard compares the work it reports: a limit below it stops the
+  // clean-up and the LP is solved again without the shortcut, a limit above
+  // it does not.  The work counts PRICE and the BTRANs of rejected CHUZR
+  // candidates, not only FTRAN: on a week UC LP with about 1M rows the
+  // FTRAN-only count said 4 factorizations for a 30 min clean-up
+  Highs h;
+  const std::string model = "issue-3170.mps";
+  const HighsInt limit = shortcutIterationLimit(h, model, 5, 40);
+  REQUIRE(limit > 0);
+  std::string log = solveHipoShortcut(h, model, limit, 1e10);
+  REQUIRE(!shortcutUndone(log));
+  const double work = shortcutCleanupWork(log);
+  if (dev_run) printf("issue-3170 clean-up work: %g\n", work);
+  REQUIRE(work > 0);
+
+  log = solveHipoShortcut(h, model, limit, 1e10, 0.5 * work);
+  REQUIRE(shortcutUndone(log));
+  log = solveHipoShortcut(h, model, limit, 1e10, 2 * work);
+  REQUIRE(!shortcutUndone(log));
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
   h.resetThreadScheduler(true);
 }
 

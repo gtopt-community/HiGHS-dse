@@ -1016,6 +1016,7 @@ HighsStatus HEkk::solve(const bool force_phase2) {
 
   initialiseForSolve();
   solve_work_ = 0;
+  solve_untimed_work_ = 0;
   solve_work_unit_ = std::max(1.0, simplex_nla_.build_synthetic_tick_);
   solve_work_limit_reached_ = false;
 
@@ -2526,7 +2527,9 @@ void HEkk::updateDualDevexWeights(const HVector* column,
   analysis_.simplexTimerStop(DevexUpdateWeightClock);
 }
 
-double HEkk::solveWork() const { return solve_work_ + total_synthetic_tick_; }
+double HEkk::solveWork() const {
+  return solve_work_ + total_synthetic_tick_ + solve_untimed_work_;
+}
 
 void HEkk::resetSyntheticClock() {
   this->solve_work_ +=
@@ -3091,6 +3094,30 @@ void HEkk::choosePriceTechnique(const HighsInt price_strategy,
       price_strategy == kSimplexPriceStrategyRowSwitchColSwitch;
 }
 
+void HEkk::countPriceWork(const HVector& row_ep, const bool use_col_price) {
+  // Synthetic ticks of a PRICE for the work limit: 10 per matrix entry
+  // read, as the FTRAN/BTRAN ticks count 10 per entry (HFactor)
+  const double kPriceTicksPerEntry = 10;
+  if (use_col_price || row_ep.count < 0) {
+    solve_untimed_work_ +=
+        kPriceTicksPerEntry * (lp_.a_matrix_.numNz() + lp_.num_col_);
+    return;
+  }
+  if (static_cast<HighsInt>(ar_matrix_.start_.size()) <= lp_.num_row_) {
+    // No row-wise matrix: the mean row length
+    solve_untimed_work_ +=
+        kPriceTicksPerEntry * row_ep.count *
+        (1.0 + 1.0 * lp_.a_matrix_.numNz() / std::max(HighsInt{1}, lp_.num_row_));
+    return;
+  }
+  HighsInt num_entry = 0;
+  for (HighsInt iX = 0; iX < row_ep.count; iX++) {
+    const HighsInt iRow = row_ep.index[iX];
+    num_entry += ar_matrix_.start_[iRow + 1] - ar_matrix_.start_[iRow];
+  }
+  solve_untimed_work_ += kPriceTicksPerEntry * (num_entry + row_ep.count);
+}
+
 void HEkk::tableauRowPrice(const bool quad_precision, const HVector& row_ep,
                            HVector& row_ap, const HighsInt debug_report) {
   analysis_.simplexTimerStart(PriceClock);
@@ -3117,6 +3144,7 @@ void HEkk::tableauRowPrice(const bool quad_precision, const HVector& row_ep,
       analysis_.num_row_price++;
     }
   }
+  countPriceWork(row_ep, use_col_price);
   row_ap.clear();
   if (use_col_price) {
     // Perform column-wise PRICE
