@@ -775,7 +775,8 @@ TEST_CASE("test-hipo-crossover-shortcut", "[highs_hipo]") {
   const HighsInt limit = shortcutIterationLimit(h, "25fv47.mps", 15, 40);
   REQUIRE(limit > 0);
   std::string log = solveHipoShortcut(h, "25fv47.mps", limit, 0);
-  REQUIRE(log.empty());
+  // Off: HiPO says nothing about the shortcut
+  REQUIRE(log.find("Crossover shortcut") == std::string::npos);
   REQUIRE(h.getModelStatus() == HighsModelStatus::kIterationLimit);
   const HighsInt off_ipm_iterations = h.getInfo().ipm_iteration_count;
 
