@@ -1329,14 +1329,21 @@ bool HEkk::addRows(const HighsLp& lp,
       this->setNlaPointersForTrans(lp);
       this->debugNlaCheckInvert("HEkk::addRows - after extension",
                                 kHighsDebugLevelExpensive + 1);
-      // The extended invert is no longer fresh, but it is valid
-      this->status_.has_fresh_invert = false;
+      // The extension of a fresh invert (no updates since INVERT) is a
+      // fresh invert of the extended basis, so the next solve need not
+      // INVERT again; after updates it is valid but not fresh, as
+      // before. The hot start information is for the old basis
+      this->hot_start_.valid = false;
     } else {
-      // Extension declined before modifying the factorization (only
-      // possible when a new row's basic variable is not its slack).
-      // basicIndex_ now describes a valid basis for the enlarged LP
-      // (old basics + new basic slacks); discard the resident NLA and
-      // let the next INVERT rebuild from this basis
+      // Extension declined (a new row's basic variable is not its
+      // slack), or rejected by its accuracy check. basicIndex_ now
+      // describes a valid basis for the enlarged LP (old basics + new
+      // basic slacks); discard the resident NLA and let the next
+      // INVERT rebuild from this basis
+      highsLogDev(options_->log_options, HighsLogType::kInfo,
+                  "HEkk::addRows: invert not extended by %d row(s): fresh "
+                  "INVERT\n",
+                  int(num_new_row));
       this->simplex_nla_.clear();
       this->clearNlaStatus();
     }
@@ -1347,9 +1354,20 @@ bool HEkk::addRows(const HighsLp& lp,
   if (extended_invert) {
     // Keep the LP, simplex basis and (extended) NLA: drop only the
     // EKK working data and its status (as updateStatus(kNewRows)
-    // does when the invert extension is compiled in)
+    // does when the invert extension is compiled in). The extended
+    // factorization keeps the updates since the last INVERT, so the
+    // update count is kept too: it decides when to refactorize
+    const HighsInt update_count = this->info_.update_count;
     this->clearEkkData();
     this->clearEkkDataStatus();
+    this->info_.update_count = update_count;
+    // clearEkkData resets the simplex strategies of info_ (edge
+    // weights, pricing, perturbation multipliers, ...) to raw values
+    // (e.g. Dantzig pricing). They are set from the options only when
+    // initialising for a new LP, which the kept LP no longer is, so
+    // set them now, as clear() and the next solve would
+    this->setSimplexOptions();
+    this->initialiseControl();
   } else {
     // No incremental extension performed: discard everything,
     // exactly as when rows are added with

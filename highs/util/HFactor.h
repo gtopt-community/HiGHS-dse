@@ -269,8 +269,18 @@ class HFactor {
    * kExtendInvertWhenAddingRows is off, or a new row's basic variable
    * is not its slack), in which case the caller must perform a full
    * INVERT.
+   *
+   * The extension is checked against solves with the factorization of
+   * the old basis: an FTRAN of a vector with a nonzero in every new row
+   * and a BTRAN of the first and last new unit vectors. check_error
+   * returns the largest relative error. If it exceeds check_tolerance
+   * (always, if check_tolerance is negative), addRows returns false
+   * having extended the factorization, so the caller must also
+   * perform a full INVERT.
    */
-  bool addRows(const HighsSparseMatrix* ar_matrix);
+  bool addRows(const HighsSparseMatrix* ar_matrix,
+               const double check_tolerance = kHighsInf,
+               double* check_error = nullptr);
 
   /**
    * @brief Wall clock time for INVERT
@@ -361,6 +371,13 @@ class HFactor {
 
  private:
   bool a_matrix_valid;
+  // Set by addRows: the work arrays of INVERT are sized for the old
+  // dimensions, and are set up again by setupMatrix, once the extended
+  // matrix is known
+  bool work_arrays_need_setup_ = false;
+  // Allocates the work arrays of INVERT and the solves for the current
+  // dimensions and matrix (part of setupGeneral)
+  void setupWorkArrays();
   const HighsInt* a_start;
   const HighsInt* a_index;
   const double* a_value;

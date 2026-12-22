@@ -26,7 +26,9 @@ void HFactor::deleteNonbasicCols(const HighsInt num_deleted_col) {
   num_col -= num_deleted_col;
 }
 
-bool HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
+bool HFactor::addRows(const HighsSparseMatrix* ar_matrix,
+                      const double check_tolerance, double* check_error) {
+  if (check_error) *check_error = 0;
   // Adding rows is only valid when the incumbent factorization exists
   // and the update method is Forrest-Tomlin, since the extension solves
   // through U (including its FT update vectors, applied inside btranU)
@@ -55,6 +57,38 @@ bool HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
     HighsInt iVar = basic_index[iRow];
     if (iVar < num_col) in_basis[iVar] = iRow;
   }
+  // Data for the accuracy check of the extension, computed with the
+  // factorization of the old basis B. With
+  //
+  //   B' = [ B    0 ]
+  //        [ a_B^T 1 ]
+  //
+  // B'^{-1}[b; beta] = [u; beta - a_B^T u] with u = B^{-1}b, and
+  // B'^{-T}e_j = [-z_j; e_j] with z_j = B^{-T}a_j (a_j being the
+  // basic part of new row j)
+  const HighsInt old_num_row = num_row;
+  auto checkRhs = [](const HighsInt iRow) { return 1.0 + (iRow % 7) * 0.125; };
+  auto checkBeta = [](const HighsInt iRow) { return 1.0 + (iRow % 5) * 0.25; };
+  std::vector<double> check_u(old_num_row);
+  for (HighsInt iRow = 0; iRow < old_num_row; iRow++)
+    check_u[iRow] = checkRhs(iRow);
+  ftranCall(check_u);
+  // Expected new entries of the FTRAN solution
+  std::vector<double> check_ftran_new(num_new_row);
+  for (HighsInt inewRow = 0; inewRow < num_new_row; inewRow++) {
+    double value = checkBeta(inewRow);
+    for (HighsInt iEl = ar_matrix->start_[inewRow];
+         iEl < ar_matrix->start_[inewRow + 1]; iEl++) {
+      const HighsInt basis_index = in_basis[ar_matrix->index_[iEl]];
+      if (basis_index >= 0)
+        value -= ar_matrix->value_[iEl] * check_u[basis_index];
+    }
+    check_ftran_new[inewRow] = value;
+  }
+  // The new rows whose BTRAN is checked, and their z_j
+  std::vector<HighsInt> check_btran_row = {0};
+  if (num_new_row > 1) check_btran_row.push_back(num_new_row - 1);
+  std::vector<std::vector<double>> check_z(check_btran_row.size());
   // Create a row-wise sparse matrix containing the new rows of L
   // matrix - so that a column-wise version can be created (after
   // inserting the rows into the LR matrix) allowing the new column
@@ -85,23 +119,34 @@ bool HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
     }
     // Solve U^T.v = r
     btranU(rhs, expected_density);
+    for (size_t iCheck = 0; iCheck < check_btran_row.size(); iCheck++) {
+      if (check_btran_row[iCheck] != inewRow) continue;
+      // z_j = L^{-T}v
+      HVector z = rhs;
+      btranL(z, expected_density);
+      check_z[iCheck].assign(z.array.begin(), z.array.begin() + old_num_row);
+    }
     double local_density = (1.0 * rhs.count) / num_row;
     expected_density = kRunningAverageMultiplier * local_density +
                        (1.0 - kRunningAverageMultiplier) * expected_density;
     rhs.tight();
     //
-    // Append v to the matrix containing the new rows of L
+    // Append v to the matrix containing the new rows of L. The
+    // entries of v are indexed by pivot row, and the columns of L are
+    // stored in pivot order: the entry for pivot row r goes into the
+    // column of L in position l_pivot_lookup[r]
     HighsInt rhs_num_nz = rhs.count;
     for (HighsInt iX = 0; iX < rhs_num_nz; iX++) {
       HighsInt iCol = rhs.index[iX];
-      new_lr_rows.index_.push_back(iCol);
+      new_lr_rows.index_.push_back(l_pivot_lookup[iCol]);
       new_lr_rows.value_.push_back(rhs.array[iCol]);
     }
     new_lr_rows.start_.push_back(new_lr_rows.index_.size());
     new_lr_rows.num_row_++;
 
     //
-    // Append v to the L matrix
+    // Append v to the row-wise copy of L: as in buildFinish, the
+    // entries of LR are indexed by the pivot row of their column
     for (HighsInt iX = 0; iX < rhs_num_nz; iX++) {
       HighsInt iCol = rhs.index[iX];
       lr_index.push_back(iCol);
@@ -224,8 +269,73 @@ bool HFactor::addRows(const HighsSparseMatrix* ar_matrix) {
   for (HighsInt iRow = ur_cur_num_vec; iRow < ur_new_num_vec; iRow++)
     ur_lastp[iRow] = ur_start[iRow];
   //
-  // Increase the number of rows in HFactor
+  // Increase the number of rows in HFactor: the new rows' slacks are
+  // basic, so the number of basic variables increases too
   num_row += num_new_row;
-  //  reportLu(kReportLuBoth, true);
+  num_basic += num_new_row;
+  inv_num_row = 1.0 / num_row;
+  // The local HVector used by the solves with std::vector<double>
+  // right-hand sides must have the new dimension now; the work arrays
+  // of INVERT are set up again by setupMatrix, which is called with the
+  // extended matrix before the next INVERT
+  rhs_.setup(num_row);
+  rhs_.count = -1;
+  // Work arrays of dimension num_row that an update (updateCFT) may use
+  // before the next INVERT
+  dwork.assign(num_row, 0);
+  iwork.reserve(num_row * 2);
+  mwz_column_mark.assign(num_row, false);
+  mwz_column_index.resize(num_row);
+  mwz_column_array.assign(num_row, 0);
+  // The remaining work arrays of INVERT depend on the extended matrix
+  // too: they are set up again before the next INVERT
+  work_arrays_need_setup_ = true;
+  // Refactorization information is for the old basis
+  refactor_info_.clear();
+  //
+  // Check the extension against the solves with the old factorization
+  double error = 0;
+  {
+    std::vector<double> x(num_row);
+    for (HighsInt iRow = 0; iRow < old_num_row; iRow++)
+      x[iRow] = checkRhs(iRow);
+    for (HighsInt inewRow = 0; inewRow < num_new_row; inewRow++)
+      x[old_num_row + inewRow] = checkBeta(inewRow);
+    ftranCall(x);
+    double norm = 0;
+    double diff = 0;
+    for (HighsInt iRow = 0; iRow < old_num_row; iRow++) {
+      norm = std::max(norm, fabs(check_u[iRow]));
+      diff = std::max(diff, fabs(x[iRow] - check_u[iRow]));
+    }
+    for (HighsInt inewRow = 0; inewRow < num_new_row; inewRow++) {
+      const double expected = check_ftran_new[inewRow];
+      norm = std::max(norm, fabs(expected));
+      diff = std::max(diff, fabs(x[old_num_row + inewRow] - expected));
+    }
+    error = std::max(error, diff / (1 + norm));
+  }
+  for (size_t iCheck = 0; iCheck < check_btran_row.size(); iCheck++) {
+    const HighsInt inewRow = check_btran_row[iCheck];
+    std::vector<double> y(num_row, 0);
+    y[old_num_row + inewRow] = 1;
+    btranCall(y);
+    double norm = 1;
+    double diff = 0;
+    for (HighsInt iRow = 0; iRow < old_num_row; iRow++) {
+      const double expected = -check_z[iCheck][iRow];
+      norm = std::max(norm, fabs(expected));
+      diff = std::max(diff, fabs(y[iRow] - expected));
+    }
+    for (HighsInt jnewRow = 0; jnewRow < num_new_row; jnewRow++) {
+      const double expected = jnewRow == inewRow ? 1 : 0;
+      diff = std::max(diff, fabs(y[old_num_row + jnewRow] - expected));
+    }
+    error = std::max(error, diff / (1 + norm));
+  }
+  if (check_error) *check_error = error;
+  // A negative tolerance always rejects the extension; NaN errors are
+  // rejected too
+  if (check_tolerance < 0 || !(error <= check_tolerance)) return false;
   return true;
 }

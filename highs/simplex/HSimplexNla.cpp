@@ -303,7 +303,19 @@ bool HSimplexNla::addRows(const HighsLp* updated_lp, HighsInt* basic_index,
   setLpAndScalePointers(updated_lp);
   basic_index_ = basic_index;
   factor_.basic_index = basic_index;
-  return factor_.addRows(scaled_ar_matrix);
+  const double check_tolerance =
+      options_ ? options_->extend_invert_check_tolerance : kHighsInf;
+  double check_error = 0;
+  const bool extended =
+      factor_.addRows(scaled_ar_matrix, check_tolerance, &check_error);
+  if (!extended && options_ && factor_.num_row == updated_lp->num_row_)
+    highsLogDev(options_->log_options, HighsLogType::kInfo,
+                "Extended INVERT discarded for a fresh INVERT: relative check "
+                "error %g, tolerance %g\n",
+                check_error, check_tolerance);
+  // A saved invert is of the old dimensions
+  simplex_iterate_.valid_ = false;
+  return extended;
 }
 
 bool HSimplexNla::sparseLoopStyle(const HighsInt count, const HighsInt dim,

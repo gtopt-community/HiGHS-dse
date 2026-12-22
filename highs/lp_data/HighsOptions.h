@@ -487,6 +487,7 @@ struct HighsOptionsStruct {
   // Extend the L/U invert incrementally when rows are added with basic
   // slacks instead of discarding it (experimental, default off)
   bool extend_invert_when_adding_rows;
+  double extend_invert_check_tolerance;
   //  bool allow_pdlp_cleanup;
   bool run_centring;
   HighsInt max_centring_steps;
@@ -670,6 +671,7 @@ struct HighsOptionsStruct {
         less_infeasible_DSE_choose_row(false),
         use_original_HFactor_logic(false),
         extend_invert_when_adding_rows(false),
+        extend_invert_check_tolerance(1e-6),
         //        allow_pdlp_cleanup(false),
         run_centring(false),
         max_centring_steps(0),
@@ -1801,6 +1803,14 @@ class HighsOptions : public HighsOptionsStruct {
         "slacks instead of discarding it (experimental)",
         advanced, &extend_invert_when_adding_rows, false);
     records.push_back(record_bool);
+
+    record_double = new OptionRecordDouble(
+        "extend_invert_check_tolerance",
+        "Relative error above which an extended invert (see "
+        "extend_invert_when_adding_rows) is discarded for a fresh INVERT; a "
+        "negative value always discards it",
+        advanced, &extend_invert_check_tolerance, -kHighsInf, 1e-6, kHighsInf);
+    records.push_back(record_double);
 
     record_bool = new OptionRecordBool(
         "less_infeasible_DSE_check", "Check whether LP is candidate for LiDSE",

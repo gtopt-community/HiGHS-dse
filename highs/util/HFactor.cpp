@@ -240,6 +240,11 @@ void HFactor::setupGeneral(
   use_original_HFactor_logic = use_original_HFactor_logic_;
   update_method = update_method_;
 
+  work_arrays_need_setup_ = false;
+  setupWorkArrays();
+}
+
+void HFactor::setupWorkArrays() {
   // Allocate for working buffer
   iwork.reserve(num_row * 2);
   dwork.assign(num_row, 0);
@@ -346,6 +351,12 @@ void HFactor::setupMatrix(const HighsInt* a_start_, const HighsInt* a_index_,
   a_index = a_index_;
   a_value = a_value_;
   this->a_matrix_valid = true;
+  if (work_arrays_need_setup_) {
+    // Rows have been added to the factorization: size the work arrays
+    // of INVERT for the extended matrix
+    setupWorkArrays();
+    work_arrays_need_setup_ = false;
+  }
 }
 
 void HFactor::setupMatrix(const HighsSparseMatrix* a_matrix) {
@@ -364,6 +375,12 @@ HighsInt HFactor::build(HighsTimerClock* factor_timer_clock_pointer) {
   const bool report_lu = false;
   // Ensure that the A matrix is valid for factorization
   assert(this->a_matrix_valid);
+  // After rows have been added to the factorization, the work arrays
+  // of INVERT must have the extended dimensions
+  if (work_arrays_need_setup_) {
+    setupWorkArrays();
+    work_arrays_need_setup_ = false;
+  }
   FactorTimer factor_timer;
   // Possibly use the refactorization information!
   if (refactor_info_.use) {
