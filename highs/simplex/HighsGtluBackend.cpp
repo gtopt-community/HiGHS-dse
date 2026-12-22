@@ -717,26 +717,34 @@ HighsInt HighsGtluBackend::build(HighsTimerClock*) { return impl_->build(); }
 
 void HighsGtluBackend::ftran(HVector& rhs, const double,
                              HighsTimerClock*) const {
+  const auto t0 = Clock::now();
   impl_->solveHVector(rhs, /*transpose=*/false);
+  impl_->diag_.ftran_seconds += elapsedSeconds(t0);
 }
 
 void HighsGtluBackend::btran(HVector& rhs, const double,
                              HighsTimerClock*) const {
+  const auto t0 = Clock::now();
   impl_->solveHVector(rhs, /*transpose=*/true);
+  impl_->diag_.btran_seconds += elapsedSeconds(t0);
 }
 
 void HighsGtluBackend::ftran(std::vector<double>& rhs) {
+  const auto t0 = Clock::now();
   if (impl_->solveDenseRefined(/*transpose=*/false, rhs.data())) {
     for (double& v : rhs)
       if (std::fabs(v) < kHighsTiny) v = 0.0;
   }
+  impl_->diag_.ftran_seconds += elapsedSeconds(t0);
 }
 
 void HighsGtluBackend::btran(std::vector<double>& rhs) {
+  const auto t0 = Clock::now();
   if (impl_->solveDenseRefined(/*transpose=*/true, rhs.data())) {
     for (double& v : rhs)
       if (std::fabs(v) < kHighsTiny) v = 0.0;
   }
+  impl_->diag_.btran_seconds += elapsedSeconds(t0);
 }
 
 void HighsGtluBackend::update(HVector* aq, HVector* ep, HighsInt* iRow,

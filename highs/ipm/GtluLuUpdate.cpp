@@ -96,8 +96,13 @@ void GtluLuUpdate::_FtranForUpdate(const Int nz, const Int* bi,
 void GtluLuUpdate::_FtranForUpdate(const Int nz, const Int* bi,
                                    const double* bx, IndexedVector& lhs) {
   _FtranForUpdate(nz, bi, bx);
-  for (Int i = 0; i < dim_; i++) lhs[i] = ftran_vec_.array[i];
-  lhs.InvalidatePattern();
+  lhs.set_to_zero();
+  for (HighsInt k = 0; k < ftran_vec_.count; ++k) {
+    const Int i = static_cast<Int>(ftran_vec_.index[k]);
+    lhs.elements()[i] = ftran_vec_.array[i];
+    lhs.pattern()[k] = i;
+  }
+  lhs.set_nnz(static_cast<Int>(ftran_vec_.count));
 }
 
 void GtluLuUpdate::_BtranForUpdate(const Int p) {
@@ -110,8 +115,13 @@ void GtluLuUpdate::_BtranForUpdate(const Int p) {
 
 void GtluLuUpdate::_BtranForUpdate(const Int p, IndexedVector& lhs) {
   _BtranForUpdate(p);
-  for (Int i = 0; i < dim_; i++) lhs[i] = btran_vec_.array[i];
-  lhs.InvalidatePattern();
+  lhs.set_to_zero();
+  for (HighsInt k = 0; k < btran_vec_.count; ++k) {
+    const Int i = static_cast<Int>(btran_vec_.index[k]);
+    lhs.elements()[i] = btran_vec_.array[i];
+    lhs.pattern()[k] = i;
+  }
+  lhs.set_nnz(static_cast<Int>(btran_vec_.count));
 }
 
 Int GtluLuUpdate::_Update(const double pivot) {
