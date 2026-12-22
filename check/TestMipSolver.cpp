@@ -3661,3 +3661,55 @@ TEST_CASE("mip-lp-solver-fork-options", "[highs_test_mip_solver]") {
                            *record);
   }
 }
+
+TEST_CASE("mip-restart-root-basis-lp-iterations", "[highs_test_mip_solver]") {
+  // The starting basis of the restarted root LP reaches the solve: each
+  // choice of mip_restart_root_basis takes its own path, so the MIP's total
+  // LP iterations differ, with the same optimum (rgn and lseu restart at the
+  // root)
+  //
+  // A scheduler left by another test may have a different number of threads
+  HighsTaskExecutor::shutdown(true);
+  for (const std::string model : {"rgn", "lseu"}) {
+    const std::string model_file =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    std::vector<int64_t> lp_iterations;
+    std::vector<double> objective;
+    for (const HighsInt choice : {0, 1, 2}) {
+      Highs h;
+      h.setOptionValue("output_flag", dev_run);
+      h.setOptionValue("threads", 1);
+      h.setOptionValue("mip_rel_gap", 0.0);
+      REQUIRE(h.setOptionValue("mip_restart_root_basis", choice) ==
+              HighsStatus::kOk);
+      int64_t iterations = 0;
+      h.setCallback(
+          [](int callback_type, const std::string&,
+             const HighsCallbackOutput* data_out, HighsCallbackInput*,
+             void* user_callback_data) {
+            if (callback_type != kCallbackMipInterrupt) return;
+            int64_t& count = *static_cast<int64_t*>(user_callback_data);
+            count = std::max(count, data_out->mip_total_lp_iterations);
+          },
+          &iterations);
+      REQUIRE(h.startCallback(kCallbackMipInterrupt) == HighsStatus::kOk);
+      REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+      REQUIRE(h.run() == HighsStatus::kOk);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      lp_iterations.push_back(iterations);
+      objective.push_back(h.getInfo().objective_function_value);
+      h.resetThreadScheduler(true);
+    }
+    if (dev_run)
+      printf("%s: LP iterations %lld / %lld / %lld\n", model.c_str(),
+             (long long)lp_iterations[0], (long long)lp_iterations[1],
+             (long long)lp_iterations[2]);
+    REQUIRE(lp_iterations[0] > 0);
+    REQUIRE(lp_iterations[1] != lp_iterations[0]);
+    REQUIRE(lp_iterations[2] != lp_iterations[0]);
+    REQUIRE(lp_iterations[2] != lp_iterations[1]);
+    for (const double value : objective)
+      REQUIRE(std::fabs(value - objective[0]) <=
+              1e-6 * std::max(1.0, std::fabs(objective[0])));
+  }
+}
