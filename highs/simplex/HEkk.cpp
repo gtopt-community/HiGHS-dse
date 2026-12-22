@@ -1299,18 +1299,30 @@ bool HEkk::addRows(const HighsLp& lp,
   //  }
   //  if (valid_simplex_lp)
   //    assert(ekk_instance_.lp_.dimensionsOk("addRows - simplex"));
-  HighsInt num_new_row = lp.num_row_ - this->lp_.num_row_;
-  bool extended_invert =
-      extend_invert && num_new_row > 0 && this->status_.has_nla &&
-      this->status_.has_invert &&
-      this->basis_.basicIndex_.size() == this->lp_.num_row_;
+  const HighsInt num_new_row = lp.num_row_ - this->lp_.num_row_;
+  // The new rows' slacks are basic. Highs::addRows has already appended
+  // them to the simplex basis (appendBasicRowsToBasisInterface) when
+  // there is one; otherwise basicIndex_ still has the old number of rows
+  const HighsInt num_basic =
+      static_cast<HighsInt>(this->basis_.basicIndex_.size());
+  bool new_slacks_basic = num_basic == this->lp_.num_row_;
+  if (num_basic == lp.num_row_) {
+    new_slacks_basic = true;
+    for (HighsInt iRow = this->lp_.num_row_; iRow < lp.num_row_; iRow++)
+      if (this->basis_.basicIndex_[iRow] != lp.num_col_ + iRow)
+        new_slacks_basic = false;
+  }
+  bool extended_invert = extend_invert && num_new_row > 0 &&
+                         this->status_.has_nla && this->status_.has_invert &&
+                         new_slacks_basic;
   if (extended_invert) {
-    // The new rows' slacks are basic, so extend the resident simplex
-    // basis before extending the factorization (HFactor::addRows
-    // requires basicIndex_ to cover the new rows)
-    for (HighsInt iRow = 0; iRow < num_new_row; iRow++)
-      this->basis_.basicIndex_.push_back(lp.num_col_ + this->lp_.num_row_ +
-                                         iRow);
+    // Extend the resident simplex basis, if Highs::addRows has not, before
+    // extending the factorization (HFactor::addRows requires basicIndex_
+    // to cover the new rows)
+    if (num_basic == this->lp_.num_row_)
+      for (HighsInt iRow = 0; iRow < num_new_row; iRow++)
+        this->basis_.basicIndex_.push_back(lp.num_col_ + this->lp_.num_row_ +
+                                           iRow);
     extended_invert = this->simplex_nla_.addRows(
         &lp, basis_.basicIndex_.data(), &scaled_ar_matrix);
     if (extended_invert) {
