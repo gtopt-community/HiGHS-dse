@@ -7,6 +7,8 @@
 #include "HCheckConfig.h"
 #include "Highs.h"
 #include "catch.hpp"
+#include "ipm/GtluLuUpdate.h"
+#include "ipm/ipx/control.h"
 #include "lp_data/HighsLuCApi.h"
 #include "simplex/HighsGtluBackend.h"
 #include "simplex/HighsLuBackend.h"
@@ -579,5 +581,68 @@ TEST_CASE("LuBackend-gtlu-unavailable-error", "[highs_lu_backend]") {
   REQUIRE(h.setOptionValue("simplex_lu_backend", "gtlu") == HighsStatus::kOk);
   REQUIRE(h.run() == HighsStatus::kError);
   h.resetThreadScheduler(true);
+}
+#endif
+
+#ifdef HIGHS_WITH_GTLU
+TEST_CASE("LuBackend-ipx-gtlu-update-sparse-pattern", "[highs_lu_backend]") {
+  // The gtlu LU of IPX crossover hands the FTRAN/BTRAN results of a basis
+  // update to IPX with their sparsity pattern, so that crossover's pushes
+  // work on the nonzeros only. The basis is block diagonal with 2x2 blocks,
+  // so every such result has at most two nonzeros
+  const ipx::Int dim = 200;
+  std::vector<ipx::Int> begin, end, index;
+  std::vector<double> value;
+  for (ipx::Int j = 0; j < dim; j++) {
+    const ipx::Int partner = j % 2 == 0 ? j + 1 : j - 1;
+    begin.push_back(static_cast<ipx::Int>(index.size()));
+    index.push_back(std::min(j, partner));
+    value.push_back(j % 2 == 0 ? 4.0 + j % 7 : 1.0);
+    index.push_back(std::max(j, partner));
+    value.push_back(j % 2 == 0 ? 1.0 : 3.0 + j % 5);
+    end.push_back(static_cast<ipx::Int>(index.size()));
+  }
+  ipx::Control control;
+  ipx::GtluLuUpdate lu(control, dim);
+  REQUIRE(lu.Factorize(begin.data(), end.data(), index.data(), value.data(),
+                       false) == 0);
+
+  // checks that lhs has a valid pattern, holding exactly its nonzeros, and
+  // the values of the dense solve with the same right-hand side
+  auto check = [&](const ipx::IndexedVector& lhs, const ipx::Vector& rhs,
+                   const char trans) {
+    REQUIRE(lhs.nnz() >= 0);
+    REQUIRE(lhs.sparse());
+    ipx::Vector dense(dim);
+    lu.SolveDense(rhs, dense, trans);
+    std::vector<char> in_pattern(dim, 0);
+    for (ipx::Int k = 0; k < lhs.nnz(); k++) {
+      const ipx::Int i = lhs.pattern()[k];
+      REQUIRE(i >= 0);
+      REQUIRE(i < dim);
+      REQUIRE(!in_pattern[i]);
+      in_pattern[i] = 1;
+    }
+    for (ipx::Int i = 0; i < dim; i++) {
+      REQUIRE(std::fabs(lhs[i] - dense[i]) <= 1e-12 * (1 + std::fabs(dense[i])));
+      if (lhs[i] != 0.0) REQUIRE(in_pattern[i]);
+    }
+    REQUIRE(lhs.nnz() <= 2);
+  };
+
+  for (const ipx::Int p : {ipx::Int{0}, ipx::Int{7}, dim - 1}) {
+    CAPTURE(p);
+    ipx::IndexedVector lhs(dim);
+    ipx::Vector rhs(dim);
+    rhs[p] = 1.0;
+
+    const ipx::Int bi[] = {p};
+    const double bx[] = {1.0};
+    lu.FtranForUpdate(1, bi, bx, lhs);
+    check(lhs, rhs, 'n');
+
+    lu.BtranForUpdate(p, lhs);
+    check(lhs, rhs, 't');
+  }
 }
 #endif
