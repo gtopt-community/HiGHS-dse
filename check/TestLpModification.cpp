@@ -3152,7 +3152,9 @@ TEST_CASE("LP-add-rows-extend-invert-fallback",
   // An extended invert that fails its accuracy check
   // (extend_invert_check_tolerance; negative always fails) is discarded
   // with a log line, and the next run() INVERTs from scratch and solves
-  // the enlarged LP
+  // the enlarged LP. When the extension is kept, the next run INVERTs
+  // the extended basis (small update limit), so the work arrays of the
+  // extended factorization are exercised
   for (const double tolerance : {1e-6, -1.0}) {
     CAPTURE(tolerance);
     Highs highs;
@@ -3172,6 +3174,11 @@ TEST_CASE("LP-add-rows-extend-invert-fallback",
     std::vector<double> lower, upper, value;
     std::vector<HighsInt> start, index;
     extendInvertCutRows(highs, 4, lower, upper, start, index, value);
+    // A small update limit makes the next run INVERT the extended basis
+    // (from the work arrays of the extended factorization) when the
+    // extension is kept
+    REQUIRE(highs.setOptionValue("simplex_update_limit", 2) ==
+            HighsStatus::kOk);
     HighsInt num_discarded = 0;
     highs.setCallback([&](int callback_type, const std::string& message,
                           const HighsCallbackOutput*, HighsCallbackInput*,
@@ -3200,8 +3207,10 @@ TEST_CASE("LP-add-rows-extend-invert-fallback",
       REQUIRE(std::fabs(highs.getInfo().objective_function_value - objective) <=
               1e-7 * (1 + std::fabs(objective)));
     }
-    // A fresh INVERT starts the run after the fallback
-    if (discarded) REQUIRE(highs.getSimplexStats().num_invert >= 1);
+    // The run INVERTs: from scratch after the fallback, after two
+    // updates of the extended factorization otherwise
+    REQUIRE(highs.getSimplexStats().iteration_count >= 2);
+    REQUIRE(highs.getSimplexStats().num_invert >= 1);
     highs.resetThreadScheduler(true);
   }
 }
