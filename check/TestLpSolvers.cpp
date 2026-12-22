@@ -853,3 +853,66 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
             1e-7 * std::max(1.0, std::fabs(objective0)));
   }
 }
+
+TEST_CASE("ipm-cleanup-options-reach-cleanup", "[highs_lp_solver]") {
+#ifdef HIPO
+  // The simplex clean-up after an imprecise IPM crossover runs with
+  // ipm_cleanup_simplex_strategy as its simplex strategy and
+  // ipm_cleanup_near_optimal_max_primal_infeasibility as its near-optimal
+  // threshold, which are then restored. Both are read from the log callback
+  // on the first message after HiGHS says that it cleans up
+  Highs::resetThreadScheduler();
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/3015.mps";
+  for (const HighsInt strategy : {HighsInt{-1}, HighsInt{kSimplexStrategyDual},
+                                  HighsInt{kSimplexStrategyPrimal}}) {
+    for (const double near_optimal : {1e-3, 7.0}) {
+      Highs highs;
+      highs.setOptionValue("output_flag", true);
+      highs.setOptionValue("log_to_console", dev_run);
+      highs.setOptionValue("solver", kHipoString);
+      highs.setOptionValue("hipo_engine", kHipoEngineV1);
+      highs.setOptionValue("presolve", kHighsOffString);
+      highs.setOptionValue("threads", 1);
+      highs.setOptionValue("solve_relaxation", true);
+      REQUIRE(highs.setOptionValue("ipm_cleanup_simplex_strategy", strategy) ==
+              HighsStatus::kOk);
+      REQUIRE(highs.setOptionValue(
+                  "ipm_cleanup_near_optimal_max_primal_infeasibility",
+                  near_optimal) == HighsStatus::kOk);
+      REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+      const HighsInt simplex_strategy = highs.getOptions().simplex_strategy;
+      bool cleanup = false;
+      HighsInt seen_strategy = -2;
+      double seen_near_optimal = -1;
+      highs.setCallback([&](int callback_type, const std::string& message,
+                            const HighsCallbackOutput*, HighsCallbackInput*,
+                            void*) {
+        if (callback_type != kCallbackLogging) return;
+        if (message.find("IPM solution is imprecise, so clean up") !=
+            std::string::npos) {
+          cleanup = true;
+          return;
+        }
+        if (cleanup && seen_strategy == -2) {
+          seen_strategy = highs.getOptions().simplex_strategy;
+          seen_near_optimal =
+              highs.getOptions().simplex_near_optimal_max_primal_infeasibility;
+        }
+      });
+      highs.startCallback(kCallbackLogging);
+      highs.run();
+      REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+      // The crossover of HiPO's v1 engine on 3015 is imprecise
+      REQUIRE(cleanup);
+      REQUIRE(seen_strategy == (strategy < 0 ? simplex_strategy : strategy));
+      REQUIRE(seen_near_optimal == near_optimal);
+      REQUIRE(highs.getOptions().simplex_strategy == simplex_strategy);
+      REQUIRE(
+          highs.getOptions().simplex_near_optimal_max_primal_infeasibility ==
+          1e-3);
+    }
+  }
+  Highs::resetThreadScheduler();
+#endif
+}
