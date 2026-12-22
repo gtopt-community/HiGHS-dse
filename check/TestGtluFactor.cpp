@@ -1,7 +1,18 @@
 // The gtlu basis factorisation (simplex_factor_backend = "gtlu"), built
 // with HIGHS_GTLU_FACTOR=ON: same status and objective as HFactor.
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <sstream>
 #include <string>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include "HCheckConfig.h"
 #include "Highs.h"
@@ -111,3 +122,158 @@ TEST_CASE("gtlu-factor-modify-resolve", "[highs_gtlu_factor]") {
   REQUIRE(std::fabs(objective[1] - objective[0]) <=
           1e-9 * std::max(1.0, std::fabs(objective[0])));
 }
+
+#ifndef _WIN32
+namespace {
+
+// The counters of the "nla_stats backend=gtlu" lines that the simplex NLAs
+// print on stderr when they are destroyed with HIGHS_NLA_STATS set, summed
+// over the lines: a simplex solve of the model with the gtlu factor and the
+// options that set_options sets
+std::map<std::string, long long> gtluNlaStats(
+    const std::string& model, const std::function<void(Highs&)>& set_options,
+    HighsModelStatus& status, double& objective) {
+  const std::string file =
+      "gtlu_nla_stats_" + std::to_string(static_cast<long>(getpid())) + ".txt";
+  REQUIRE(setenv("HIGHS_NLA_STATS", "1", 1) == 0);
+  fflush(stderr);
+  const int saved_stderr = dup(2);
+  REQUIRE(saved_stderr >= 0);
+  const int fd = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  REQUIRE(fd >= 0);
+  REQUIRE(dup2(fd, 2) == 2);
+  close(fd);
+  {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", "simplex");
+    highs.setOptionValue("presolve", "off");
+    highs.setOptionValue("simplex_factor_backend", "gtlu");
+    set_options(highs);
+    if (highs.readModel(model) != HighsStatus::kError) highs.run();
+    status = highs.getModelStatus();
+    objective = highs.getInfo().objective_function_value;
+    highs.resetThreadScheduler(true);
+  }
+  fflush(stderr);
+  dup2(saved_stderr, 2);
+  close(saved_stderr);
+  unsetenv("HIGHS_NLA_STATS");
+
+  std::map<std::string, long long> stats;
+  std::ifstream in(file);
+  std::string line;
+  HighsInt num_line = 0;
+  while (std::getline(in, line)) {
+    if (line.rfind("nla_stats backend=gtlu ", 0) != 0) continue;
+    num_line++;
+    std::istringstream tokens(line.substr(0, line.find('|')));
+    std::string token;
+    while (tokens >> token) {
+      const size_t eq = token.find('=');
+      if (eq == std::string::npos || token.substr(0, eq) == "backend") continue;
+      stats[token.substr(0, eq)] += std::stoll(token.substr(eq + 1));
+    }
+  }
+  in.close();
+  std::remove(file.c_str());
+  REQUIRE(num_line > 0);
+  return stats;
+}
+
+}  // namespace
+
+TEST_CASE("gtlu-factor-options-reach-factor", "[highs_gtlu_factor]") {
+  // Each simplex_gtlu_* option shows in the gtlu counters, with the same
+  // optimum as HFactor
+  const std::string model =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  HighsModelStatus status_hfactor;
+  double objective_hfactor;
+  {
+    Highs highs;
+    solveWith(highs, "hfactor", model, status_hfactor, objective_hfactor);
+    REQUIRE(status_hfactor == HighsModelStatus::kOptimal);
+    highs.resetThreadScheduler(true);
+  }
+  auto stats = [&](const std::function<void(Highs&)>& set_options) {
+    HighsModelStatus status;
+    double objective;
+    const auto result = gtluNlaStats(model, set_options, status, objective);
+    REQUIRE(status == HighsModelStatus::kOptimal);
+    REQUIRE(std::fabs(objective - objective_hfactor) <=
+            1e-8 * (1 + std::fabs(objective_hfactor)));
+    return result;
+  };
+  auto count = [](const std::map<std::string, long long>& s,
+                  const std::string& name) {
+    const auto it = s.find(name);
+    REQUIRE(it != s.end());
+    return it->second;
+  };
+
+  SECTION("simplex_gtlu_hot_refactor") {
+    const auto off = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_hot_refactor", false) ==
+              HighsStatus::kOk);
+    });
+    const auto on = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_hot_refactor", true) ==
+              HighsStatus::kOk);
+    });
+    REQUIRE(count(off, "g_hot_refactors") == 0);
+    REQUIRE(count(on, "g_hot_refactors") > 0);
+  }
+  SECTION("simplex_gtlu_save_row") {
+    const auto off = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_save_row", false) ==
+              HighsStatus::kOk);
+    });
+    const auto on = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_save_row", true) ==
+              HighsStatus::kOk);
+    });
+    REQUIRE(count(off, "g_saved_rows") == 0);
+    REQUIRE(count(on, "g_saved_rows") > 0);
+  }
+  SECTION("simplex_gtlu_update_limit") {
+    const auto loose = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_update_limit", 1000) ==
+              HighsStatus::kOk);
+    });
+    const auto tight = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_update_limit", 5) ==
+              HighsStatus::kOk);
+    });
+    REQUIRE(count(tight, "hint_update_limit") > 0);
+    REQUIRE(count(tight, "inverts") > count(loose, "inverts"));
+  }
+  SECTION("simplex_gtlu_roundoff_drop") {
+    // the relative floor c * eps * max |x| below which solve results are
+    // dropped: a larger c leaves fewer entries in the FTRAN/BTRAN results
+    const auto keep = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_roundoff_drop", 0.0) ==
+              HighsStatus::kOk);
+    });
+    const auto drop = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_roundoff_drop", 1e4) ==
+              HighsStatus::kOk);
+    });
+    REQUIRE(count(drop, "ftran_nnz") + count(drop, "btran_nnz") !=
+            count(keep, "ftran_nnz") + count(keep, "btran_nnz"));
+  }
+  SECTION("simplex_gtlu_clock_weight") {
+    const auto off = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_clock_weight", 0.0) ==
+              HighsStatus::kOk);
+    });
+    const auto on = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_clock_weight", 1e-3) ==
+              HighsStatus::kOk);
+    });
+    REQUIRE(count(off, "hint_synthetic_clock") == 0);
+    REQUIRE(count(on, "hint_synthetic_clock") > 0);
+  }
+}
+#endif
+
