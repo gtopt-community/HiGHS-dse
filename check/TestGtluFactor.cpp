@@ -167,12 +167,23 @@ std::map<std::string, long long> gtluNlaStats(
   while (std::getline(in, line)) {
     if (line.rfind("nla_stats backend=gtlu ", 0) != 0) continue;
     num_line++;
-    std::istringstream tokens(line.substr(0, line.find('|')));
+    const size_t bar = line.find('|');
+    std::istringstream tokens(line.substr(0, bar));
     std::string token;
     while (tokens >> token) {
       const size_t eq = token.find('=');
       if (eq == std::string::npos || token.substr(0, eq) == "backend") continue;
       stats[token.substr(0, eq)] += std::stoll(token.substr(eq + 1));
+    }
+    // then gtlu's own statistics, "gtlu: name value ...", as gtlu_name
+    if (bar == std::string::npos) continue;
+    std::istringstream gtlu_tokens(line.substr(bar + 1));
+    std::string name, value;
+    gtlu_tokens >> name;  // "gtlu:"
+    while (gtlu_tokens >> name >> value) {
+      if (value.find_first_not_of("0123456789") != std::string::npos)
+        continue;
+      stats["gtlu_" + name] += std::stoll(value);
     }
   }
   in.close();
@@ -261,6 +272,24 @@ TEST_CASE("gtlu-factor-options-reach-factor", "[highs_gtlu_factor]") {
     });
     REQUIRE(count(drop, "ftran_nnz") + count(drop, "btran_nnz") !=
             count(keep, "ftran_nnz") + count(keep, "btran_nnz"));
+  }
+  SECTION("simplex_gtlu_density_hint") {
+    // HEkk's running densities choose between the hyper-sparse and the
+    // dense stages of gtlu's solves, instead of gtlu's own prediction
+    const auto off = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_density_hint", false) ==
+              HighsStatus::kOk);
+    });
+    const auto on = stats([](Highs& h) {
+      REQUIRE(h.setOptionValue("simplex_gtlu_density_hint", true) ==
+              HighsStatus::kOk);
+    });
+    REQUIRE(count(off, "gtlu_hyper_stages") + count(off, "gtlu_dense_stages") >
+            0);
+    REQUIRE((count(on, "gtlu_hyper_stages") !=
+                 count(off, "gtlu_hyper_stages") ||
+             count(on, "gtlu_dense_stages") !=
+                 count(off, "gtlu_dense_stages")));
   }
   SECTION("simplex_gtlu_clock_weight") {
     const auto off = stats([](Highs& h) {
