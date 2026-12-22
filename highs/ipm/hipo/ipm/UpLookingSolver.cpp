@@ -1,5 +1,7 @@
 #include "UpLookingSolver.h"
 
+#include "util/HighsLuDump.h"
+
 #include "HighsExternalApi.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
 
@@ -154,6 +156,9 @@ Int UpLookingSolver::factorAS(const std::vector<double>& scaling) {
   Clock clock;
   kkt_.buildASvalues(scaling);
   info_.times[kMatrixValuesTime] += clock.stop();
+  highs_lu_dump::onHipo("AS", kkt_.n(), kkt_.ptrAS.data(),
+                        kkt_.rowsAS.data(), kkt_.valAS.data(), regul_.primal,
+                        regul_.dual);
 
   // construct permuted upper triangle
   std::vector<Int> ptrT(ptr_.size()), rowsT(rows_.size());
@@ -176,6 +181,9 @@ Int UpLookingSolver::factorNE(const std::vector<double>& scaling) {
   Clock clock;
   kkt_.buildNEvalues(scaling);
   info_.times[kMatrixValuesTime] += clock.stop();
+  highs_lu_dump::onHipo("NE", kkt_.n(), kkt_.ptrNE.data(),
+                        kkt_.rowsNE.data(), kkt_.valNE.data(), regul_.primal,
+                        regul_.dual);
 
   // construct permuted upper triangle
   std::vector<Int> ptrT(ptr_.size()), rowsT(rows_.size());

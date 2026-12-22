@@ -1,4 +1,5 @@
 #include "ipm/ipx/kkt_solver_basis.h"
+#include "util/HighsLuDump.h"
 #include <cassert>
 #include <cmath>
 #include "ipm/ipx/conjugate_residuals.h"
@@ -58,6 +59,12 @@ void KKTSolverBasis::_Factorize(Iterate* iterate, Info* info) {
         info->errflag = basis_.Factorize();
         if (info->errflag)
             return;
+    }
+    {
+        std::vector<Int> bidx(m);
+        for (Int p = 0; p < m; p++) bidx[p] = basis_[p];
+        highs_lu_dump::onIpxBasis(info->iter, &colscale_[0], n + m,
+                                  bidx.data(), m);
     }
     splitted_normal_matrix_.Prepare(basis_, &colscale_[0]);
 

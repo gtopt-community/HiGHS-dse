@@ -1,6 +1,7 @@
 // Copyright (c) 2018-2019 ERGO-Code. See license.txt for license.
 
 #include "ipm/ipx/kkt_solver_diag.h"
+#include "util/HighsLuDump.h"
 #include <cassert>
 #include <cmath>
 #include "ipm/ipx/conjugate_residuals.h"
@@ -51,6 +52,7 @@ void KKTSolverDiag::_Factorize(Iterate* pt, Info* info) {
         W_ = 1.0;
     }
 
+    highs_lu_dump::onIpxDiag(info ? info->iter : -1, &W_[0], n + m);
     // Residual scaling factors for termination test of CR method (see below).
     for (Int i = 0; i < m; i++)
         resscale_[i] = 1.0 / std::sqrt(W_[n+i]);

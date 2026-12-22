@@ -1,5 +1,7 @@
 #include "FactorHighsSolver.h"
 
+#include "util/HighsLuDump.h"
+
 #include <limits>
 #include <new>
 
@@ -110,6 +112,9 @@ Int FactorHighsSolver::factorAS(const std::vector<double>& scaling) {
   // set static regularisation, since it may have changed
   FH_.setRegularisation(regul_.primal, regul_.dual);
 
+  highs_lu_dump::onHipo("AS", kkt_.n(), kkt_.ptrAS.data(),
+                        kkt_.rowsAS.data(), kkt_.valAS.data(), regul_.primal,
+                        regul_.dual);
   Clock clock;
   if (FH_.factorise(kkt_.S, kkt_.n(), kkt_.nz(), kkt_.rowsAS.data(),
                     kkt_.ptrAS.data(), kkt_.valAS.data()))
@@ -130,6 +135,9 @@ Int FactorHighsSolver::factorNE(const std::vector<double>& scaling) {
   // set static regularisation, since it may have changed
   FH_.setRegularisation(regul_.primal, regul_.dual);
 
+  highs_lu_dump::onHipo("NE", kkt_.n(), kkt_.ptrNE.data(),
+                        kkt_.rowsNE.data(), kkt_.valNE.data(), regul_.primal,
+                        regul_.dual);
   Clock clock;
   if (FH_.factorise(kkt_.S, kkt_.n(), kkt_.nz(), kkt_.rowsNE.data(),
                     kkt_.ptrNE.data(), kkt_.valNE.data()))

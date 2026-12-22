@@ -1,4 +1,5 @@
 #include "ipm/ipx/model.h"
+#include "util/HighsLuDump.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -57,6 +58,8 @@ Int Model::Load(const Control& control, Int num_constr, Int num_var,
 
     A_.clear();
     AIt_ = Transpose(AI_);
+    highs_lu_dump::onIpxModel(AI_.rows(), AI_.cols(), AI_.colptr(),
+                              AI_.rowidx(), AI_.values());
     assert(AI_.begin(num_cols_ + num_rows_) == AIt_.begin(num_rows_));
     FindDenseColumns();
     norm_c_ = Infnorm(c_);
