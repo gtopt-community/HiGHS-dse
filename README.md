@@ -99,6 +99,12 @@ headers coincide).
 Maintenance: rebase these commits onto each upstream tag you adopt;
 watch `HighsInterface.cpp` / `Highs.cpp` / `HEkk*`.
 
+Slow tests (opt-in, label `slow`): `-DHIGHS_SLOW_TESTS=ON`, then
+`ctest -L slow --no-tests=error`.  They solve the LP relaxation of a
+1.4M-row unit-commitment week MIP of the Chilean system, fetched on
+demand and checked by SHA-256.  See
+[check/slow/README.md](check/slow/README.md).
+
 **License.** HiGHS is distributed under the MIT License
 ([LICENSE.txt](LICENSE.txt), copyright HiGHS).  The DSE carry-over
 patches of this fork are contributed under the same MIT License, by the

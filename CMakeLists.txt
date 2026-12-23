@@ -211,6 +211,12 @@ if (BUILD_EXTRA_UNIT_ONLY)
   message(STATUS "Build only extra unit tests: ON")
 endif()
 
+# Slow tier (gtopt fork): long regression tests on large real LPs/MIPs whose
+# data are fetched on demand from release assets (check/slow/README.md).
+# Opt-in: registered only with -DHIGHS_SLOW_TESTS=ON, label "slow".
+option(HIGHS_SLOW_TESTS "Register the slow tests (label slow, data fetched on demand)" OFF)
+message(STATUS "Slow tests: ${HIGHS_SLOW_TESTS}")
+
 CMAKE_DEPENDENT_OPTION(BUILD_EXTRA_PROBLEM_SET "Build extra instance tests" OFF "BUILD_TESTING" OFF)
 if (BUILD_EXTRA_PROBLEM_SET)
   message(STATUS "Build extra instance tests: ON")
