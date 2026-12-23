@@ -222,3 +222,30 @@ TEST_CASE("postsolve-cleanup-near-optimal-threshold", "[highs_ipx]") {
     }
   }
 }
+
+// gtopt fork: a feasible, bounded LP (synthetic, random) whose initial IPM
+// reaches its CR iteration cap with an iterate that looks divergent. That
+// is the normal switch to the basis preconditioner, not infeasibility.
+TEST_CASE("ipx-early-divergence-feasible", "[highs_ipx]") {
+  const std::string filename =
+      std::string(HIGHS_DIR) +
+      "/check/instances/ipx-early-divergence-feasible.mps";
+  const double optimal_objective = 8.5500886048e+04;
+  for (const std::string solver : {kIpxString, kSimplexString}) {
+    for (const bool with_presolve : {true, false}) {
+      Highs h;
+      h.setOptionValue("output_flag", dev_run);
+      h.setOptionValue("solver", solver);
+      h.setOptionValue("presolve",
+                       with_presolve ? kHighsOnString : kHighsOffString);
+      REQUIRE(h.readModel(filename) == HighsStatus::kOk);
+      REQUIRE(h.run() == HighsStatus::kOk);
+      CAPTURE(solver, with_presolve,
+              h.modelStatusToString(h.getModelStatus()));
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(std::fabs(h.getInfo().objective_function_value -
+                        optimal_objective) < 1e-5 * optimal_objective);
+      h.resetThreadScheduler(true);
+    }
+  }
+}
