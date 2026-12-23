@@ -776,8 +776,10 @@ TEST_CASE("issue-3756", "[highs_lp_solver]") {
 TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
   Highs h;
   h.setOptionValue("output_flag", dev_run);
-  // -1 (default) keeps simplex_strategy; otherwise a simplex strategy
-  REQUIRE(h.getOptions().ipm_cleanup_simplex_strategy == -1);
+  // 4 (primal, default), -1 keeps simplex_strategy; otherwise a simplex
+  // strategy
+  REQUIRE(h.getOptions().ipm_cleanup_simplex_strategy ==
+          kSimplexStrategyPrimal);
   REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy", -2) ==
           HighsStatus::kError);
   REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy",

@@ -660,7 +660,7 @@ struct HighsOptionsStruct {
         solver_select_strategy(0),
         solver_select_require_basis(false),
         simplex_strategy(0),
-        ipm_cleanup_simplex_strategy(-1),
+        ipm_cleanup_simplex_strategy(kSimplexStrategyPrimal),
         ipm_cleanup_near_optimal_max_primal_infeasibility(1e-3),
         hipo_crossover_shortcut_tolerance(1e-6),
         hipo_crossover_shortcut_cleanup_max_work(100),
@@ -1066,9 +1066,11 @@ class HighsOptions : public HighsOptionsStruct {
     record_int = new OptionRecordInt(
         "ipm_cleanup_simplex_strategy",
         "Simplex strategy of the clean-up after an imprecise IPM crossover "
-        "-1 => simplex_strategy; else as simplex_strategy (4 => Primal: the "
+        "-1 => simplex_strategy; else as simplex_strategy (4 => Primal, the "
+        "default: the "
         "crossover basis is usually primal feasible)",
-        advanced, &ipm_cleanup_simplex_strategy, -1, -1, kSimplexStrategyMax);
+        advanced, &ipm_cleanup_simplex_strategy, -1, kSimplexStrategyPrimal,
+        kSimplexStrategyMax);
     records.push_back(record_int);
 
     record_double = new OptionRecordDouble(
