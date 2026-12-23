@@ -69,6 +69,9 @@ private:
                            const double* rl, const double* ru,
                            const double* sl, const double* su, Step& lhs);
     void PrintOutput();
+    // gtopt fork: IPX_STATUS_primal_infeas or IPX_STATUS_dual_infeas if the
+    // current iterate diverges as for an infeasible model, else 0
+    Int DivergenceStatus() const;
 
     const Control& control_;
     KKTSolver* kkt_{nullptr};
