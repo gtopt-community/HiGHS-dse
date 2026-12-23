@@ -42,6 +42,26 @@ void IPM::StartingPoint(KKTSolver* kkt, Iterate* iterate, Info* info) {
     }
 }
 
+Int IPM::DivergenceStatus() const {
+    const Model& model = iterate_->model();
+    const bool dualized = model.dualized();
+    const double pobjective = iterate_->pobjective_after_postproc();
+    const double dobjective = iterate_->dobjective_after_postproc();
+    if (iterate_->presidual() > iterate_->feasibility_tol() * (1.0 + model.norm_bounds()) &&
+        dobjective > std::max(10.0 * std::abs(pobjective), 1.0)) {
+        // Dual objective tends to positive infinity. Looks like the
+        // model is dual unbounded, i.e. primal infeasible.
+        return dualized ? IPX_STATUS_dual_infeas : IPX_STATUS_primal_infeas;
+    }
+    if (iterate_->dresidual() > iterate_->feasibility_tol() * (1.0 + model.norm_c()) &&
+        pobjective < -std::max(10.0 * std::abs(dobjective), 1.0)) {
+        // Primal objective tends to negative infinity. Looks like the
+        // model is primal unbounded, i.e. dual infeasible.
+        return dualized ? IPX_STATUS_primal_infeas : IPX_STATUS_dual_infeas;
+    }
+    return 0;
+}
+
 void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
     const Model& model = iterate->model();
     const Int m = model.rows();
@@ -62,25 +82,9 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
             iterate_->complementarity() > kDivergeTol * best_complementarity_)) {
             // No progress in reducing the complementarity gap.
             // Check if model seems to be primal or dual infeasible.
-            bool dualized = iterate_->model().dualized();
-            double pobjective = iterate_->pobjective_after_postproc();
-            double dobjective = iterate_->dobjective_after_postproc();
-            if (iterate_->presidual() > iterate_->feasibility_tol() * (1.0 + model.norm_bounds()) &&
-		dobjective > std::max(10.0 * std::abs(pobjective), 1.0)) {
-                // Dual objective tends to positive infinity. Looks like the
-                // model is dual unbounded, i.e. primal infeasible.
-                info->status_ipm = dualized ?
-                    IPX_STATUS_dual_infeas : IPX_STATUS_primal_infeas;
-            } else if (iterate_->dresidual() > iterate_->feasibility_tol() * (1.0 + model.norm_c()) &&
-		       pobjective < -std::max(10.0 * std::abs(dobjective), 1.0)) {
-                // Primal objective tends to negative infinity. Looks like the
-                // model is primal unbounded, i.e. dual infeasible.
-                info->status_ipm = dualized ?
-                    IPX_STATUS_primal_infeas : IPX_STATUS_dual_infeas;
-            }
-            else {
-                info->status_ipm = IPX_STATUS_no_progress;
-            }
+            const Int infeas_status = DivergenceStatus();
+            info->status_ipm =
+                infeas_status ? infeas_status : IPX_STATUS_no_progress;
             break;
         }
         if (info->iter >= maxiter_) {
@@ -112,7 +116,21 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
             info->errflag = 0;
             info->status_ipm = IPX_STATUS_time_limit;
         } else {
-            info->status_ipm = IPX_STATUS_failed;
+            // gtopt fork: the iterate of an infeasible model diverges, and
+            // the step after the last one can fail numerically (overflow)
+            // before the no-progress test above is reached. If the last
+            // iterate already shows the divergence of an infeasible model,
+            // report it instead of a failure.
+            const Int infeas_status = DivergenceStatus();
+            if (infeas_status) {
+                control_.hLog(
+                    " IPM failed numerically on a diverging iterate: "
+                    "the model looks infeasible\n");
+                info->errflag = 0;
+                info->status_ipm = infeas_status;
+            } else {
+                info->status_ipm = IPX_STATUS_failed;
+            }
         }
     }
 
