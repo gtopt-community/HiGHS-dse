@@ -816,12 +816,20 @@ void HEkkDual::solvePhase1() {
         // phase 1 objective so go to phase 2
         solve_phase = kSolvePhase2;
       }
+    } else if (dualInfeasCount == 0 &&
+               ekk_instance_.info_.dual_objective_value == 0) {
+      // No dual infeasibilities with respect to phase 2 bounds, so go to phase
+      // 2, as when phase 1 is optimal
+      solve_phase = kSolvePhase2;
     } else {
-      // Report strange issues
-      solve_phase = kSolvePhaseError;
+      // All variables are boxed in phase 1, so it can't be unbounded: the
+      // entries of the pivotal row are too small for the ratio test. The basis
+      // is probably ill-conditioned, so handle it as when the only basis change
+      // is taboo
       highsLogDev(ekk_instance_.options_->log_options, HighsLogType::kInfo,
                   "dual-phase-1-not-solved\n");
-      model_status = HighsModelStatus::kSolveError;
+      solve_phase = kSolvePhaseTabooBasis;
+      return;
     }
   }
 

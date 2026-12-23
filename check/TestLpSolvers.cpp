@@ -1240,3 +1240,46 @@ TEST_CASE("dual-simplex-stall-pami", "[highs_lp_solver]") {
   REQUIRE(highs.run() == HighsStatus::kOk);
   REQUIRE(highs.getModelStatus() == HighsModelStatus::kInfeasible);
 }
+
+TEST_CASE("dual-simplex-phase-1-unbounded", "[highs_lp_solver]") {
+  // The only entry of the pivotal row in dual phase 1 is too small for the
+  // ratio test, so phase 1 seems unbounded. The result used to be an error
+  for (const double value : {1e-9, 9e-10, 5e-10, 2e-10}) {
+    for (const HighsInt strategy :
+         {kSimplexStrategyDualPlain, kSimplexStrategyDualTasks,
+          kSimplexStrategyDualMulti}) {
+      for (const bool use_primal : {true, false}) {
+        HighsLp lp;
+        lp.num_col_ = 1;
+        lp.num_row_ = 1;
+        lp.col_cost_ = {1};
+        lp.col_lower_ = {-kHighsInf};
+        lp.col_upper_ = {kHighsInf};
+        lp.row_lower_ = {-1};
+        lp.row_upper_ = {1};
+        lp.a_matrix_.format_ = MatrixFormat::kColwise;
+        lp.a_matrix_.start_ = {0, 1};
+        lp.a_matrix_.index_ = {0};
+        lp.a_matrix_.value_ = {value};
+        Highs h;
+        h.setOptionValue("output_flag", dev_run);
+        h.setOptionValue("presolve", kHighsOffString);
+        h.setOptionValue("small_matrix_value", 1e-12);
+        h.setOptionValue("simplex_scale_strategy", 0);
+        h.setOptionValue("simplex_strategy", strategy);
+        h.setOptionValue("dual_simplex_stall_use_primal", use_primal);
+        REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+        REQUIRE(h.run() != HighsStatus::kError);
+        const HighsModelStatus status = h.getModelStatus();
+        if (use_primal) {
+          // The optimal value is -1 / value, that is unbounded with entries
+          // below the pivot tolerance
+          REQUIRE((status == HighsModelStatus::kOptimal ||
+                   status == HighsModelStatus::kUnbounded));
+        } else {
+          REQUIRE(status == HighsModelStatus::kUnknown);
+        }
+      }
+    }
+  }
+}
