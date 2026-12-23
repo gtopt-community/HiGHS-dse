@@ -55,6 +55,9 @@ struct HighsLuConfig {
   bool scaling_max = true;
   bool refine = true;
   HighsInt max_updates = 100;
+  // simplex_update_limit: HiGHS enforces it, and a Forrest-Tomlin file
+  // follows it instead of ending earlier
+  HighsInt simplex_update_limit = 5000;
   double reinvert_tick_scale = 8.0;
   bool reuse_pivots = false;
   HighsInt density_mode = 0;

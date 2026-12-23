@@ -180,6 +180,7 @@ bool resolveHighsLuConfig(const HighsOptions& options,
   }
 
   config.max_updates = options.gtlu_max_updates;
+  config.simplex_update_limit = options.simplex_update_limit;
   if (envValue("HIGHS_GTLU_MAX_UPDATES", env_str)) {
     char* end = nullptr;
     const long parsed = std::strtol(env_str.c_str(), &end, 10);

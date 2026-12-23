@@ -218,6 +218,17 @@ struct HighsGtluBasisBackend::Impl {
                    (int)diag_.num_refused_solves);
   }
 
+  // Updates before BasisLu asks for an INVERT.  Forrest-Tomlin: HiGHS's
+  // own simplex_update_limit, so that both backends end a file on the
+  // same count; BasisLu checks each update's pivot against the FTRAN
+  // determinant and ends earlier on instability or fill.  Product form:
+  // gtlu_max_updates.
+  HighsInt updateLimit(const bool ft) const {
+    return std::max(HighsInt{1}, ft ? std::max(config_.simplex_update_limit,
+                                               config_.max_updates)
+                                    : config_.max_updates);
+  }
+
   explicit Impl(const HighsLuConfig& config, const HighsLogOptions* log_options)
       : config_(config) {
     basis_opts_.replace_singular = false;
@@ -226,13 +237,7 @@ struct HighsGtluBasisBackend::Impl {
     basis_opts_.update =
         ft ? gtlu::UpdateMethod::forrest_tomlin
            : gtlu::UpdateMethod::product_form;
-    // HiGHS's own simplex_update_limit (default 5000) also bounds the
-    // refactor cadence; BasisLu checks every FT update's pivot against
-    // the FTRAN determinant, so it can go much longer between refactors
-    // than a product-form file.
-    basis_opts_.update_limit =
-        ft ? std::max(2000, config_.max_updates)
-           : std::max(1, config_.max_updates);
+    basis_opts_.update_limit = updateLimit(ft);
     basis_opts_.update_fill_limit = ft ? 5.0 : 1.0;
     basis_opts_.drop_tolerance = kHighsTiny;
     setLogOptions(log_options);
@@ -1144,9 +1149,7 @@ void HighsGtluBasisBackend::setup(
   impl_->basis_opts_.update =
       ft ? gtlu::UpdateMethod::forrest_tomlin
          : gtlu::UpdateMethod::product_form;
-  impl_->basis_opts_.update_limit =
-      ft ? std::max(2000, impl_->config_.max_updates)
-         : std::max(1, impl_->config_.max_updates);
+  impl_->basis_opts_.update_limit = impl_->updateLimit(ft);
   impl_->basis_opts_.update_fill_limit = ft ? 5.0 : 1.0;
   impl_->setLogOptions(log_options);
   impl_->basis_lu_ = gtlu::BasisLu(impl_->basis_opts_);

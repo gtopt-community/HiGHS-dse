@@ -74,10 +74,9 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
     - `"ft"` (default for `gtlu_basis`, `"auto"`): Forrest–Tomlin update
       using the spike saved by `ftran`; `BasisLu` checks every update's
       new pivot against the FTRAN pivot (`|d − alpha_p d_old| / |d| <=
-      1e-8`) and refuses unstable ones. Refactor requested after
-      `max(2000, gtlu_max_updates)` updates or when the R file exceeds
-      `5 * nnz(L+U)` (HiGHS's own `simplex_update_limit`, default 5000,
-      also applies).
+      1e-8`) and refuses unstable ones. Refactor requested after HiGHS's own
+      `simplex_update_limit` (default 5000; `gtlu_max_updates` if larger)
+      updates or when the R file exceeds `5 * nnz(L+U)`.
     - `"pf"`: `BasisLu`'s product-form baseline.
     - `"refactor"`: full refactorization on every basis change.
   - Rank-deficient bases: `BasisLu` reports `deficient_slots()` /
@@ -131,7 +130,7 @@ cmake --build build-test -j8 --target unit_tests capi_unit_tests highs_extras
 | `crossover_lu_backend` | `"choose"` | `"choose"` (follow `simplex_lu_backend`), `"highs"`, `"gtlu"` or `"gtlu_basis"` |
 | `gtlu_ordering` | `"btf_md"` | `"natural"`, `"btf"`, `"btf_md"`, `"btf_amd"` (`gtlu` only; `gtlu_basis` uses Markowitz + BTF) |
 | `gtlu_threshold_u` | `0.1` | Threshold partial pivoting $u \in (0, 1]$ |
-| `gtlu_max_updates` | `100` | Max product-form updates before refactorization (for `gtlu_basis` FT, `max(2000, gtlu_max_updates)`) |
+| `gtlu_max_updates` | `100` | Max product-form updates before refactorization (for `gtlu_basis` FT, `max(simplex_update_limit, gtlu_max_updates)`) |
 | `gtlu_update_mode` | `"auto"` | `"auto"` (`"ft"` for `gtlu_basis`, `"pf"` for `gtlu`), `"ft"` (Forrest–Tomlin, `gtlu_basis` only), `"pf"` (product form) or `"refactor"` |
 | `gtlu_reinvert_tick_scale` | `8.0` | `gtlu_basis`: multiplies the factorization work before HEkk's synthetic clock compares it with the solve work since the last INVERT (8 measured fastest, see below; 4 = the earlier default; 1 = raw gtlu work units, about 2x more INVERTs) |
 | `gtlu_reuse_pivots` | `false` | `gtlu_basis`: refactorize with the previous pivot sequence (`BasisLu::refactor`: triangular phase of a fresh factor, then the old pivot order on the kernel only, with a threshold check per pivot) instead of a fresh Markowitz + BTF factor; measured slower on the real LPs (see below) |
