@@ -1,4 +1,4 @@
-## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.5)
+## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.6)
 
 This branch carries experimental patches on top of upstream HiGHS 1.16.1
 (base `ae2dc9ee9`) so that dual steepest edge (DSE) weights - recomputed
@@ -75,6 +75,18 @@ reproducible), the LP is solved again without the shortcut. The log says
 whether the shortcut was used, why not, and how the clean-up ended. On an LP
 with about 1M rows it took the solve from 3600 s without a solution to
 610 s.
+
+Clean-up after an imprecise IPM crossover: since dse.6 the default of
+`ipm_cleanup_simplex_strategy` is **4** (primal simplex); -1 uses
+`simplex_strategy`, as before, and -2 chooses dual simplex without cost
+perturbation when the crossover basis is dual feasible but not primal
+feasible, else primal. On an LP with about 1M rows the primal clean-up took
+the solve from 2420 s to 594 s (`adaptive` engine, 4 threads).
+
+Options `ipm_crossover_start_max_optimal_iterations` (default -1, off) and
+`ipm_crossover_start_max_residual_factor` (default 10) limit the IPX
+iterations made before crossover at an iterate that is already feasible and
+optimal.
 
 Exact initial dual steepest edge weights cost one BTRAN per row, which can
 take longer than the solve itself after a MIP adds cuts to an LP with about
