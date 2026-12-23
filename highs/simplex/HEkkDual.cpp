@@ -1502,6 +1502,10 @@ void HEkkDual::chooseRow() {
            return_status == HighsDebugStatus::kOk);
   }
   std::vector<double>& edge_weight = ekk_instance_.dual_edge_weight_;
+  // Nearly all rows can be rejected, for example if all weights are one after
+  // starting from an advanced basis, so check for bailout regularly
+  const HighsInt kBailoutCheckFrequency = 100;
+  HighsInt num_rejected = 0;
   for (;;) {
     // Choose the index of a good row to leave the basis
     dualRHS.chooseNormal(&row_out);
@@ -1552,6 +1556,14 @@ void HEkkDual::chooseRow() {
       // candidate. Of course, it's possible that the same
       // candidate is chosen, but the weight will be correct (so
       // no infinite loop).
+      if (++num_rejected % kBailoutCheckFrequency == 0 &&
+          ekk_instance_.bailoutWithinIteration()) {
+        // There is no basis change, so the rest of the iteration is skipped
+        ekk_instance_.unapplyTabooRowOut(dualRHS.work_infeasibility);
+        row_out = kNoRowChosen;
+        rebuild_reason = kRebuildReasonPossiblyOptimal;
+        return;
+      }
     } else {
       // If not using DSE then accept the row by breaking out of
       // the loop

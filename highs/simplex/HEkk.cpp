@@ -3815,7 +3815,8 @@ bool HEkk::bailout() {
     assert(model_status_ == HighsModelStatus::kTimeLimit ||
            model_status_ == HighsModelStatus::kIterationLimit ||
            model_status_ == HighsModelStatus::kObjectiveBound ||
-           model_status_ == HighsModelStatus::kObjectiveTarget);
+           model_status_ == HighsModelStatus::kObjectiveTarget ||
+           model_status_ == HighsModelStatus::kInterrupt);
   } else if (options_->time_limit < kHighsInf &&
              timer_->read() > options_->time_limit) {
     solve_bailout_ = true;
@@ -3846,6 +3847,29 @@ bool HEkk::bailout() {
         model_status_ = HighsModelStatus::kInterrupt;
       }
       info_.last_callback_iteration_count = iteration_count_;
+    }
+  }
+  return solve_bailout_;
+}
+
+bool HEkk::bailoutWithinIteration() {
+  // For loops that can make an iteration long. Only the time limit and the user
+  // interrupt can change within an iteration
+  if (solve_bailout_) return true;
+  if (options_->time_limit < kHighsInf &&
+      timer_->read() > options_->time_limit) {
+    solve_bailout_ = true;
+    model_status_ = HighsModelStatus::kTimeLimit;
+  } else if (callback_->user_callback &&
+             callback_->active[kCallbackSimplexInterrupt]) {
+    callback_->clearHighsCallbackOutput();
+    callback_->data_out.simplex_iteration_count = iteration_count_;
+    if (callback_->callbackAction(kCallbackSimplexInterrupt,
+                                  "Simplex interrupt")) {
+      highsLogDev(options_->log_options, HighsLogType::kInfo,
+                  "User interrupt\n");
+      solve_bailout_ = true;
+      model_status_ = HighsModelStatus::kInterrupt;
     }
   }
   return solve_bailout_;

@@ -1283,3 +1283,67 @@ TEST_CASE("dual-simplex-phase-1-unbounded", "[highs_lp_solver]") {
     }
   }
 }
+
+TEST_CASE("dual-simplex-reject-rows-bailout", "[highs_lp_solver]") {
+  // min sum x_k  s.t.  x_0 >= -1, x_k - x_{k-1} >= -1, x >= 0. In the basis of
+  // structurals all rows are infeasible, and the exact weight of row k is k +
+  // 1, so with unit weights nearly all rows are rejected in the first
+  // iteration. This must notice the time limit and the user interrupt
+  const HighsInt num_row = 2000;
+  HighsLp lp;
+  lp.num_col_ = num_row;
+  lp.num_row_ = num_row;
+  lp.col_cost_.assign(num_row, 1);
+  lp.col_lower_.assign(num_row, 0);
+  lp.col_upper_.assign(num_row, kHighsInf);
+  lp.row_lower_.assign(num_row, -1);
+  lp.row_upper_.assign(num_row, kHighsInf);
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0};
+  for (HighsInt k = 0; k < num_row; k++) {
+    if (k > 0) {
+      lp.a_matrix_.index_.push_back(k - 1);
+      lp.a_matrix_.value_.push_back(-1);
+    }
+    lp.a_matrix_.index_.push_back(k);
+    lp.a_matrix_.value_.push_back(1);
+    lp.a_matrix_.start_.push_back(HighsInt(lp.a_matrix_.index_.size()));
+  }
+  HighsBasis basis;
+  basis.valid = true;
+  basis.col_status.assign(num_row, HighsBasisStatus::kBasic);
+  basis.row_status.assign(num_row, HighsBasisStatus::kLower);
+  struct Interrupt {
+    HighsInt at;
+    HighsInt calls;
+  };
+  auto callback = [](int callback_type, const std::string&,
+                     const HighsCallbackOutput*, HighsCallbackInput* data_in,
+                     void* user_callback_data) {
+    if (callback_type != kCallbackSimplexInterrupt) return;
+    Interrupt& interrupt = *static_cast<Interrupt*>(user_callback_data);
+    if (++interrupt.calls >= interrupt.at) data_in->user_interrupt = true;
+  };
+  for (const HighsInt at : {HighsInt{1}, HighsInt{5}, kHighsIInf}) {
+    Interrupt interrupt{at, 0};
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    h.setOptionValue("presolve", kHighsOffString);
+    h.setOptionValue("solver", kSimplexString);
+    // One weight reaches the limit, so all are one
+    h.setOptionValue("dual_steepest_edge_initial_weights_max_work", 0.0);
+    REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+    REQUIRE(h.setBasis(basis) == HighsStatus::kOk);
+    h.setCallback(callback, &interrupt);
+    REQUIRE(h.startCallback(kCallbackSimplexInterrupt) == HighsStatus::kOk);
+    h.run();
+    if (at < kHighsIInf) {
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kInterrupt);
+      REQUIRE(h.getInfo().simplex_iteration_count == 0);
+      REQUIRE(interrupt.calls == at);
+    } else {
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(std::fabs(h.getInfo().objective_function_value) < 1e-6);
+    }
+  }
+}
