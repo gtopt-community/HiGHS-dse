@@ -928,6 +928,63 @@ TEST_CASE("ipm-cleanup-options-reach-cleanup", "[highs_lp_solver]") {
 #endif
 }
 
+TEST_CASE("ipm-cleanup-strategy-needs-basis", "[highs_lp_solver]") {
+  // IPX finds that this LP is unbounded or infeasible, so it does not run
+  // crossover, and simplex finds which one without a crossover basis: it must
+  // use simplex_strategy, rather than ipm_cleanup_simplex_strategy
+  // min -x0 - x1 s.t. x0 - x1 <= 1, x0 - 2 x1 <= 4, x >= 0
+  HighsLp lp;
+  lp.num_col_ = 2;
+  lp.num_row_ = 2;
+  lp.col_cost_ = {-1, -1};
+  lp.col_lower_ = {0, 0};
+  lp.col_upper_ = {kHighsInf, kHighsInf};
+  lp.row_lower_ = {-kHighsInf, -kHighsInf};
+  lp.row_upper_ = {1, 4};
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0, 2, 4};
+  lp.a_matrix_.index_ = {0, 1, 0, 1};
+  lp.a_matrix_.value_ = {1, 1, -1, -2};
+  for (const HighsInt cleanup_strategy :
+       {kIpmCleanupSimplexStrategyAuto, HighsInt{-1},
+        HighsInt{kSimplexStrategyPrimal}}) {
+    CAPTURE(cleanup_strategy);
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("solver", kIpxString);
+    highs.setOptionValue("presolve", kHighsOffString);
+    REQUIRE(highs.setOptionValue("simplex_strategy",
+                                 HighsInt{kSimplexStrategyDual}) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("ipm_cleanup_simplex_strategy",
+                                 cleanup_strategy) == HighsStatus::kOk);
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    bool cleanup = false;
+    HighsInt seen_strategy = -2;
+    highs.setCallback([&](int callback_type, const std::string& message,
+                          const HighsCallbackOutput*, HighsCallbackInput*,
+                          void*) {
+      if (callback_type != kCallbackLogging) return;
+      if (message.find("without a basis (no crossover basis)") !=
+          std::string::npos) {
+        cleanup = true;
+        return;
+      }
+      if (cleanup &&
+          message.find("Clean-up strategy auto") == std::string::npos &&
+          seen_strategy == -2)
+        seen_strategy = highs.getOptions().simplex_strategy;
+    });
+    highs.startCallback(kCallbackLogging);
+    highs.run();
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kUnbounded);
+    REQUIRE(cleanup);
+    REQUIRE(seen_strategy == kSimplexStrategyDual);
+    REQUIRE(highs.getOptions().simplex_strategy == kSimplexStrategyDual);
+  }
+}
+
 TEST_CASE("ipm-cleanup-auto-strategy", "[highs_lp_solver]") {
   // min x0 + 2 x1 s.t. 1 <= x0 + x1 <= 5, 0 <= x <= 10: one basis per
   // branch of the auto clean-up strategy

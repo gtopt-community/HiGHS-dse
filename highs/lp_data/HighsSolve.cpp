@@ -318,12 +318,14 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
                            : "without a basis (no crossover basis)");
           // The crossover basis is usually primal feasible with few dual
           // infeasibilities: dual simplex perturbs the costs and can face
-          // a dual phase 1 from it, primal simplex continues from it
+          // a dual phase 1 from it, primal simplex continues from it. Without
+          // that basis there is no reason to change simplex_strategy
+          const bool crossover_basis = solver_object.basis_.valid;
           const HighsInt simplex_strategy = options.simplex_strategy;
           const double cost_perturbation_multiplier =
               options.dual_simplex_cost_perturbation_multiplier;
-          if (options.ipm_cleanup_simplex_strategy ==
-              kIpmCleanupSimplexStrategyAuto) {
+          if (crossover_basis && options.ipm_cleanup_simplex_strategy ==
+                                     kIpmCleanupSimplexStrategyAuto) {
             // Dual simplex without cost perturbation from a dual feasible
             // basis that is not primal feasible (perturbing its costs can
             // create many dual infeasibilities and a dual phase 1);
@@ -336,7 +338,8 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
               options.dual_simplex_cost_perturbation_multiplier = 0;
             if (cleanup_strategy >= 0)
               options.simplex_strategy = cleanup_strategy;
-          } else if (options.ipm_cleanup_simplex_strategy >= 0) {
+          } else if (crossover_basis &&
+                     options.ipm_cleanup_simplex_strategy >= 0) {
             options.simplex_strategy = options.ipm_cleanup_simplex_strategy;
           }
           // Only the clean-up uses its own near-optimal threshold: later

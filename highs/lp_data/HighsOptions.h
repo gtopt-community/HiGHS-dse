@@ -1078,7 +1078,7 @@ class HighsOptions : public HighsOptionsStruct {
         "feasible crossover basis that is not primal feasible, else primal "
         "simplex; -1 => simplex_strategy; else as simplex_strategy (4 => "
         "Primal, the default: the crossover basis is usually primal "
-        "feasible)",
+        "feasible). Without a crossover basis, simplex_strategy is used",
         advanced, &ipm_cleanup_simplex_strategy, kIpmCleanupSimplexStrategyAuto,
         kSimplexStrategyPrimal, kSimplexStrategyMax);
     records.push_back(record_int);

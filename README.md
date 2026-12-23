@@ -80,7 +80,8 @@ Clean-up after an imprecise IPM crossover: since dse.6 the default of
 `ipm_cleanup_simplex_strategy` is **4** (primal simplex); -1 uses
 `simplex_strategy`, as before, and -2 chooses dual simplex without cost
 perturbation when the crossover basis is dual feasible but not primal
-feasible, else primal. On an LP with about 1M rows the primal clean-up took
+feasible, else primal. Without a crossover basis, `simplex_strategy` is used.
+On an LP with about 1M rows the primal clean-up took
 the solve from 2420 s to 594 s (`adaptive` engine, 4 threads).
 
 Options `ipm_crossover_start_max_optimal_iterations` (default -1, off) and
