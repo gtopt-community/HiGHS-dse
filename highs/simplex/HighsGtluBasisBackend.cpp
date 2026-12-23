@@ -747,6 +747,10 @@ struct HighsGtluBasisBackend::Impl {
     // BasisLu lists exactly the entries above its drop tolerance
     // (kHighsTiny): HVector::tight() would find nothing to drop
     if (rhs.count < 0) rhs.tight();
+    // PRICE walks the rows of a BTRAN result in the order of its list: a
+    // dense one is listed in row order, as HFactor leaves it, since in
+    // gtlu's elimination order each row is a cache miss
+    if (transpose) rhs.reIndex();
     rhs.pack();
     if (verify_) {
       const std::vector<double> b = verify_rhs_;
