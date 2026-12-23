@@ -14,12 +14,27 @@
 #include <cassert>
 
 #include "HighsExternalApi.h"
+#include "ipm/InfeasibilityProof.h"
 #include "lp_data/HighsOptions.h"
 #include "lp_data/HighsSolution.h"
 #include "simplex/HighsLuBackend.h"
 #include "util/stringutil.h"
 
 using std::min;
+
+static bool ipxInfeasibilityProven(const HighsOptions& options,
+                                   const HighsLp& lp,
+                                   const bool primal_infeasible,
+                                   const HighsSolution& solution) {
+  if (primal_infeasible)
+    return InfeasibilityProof::primal(lp, options.primal_feasibility_tolerance)
+        .check(solution.row_dual, solution.col_value)
+        .proven;
+  return InfeasibilityProof::dual(lp, nullptr,
+                                  options.dual_feasibility_tolerance)
+      .check(solution.col_value, solution.row_dual)
+      .proven;
+}
 
 HighsStatus solveLpIpx(HighsLpSolverObject& solver_object) {
   return solveLpIpx(solver_object.options_, solver_object.timer_,
@@ -347,11 +362,25 @@ HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
       ipx_info.status_ipm == IPX_STATUS_dual_infeas) {
     // IPM identified primal or dual infeasibility: crossover will not
     // have run, so get the non-vertex solution and return
-    if (ipx_info.status_ipm == IPX_STATUS_primal_infeas) {
-      model_status = HighsModelStatus::kInfeasible;
-    } else if (ipx_info.status_ipm == IPX_STATUS_dual_infeas) {
-      model_status = HighsModelStatus::kUnboundedOrInfeasible;
+    // IPX only compares the primal and dual objectives. They look the same for
+    // a feasible LP whose solution is much larger than the iterate, so claim
+    // infeasibility only if the iterate gives a proof. Otherwise simplex
+    // decides, if it may clean up
+    getHighsNonVertexSolution(options, lp, num_col, num_row, rhs,
+                              constraint_type, lps, HighsModelStatus::kUnknown,
+                              highs_solution);
+    const bool primal_infeasible =
+        ipx_info.status_ipm == IPX_STATUS_primal_infeas;
+    if (!ipxInfeasibilityProven(options, lp, primal_infeasible,
+                                highs_solution)) {
+      highsLogUser(options.log_options, HighsLogType::kWarning,
+                   "Ipx: the LP looks %s infeasible, but there is no proof\n",
+                   primal_infeasible ? "primal" : "dual");
+      model_status = HighsModelStatus::kUnknown;
+      return HighsStatus::kWarning;
     }
+    model_status = primal_infeasible ? HighsModelStatus::kInfeasible
+                                     : HighsModelStatus::kUnboundedOrInfeasible;
     getHighsNonVertexSolution(options, lp, num_col, num_row, rhs,
                               constraint_type, lps, model_status,
                               highs_solution);

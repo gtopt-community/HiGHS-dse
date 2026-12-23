@@ -303,3 +303,68 @@ TEST_CASE("ipx-early-divergence-feasible", "[highs_ipx]") {
     }
   }
 }
+
+// IPX claims infeasibility from the ratio of the objectives, that looks the
+// same for a feasible LP whose solution is much larger than the iterate. Only a
+// proof counts
+TEST_CASE("test-ipx-large-solution-not-infeasible", "[highs_ipx]") {
+  HighsLp lp;
+  lp.num_col_ = 4;
+  lp.num_row_ = 3;
+  lp.col_cost_ = {4, 9, 2, 5};
+  lp.col_lower_ = {0, 0, 0, 0};
+  lp.col_upper_ = {kHighsInf, kHighsInf, 7, kHighsInf};
+  lp.row_lower_ = {5, 3, 6};
+  lp.row_upper_ = {kHighsInf, kHighsInf, kHighsInf};
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0, 3, 6, 9};
+  lp.a_matrix_.index_ = {0, 1, 2, 0, 1, 3, 0, 2, 3};
+  lp.a_matrix_.value_ = {-7, 0.3, -5, -8, 0.05, 0.1, 0.02, 0.03, -9};
+  for (const std::string presolve : {kHighsOnString, kHighsOffString}) {
+    for (const std::string crossover : {kHighsOnString, kHighsOffString}) {
+      Highs h;
+      h.setOptionValue("output_flag", dev_run);
+      h.setOptionValue("solver", kIpxString);
+      h.setOptionValue("presolve", presolve);
+      h.setOptionValue("run_crossover", crossover);
+      REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+      REQUIRE(h.run() != HighsStatus::kError);
+      if (crossover == kHighsOnString) {
+        REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+        REQUIRE(std::fabs(h.getInfo().objective_function_value - 418592) < 1);
+      } else {
+        REQUIRE(h.getModelStatus() != HighsModelStatus::kInfeasible);
+      }
+    }
+  }
+}
+
+TEST_CASE("test-ipx-infeasible-with-proof", "[highs_ipx]") {
+  // x + y >= 10 with x and y at most 3: proven, so also without crossover
+  for (const std::string crossover : {kHighsOnString, kHighsOffString}) {
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    h.setOptionValue("solver", kIpxString);
+    h.setOptionValue("presolve", kHighsOffString);
+    h.setOptionValue("run_crossover", crossover);
+    h.addVar(0, 3);
+    h.addVar(0, 3);
+    h.changeColCost(0, 1);
+    const HighsInt index[] = {0, 1};
+    const double value[] = {1, 1};
+    h.addRow(10, kHighsInf, 2, index, value);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+  }
+  // Simplex decides if there is no proof
+  for (const std::string model : {"klein1", "galenet", "woodinfe", "bgetam"}) {
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    h.setOptionValue("solver", kIpxString);
+    h.setOptionValue("presolve", kHighsOffString);
+    REQUIRE(h.readModel(std::string(HIGHS_DIR) + "/check/instances/" + model +
+                        ".mps") != HighsStatus::kError);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+  }
+}
