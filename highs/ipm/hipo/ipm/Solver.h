@@ -17,6 +17,7 @@
 #include "Parameters.h"
 #include "Recovery.h"
 #include "Status.h"
+#include "ipm/InfeasibilityProof.h"
 #include "ipm/hipo/auxiliary/Auxiliary.h"
 #include "ipm/hipo/auxiliary/IntConfig.h"
 #include "ipm/hipo/auxiliary/Logger.h"
@@ -69,11 +70,11 @@ class Solver {
   // hipo status.
   Status status_phase2 = kStatusNotSet;
 
-  // Point of the last iteration in which infeasibility was suspected, in the
-  // original space, used to compute candidate certificates of infeasibility.
-  // Invalidated when the iterate is reset.
-  HighsSolution prev_point_;
-  bool prev_point_valid_ = false;
+  // Looks for proofs of infeasibility in the iterations in which it is
+  // suspected
+  InfeasibilityMonitor infeas_monitor_;
+  // The ipm stopped because the problem looks infeasible, without a proof
+  bool unproven_infeasible_ = false;
 
   // used by refine, kept to avoid allocating them at each linear system
   NewtonDir correction_{0, 0};
@@ -398,59 +399,39 @@ class Solver {
   void resetAfterNan(Int iter);
 
   // ===================================================================================
-  // Check for reasons to stop other than optimality: a verified certificate of
+  // Check for reasons to stop other than optimality: a proof of
   // primal or dual infeasibility (see handleInfeasible), or the stop chosen by
   // recovery_ (see applyAction), using the report stored by runDiagnostics.
   // Return true if the ipm should terminate.
   // ===================================================================================
   shouldTerminate checkInfeasibilityOrStagnation();
 
-  // ===================================================================================
-  // Check if point, or the displacement between point and prev_point_ (in the
-  // original space), is a certificate of dual infeasibility (primal ray) or of
-  // primal infeasibility (dual ray, i.e. Farkas certificate).
-  // An approximate certificate proves that any dual (resp primal) feasible
-  // point has norm at least R, as computed by primalRayRadius (resp
-  // dualRayRadius). The certificate is accepted if R is larger than the norm of
-  // the problem data (costs, resp bounds) times kCertificateMinRadius.
-  // Alternatively, the certificate is accepted if it proves that there is no
-  // dual (resp primal) feasible point in the box in which each entry is at most
-  // kCertificateBox times the size of that of the current point (primalRayBox,
-  // dualRayBox). This does not depend on the largest bound of the problem.
-  // ===================================================================================
-  struct Certificate {
-    bool large_radius = false;
-    bool empty_box = false;
-    double radius = 0.0;
-    Certificate() = default;
-    Certificate(bool r, bool b, double v)
-        : large_radius(r), empty_box(b), radius(v) {}
-    bool valid() const { return large_radius || empty_box; }
-  };
-  Certificate checkPrimalRay(const HighsSolution& point) const;
-  Certificate checkDualRay(const HighsSolution& point) const;
-  bool primalRayBox(const std::vector<double>& ray,
-                    const HighsSolution& point) const;
-  bool dualRayBox(const std::vector<double>& ray,
-                  const HighsSolution& point) const;
-  void printCertificate(const Certificate& certificate, const char* name) const;
-
   // True if the dual objective is above the primal one, the gap is open and the
   // primal or dual infeasibility did not halve in the last kStuckWindow
   // iterations: the usual path of a slightly infeasible problem, long before
   // the ipm diverges or stagnates. To be called once per iteration.
   bool stuckInfeasible();
-  double primalRayRadius(const std::vector<double>& ray) const;
-  double dualRayRadius(const std::vector<double>& ray) const;
 
   // ===================================================================================
-  // If report has divergence or stagnation issues, look for a certificate of
-  // primal or dual infeasibility and, if one is verified, set the status.
-  // Return true if the ipm should terminate. When infeasibility is suspected,
-  // the current point is saved in prev_point_, used to compute the candidates
-  // at the next suspicious iteration.
+  // If report has divergence or stagnation issues, look for a proof of primal
+  // or dual infeasibility and, if there is one, set the status. Without a
+  // proof, stop if the iterates have looked infeasible for long enough.
+  // Return true if the ipm should terminate.
   // ===================================================================================
   shouldTerminate handleInfeasible(const IterationReport& report);
+
+  // ===================================================================================
+  // Stop as for stagnation, because the problem looks infeasible without a
+  // proof. If crossover is allowed, IPX is skipped: the simplex clean-up of
+  // HiGHS decides.
+  // ===================================================================================
+  void stopUnprovenInfeasible();
+
+  // ===================================================================================
+  // IPX claims infeasibility from the size of its objectives. Return the
+  // status that can be proven from its final point, or no progress.
+  // ===================================================================================
+  Status proveIpxInfeasible();
 
   // ===================================================================================
   // Check the termination criterion:

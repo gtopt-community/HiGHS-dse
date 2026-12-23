@@ -12,6 +12,7 @@
 #include "Options.h"
 #include "Parameters.h"
 #include "Status.h"
+#include "ipm/InfeasibilityProof.h"
 #include "ipm/hipo_v1/auxiliary/Auxiliary.h"
 #include "ipm/hipo_v1/auxiliary/IntConfig.h"
 #include "ipm/hipo_v1/auxiliary/Logger.h"
@@ -58,6 +59,12 @@ class Solver {
   // crossover if it is run, in which case ipx status_crossover is converted to
   // hipo status.
   Status status_phase2 = kStatusNotSet;
+
+  // Looks for proofs of infeasibility in the iterations in which it is
+  // suspected
+  InfeasibilityMonitor infeas_monitor_;
+  // The ipm stopped because the problem looks infeasible, without a proof
+  bool unproven_infeasible_ = false;
 
  public:
   // ===================================================================================
@@ -281,6 +288,19 @@ class Solver {
   // ===================================================================================
   shouldTerminate checkStagnation();
   shouldTerminate checkBadIter();
+
+  // ===================================================================================
+  // Stop as for stagnation, because the problem looks infeasible without a
+  // proof. If crossover is allowed, IPX is skipped: the simplex clean-up of
+  // HiGHS decides.
+  // ===================================================================================
+  void stopUnprovenInfeasible();
+
+  // ===================================================================================
+  // IPX claims infeasibility from the size of its objectives. Return the
+  // status that can be proven from its final point, or no progress.
+  // ===================================================================================
+  Status proveIpxInfeasible();
 
   // ===================================================================================
   // Check the termination criterion:

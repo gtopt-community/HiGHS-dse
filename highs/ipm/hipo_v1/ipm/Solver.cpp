@@ -142,6 +142,8 @@ void Solver::reset() {
   alpha_dual_ = 0.0;
   sigma_ = 0.0;
   regul_ = Regularisation{};
+  infeas_monitor_ = InfeasibilityMonitor{};
+  unproven_infeasible_ = false;
 
   LS_.reset();
   it_.reset();
@@ -346,7 +348,14 @@ isFailure Solver::prepareIpxStartingPoint() {
 void Solver::runIpx() {
   if (checkInterrupt()) return;
 
-  if (statusNeedsRefinement() && refinementIsOn()) {
+  // If the problem looks infeasible, IPX is unlikely to do better than HiPO, so
+  // leave it to the simplex clean-up, which needs crossover to be allowed
+  const bool leave_to_simplex =
+      unproven_infeasible_ && options_.crossover != kHighsOffString;
+
+  if (statusNeedsRefinement() && leave_to_simplex) {
+    return;
+  } else if (statusNeedsRefinement() && refinementIsOn()) {
     logger_.print("\nRestarting with IPX\n");
     refineWithIpx();
   } else if (statusAllowsCrossover() && crossoverIsOn()) {
@@ -371,6 +380,9 @@ void Solver::refineWithIpx() {
   if (ipx_status_usable) {
     info_.ipx_used = true;
     setStatus1(IpxToHipoStatus(info_.ipx_info.status_ipm));
+    if (getStatus1() == kStatusPrimalInfeasible ||
+        getStatus1() == kStatusDualInfeasible)
+      setStatus1(proveIpxInfeasible());
 
     // IPX runs crossover after its IPM stopped with no progress
     // (ipm_no_progress_crossover) and then reports the IPM as imprecise, so
@@ -386,6 +398,29 @@ void Solver::refineWithIpx() {
     if (crossover_status_usable)
       setStatus2(IpxToHipoStatus(info_.ipx_info.status_crossover));
   }
+}
+
+Status Solver::proveIpxInfeasible() {
+  // Neither the objectives of IPX nor its check for inconsistent equations, a
+  // pivot tolerance in a factorisation, is a proof
+  if (!model_.lpOrig()) return kStatusNoProgress;
+
+  HighsSolution point;
+  Hoptions_.output_flag = logger_.debug(2);
+  getHipoNonVertexSolution(Hoptions_, *model_.lpOrig(), model_.n_orig(),
+                           model_.m_orig(), model_.rhsOrig(),
+                           model_.constraintsOrig(), *this,
+                           HighsModelStatus::kUnknown, point);
+  const InfeasibilityMonitor::Verdict verdict = infeas_monitor_.check(
+      *model_.lpOrig(), model_.QOrig(), options_.feasibility_tol,
+      options_.feasibility_tol, point, it_->pinf, it_->dinf);
+  if (verdict == InfeasibilityMonitor::Verdict::kPrimalInfeasible)
+    return kStatusPrimalInfeasible;
+  if (verdict == InfeasibilityMonitor::Verdict::kDualInfeasible)
+    return kStatusDualInfeasible;
+  logger_.printw(
+      "IPX reports infeasibility, but there is no proof: no claim\n");
+  return kStatusNoProgress;
 }
 
 void Solver::crossoverWithIpx() {
@@ -1167,15 +1202,39 @@ shouldTerminate Solver::checkBadIter() {
     bool dobj_is_larger =
         it_->dobj > std::max(std::abs(it_->pobj) * kDivergeTol, 1.0);
 
-    if (pobj_is_larger) {
-      // problem is likely to be primal unbounded, i.e. dual infeasible
+    // The objectives only suggest infeasibility: they look the same if the
+    // problem has a solution that is much larger than the iterate. It is
+    // declared only if there is a proof
+    const bool suspect_infeasible = pobj_is_larger || dobj_is_larger;
+    InfeasibilityMonitor::Verdict verdict =
+        InfeasibilityMonitor::Verdict::kNone;
+    if (suspect_infeasible && model_.lpOrig()) {
+      HighsSolution point;
+      Hoptions_.output_flag = logger_.debug(2);
+      getHipoNonVertexSolution(Hoptions_, *model_.lpOrig(), model_.n_orig(),
+                               model_.m_orig(), model_.rhsOrig(),
+                               model_.constraintsOrig(), *this,
+                               HighsModelStatus::kUnknown, point);
+      verdict = infeas_monitor_.check(
+          *model_.lpOrig(), model_.QOrig(), options_.feasibility_tol,
+          options_.feasibility_tol, point, it_->pinf, it_->dinf, dobj_is_larger,
+          pobj_is_larger);
+    } else {
+      infeas_monitor_.notSuspected();
+    }
+
+    if (verdict == InfeasibilityMonitor::Verdict::kDualInfeasible) {
       logger_.print("=== Dual infeasible\n");
       setStatus(kStatusDualInfeasible);
       terminate = true;
-    } else if (dobj_is_larger) {
-      // problem is likely to be dual unbounded, i.e. primal infeasible
+    } else if (verdict == InfeasibilityMonitor::Verdict::kPrimalInfeasible) {
       logger_.print("=== Primal infeasible\n");
       setStatus(kStatusPrimalInfeasible);
+      terminate = true;
+    } else if (suspect_infeasible && getStatus1() != kStatusOptimal &&
+               (stagnation ||
+                verdict == InfeasibilityMonitor::Verdict::kStalled)) {
+      stopUnprovenInfeasible();
       terminate = true;
     } else if (stagnation) {
       if (switchToMultifrontal()) {
@@ -1202,9 +1261,26 @@ shouldTerminate Solver::checkBadIter() {
         terminate = true;
       }
     }
+  } else {
+    infeas_monitor_.notSuspected();
   }
 
   return terminate;
+}
+
+void Solver::stopUnprovenInfeasible() {
+  if (checkTerminationKkt()) {
+    logger_.printw(
+        "HiPO stagnated but HiGHS considers the solution acceptable\n");
+    logger_.print("=== Primal-dual feasible point found\n");
+    setStatus1(kStatusOptimal);
+    return;
+  }
+  logger_.printw(
+      "The problem looks infeasible, but there is no proof: no claim\n");
+  unproven_infeasible_ = true;
+  setStatus1(kStatusNoProgress);
+  resetToBestIter(iter_);
 }
 
 shouldTerminate Solver::checkTermination() {
@@ -1288,6 +1364,7 @@ shouldTerminate Solver::checkInterrupt() {
 
 void Solver::resetToBestIter(Int iter, bool print) {
   bool did_reset = it_->resetBest(iter);
+  if (did_reset) infeas_monitor_.forgetPoint();
   if (did_reset && print) printOutput(true);
 }
 

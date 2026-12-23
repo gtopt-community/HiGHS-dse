@@ -150,7 +150,8 @@ void Solver::reset() {
   recovery_ = Recovery{};
   centring_ = Centring{};
   guard_cols_.clear();
-  prev_point_valid_ = false;
+  infeas_monitor_ = InfeasibilityMonitor{};
+  unproven_infeasible_ = false;
   pinf_window_.clear();
   dinf_window_.clear();
 
@@ -441,7 +442,14 @@ isFailure Solver::prepareIpxStartingPoint() {
 void Solver::runIpx() {
   if (checkInterrupt()) return;
 
-  if (statusNeedsRefinement() && refinementIsOn()) {
+  // If the problem looks infeasible, IPX is unlikely to do better than HiPO, so
+  // leave it to the simplex clean-up, which needs crossover to be allowed
+  const bool leave_to_simplex =
+      unproven_infeasible_ && options_.crossover != kHighsOffString;
+
+  if (statusNeedsRefinement() && leave_to_simplex) {
+    return;
+  } else if (statusNeedsRefinement() && refinementIsOn()) {
     logger_.print("\nRestarting with IPX\n");
     refineWithIpx();
   } else if (statusAllowsCrossover() && crossoverIsOn()) {
@@ -466,6 +474,9 @@ void Solver::refineWithIpx() {
   if (ipx_status_usable) {
     info_.ipx_used = true;
     setStatus1(IpxToHipoStatus(info_.ipx_info.status_ipm));
+    if (getStatus1() == kStatusPrimalInfeasible ||
+        getStatus1() == kStatusDualInfeasible)
+      setStatus1(proveIpxInfeasible());
 
     // IPX runs crossover after its IPM stopped with no progress
     // (ipm_no_progress_crossover) and then reports the IPM as imprecise, so
@@ -522,6 +533,29 @@ void Solver::setStatusFromIpxCrossover() {
     if (crossover_status_usable)
       setStatus2(IpxToHipoStatus(info_.ipx_info.status_crossover));
   }
+}
+
+Status Solver::proveIpxInfeasible() {
+  // Neither the objectives of IPX nor its check for inconsistent equations, a
+  // pivot tolerance in a factorisation, is a proof
+  if (!model_.lpOrig()) return kStatusNoProgress;
+
+  HighsSolution point;
+  Hoptions_.output_flag = logger_.debug(2);
+  getHipoNonVertexSolution(Hoptions_, *model_.lpOrig(), model_.n_orig(),
+                           model_.m_orig(), model_.rhsOrig(),
+                           model_.constraintsOrig(), *this,
+                           HighsModelStatus::kUnknown, point);
+  const InfeasibilityMonitor::Verdict verdict = infeas_monitor_.check(
+      *model_.lpOrig(), model_.QOrig(), options_.feasibility_tol,
+      options_.feasibility_tol, point, it_->pinf, it_->dinf);
+  if (verdict == InfeasibilityMonitor::Verdict::kPrimalInfeasible)
+    return kStatusPrimalInfeasible;
+  if (verdict == InfeasibilityMonitor::Verdict::kDualInfeasible)
+    return kStatusDualInfeasible;
+  logger_.printw(
+      "IPX reports infeasibility, but there is no proof: no claim\n");
+  return kStatusNoProgress;
 }
 
 void Solver::crossoverWithIpx() {
@@ -1694,11 +1728,13 @@ shouldTerminate Solver::handleInfeasible(const IterationReport& report) {
                                   stuckInfeasible();
 
   // The signs of divergence only trigger the search for a certificate. The
-  // status is declared only if the certificate is verified on the original
-  // problem. The point is computed and saved only when infeasibility is
-  // suspected, so prev_point_ is the point of the last suspicious iteration.
+  // status is declared only if the certificate is a proof for the original
+  // problem, whatever the size of its points: see InfeasibilityProof.
   const bool have_point = model_.lpOrig() && (!model_.qp() || model_.QOrig());
-  if (!suspect_infeasible || !have_point) return false;
+  if (!suspect_infeasible || !have_point) {
+    infeas_monitor_.notSuspected();
+    return false;
+  }
 
   HighsSolution point;
   Hoptions_.output_flag = logger_.debug(2);
@@ -1707,38 +1743,36 @@ shouldTerminate Solver::handleInfeasible(const IterationReport& report) {
                            model_.constraintsOrig(), *this,
                            HighsModelStatus::kUnknown, point);
 
-  bool terminate = false;
-  const Certificate primal_ray = checkPrimalRay(point);
-  const Certificate dual_ray =
-      primal_ray.valid() ? Certificate{} : checkDualRay(point);
-  if (primal_ray.valid()) {
-    logger_.print("=== Dual infeasible\n");
-    printCertificate(primal_ray, "dual");
-    setStatus(kStatusDualInfeasible);
-    terminate = true;
-  } else if (dual_ray.valid()) {
-    logger_.print("=== Primal infeasible\n");
-    printCertificate(dual_ray, "primal");
-    setStatus(kStatusPrimalInfeasible);
-    terminate = true;
+  const InfeasibilityMonitor::Verdict verdict = infeas_monitor_.check(
+      *model_.lpOrig(), model_.QOrig(), options_.feasibility_tol,
+      options_.feasibility_tol, point, it_->pinf, it_->dinf);
+  switch (verdict) {
+    case InfeasibilityMonitor::Verdict::kDualInfeasible:
+      logger_.print("=== Dual infeasible\n");
+      setStatus(kStatusDualInfeasible);
+      return true;
+    case InfeasibilityMonitor::Verdict::kPrimalInfeasible:
+      logger_.print("=== Primal infeasible\n");
+      setStatus(kStatusPrimalInfeasible);
+      return true;
+    case InfeasibilityMonitor::Verdict::kStalled:
+      // An optimal point has been found already: it's for the recovery policy
+      // to stop
+      if (getStatus1() == kStatusOptimal) return false;
+      stopUnprovenInfeasible();
+      return true;
+    case InfeasibilityMonitor::Verdict::kNone:
+      break;
   }
-
-  prev_point_ = std::move(point);
-  prev_point_valid_ = true;
-
-  return terminate;
+  return false;
 }
 
-void Solver::printCertificate(const Certificate& certificate,
-                              const char* name) const {
-  if (certificate.large_radius)
-    logger_.print("* Certificate: %s feasible points have norm >= %.2e\n", name,
-                  certificate.radius);
-  else
-    logger_.print(
-        "* Certificate: no %s feasible point within %.0e times the size of the "
-        "current one\n",
-        name, kCertificateBox);
+void Solver::stopUnprovenInfeasible() {
+  terminateStagnation();
+  if (getStatus1() != kStatusNoProgress) return;
+  logger_.printw(
+      "The problem looks infeasible, but there is no proof: no claim\n");
+  unproven_infeasible_ = true;
 }
 
 bool Solver::stuckInfeasible() {
@@ -1757,319 +1791,6 @@ bool Solver::stuckInfeasible() {
   const bool gap_open =
       it_->dobj > it_->pobj && it_->pdgap > std::sqrt(options_.optimality_tol);
   return gap_open && (stuck(pinf_window_) || stuck(dinf_window_));
-}
-
-bool Solver::dualRayBox(const std::vector<double>& ray,
-                        const HighsSolution& point) const {
-  // Let y be a candidate dual ray and w = A^T * y. Any x satisfies
-  //  y^T * (A * x) = w^T * x.
-  // Consider the box |x_j| <= s_j, with s_j = kCertificateBox * (1 + |x*_j|)
-  // and x* the current point. If x is feasible and in the box, then
-  //  y^T * (A * x) >= g, using the row bounds, or the activity in the box
-  //  w^T * x       <= h, using the column bounds, or the box.
-  // Hence, if g > h there is no feasible point in the box. The feasibility
-  // tolerance is subtracted, so that there is also no point in the box that
-  // satisfies all the bounds within the tolerance.
-  // Unlike dualRayRadius, the box depends on the size of each variable, rather
-  // than on the largest bound of the problem.
-  const HighsLp& lp = *model_.lpOrig();
-  const Int n = lp.num_col_;
-  const Int m = lp.num_row_;
-  if (m == 0) return false;
-
-  double y_norm = 0.0;
-  for (Int i = 0; i < m; ++i) y_norm = std::max(y_norm, std::abs(ray[i]));
-  if (y_norm == 0.0 || !std::isfinite(y_norm)) return false;
-  std::vector<double> y(m);
-  for (Int i = 0; i < m; ++i) y[i] = ray[i] / y_norm;
-
-  std::vector<double> w;
-  lp.a_matrix_.productTranspose(w, y);
-
-  std::vector<double> box(n);
-  std::vector<double> activity(m, 0.0);
-  for (Int j = 0; j < n; ++j) {
-    box[j] = kCertificateBox * (1.0 + std::abs(point.col_value[j]));
-    for (Int el = lp.a_matrix_.start_[j]; el < lp.a_matrix_.start_[j + 1]; ++el)
-      activity[lp.a_matrix_.index_[el]] +=
-          std::abs(lp.a_matrix_.value_[el]) * box[j];
-  }
-
-  const double tol = options_.feasibility_tol;
-  for (double sign : {1.0, -1.0}) {
-    double g = 0.0;
-    double h = 0.0;
-    double scale = 0.0;
-    double slack = 0.0;
-    for (Int i = 0; i < m; ++i) {
-      const double v = sign * y[i];
-      if (v == 0.0) continue;
-      const double term = v > 0.0 ? v * std::max(lp.row_lower_[i], -activity[i])
-                                  : v * std::min(lp.row_upper_[i], activity[i]);
-      g += term;
-      scale += std::abs(term);
-      slack += std::abs(v) * tol;
-    }
-    for (Int j = 0; j < n; ++j) {
-      const double v = sign * w[j];
-      if (v == 0.0) continue;
-      const double term = v > 0.0 ? v * std::min(lp.col_upper_[j], box[j])
-                                  : v * std::max(lp.col_lower_[j], -box[j]);
-      h += term;
-      scale += std::abs(term);
-      slack += std::abs(v) * tol;
-    }
-    // guard against cancellation in g and h
-    if (g - h > slack + kCertificateTol * scale) return true;
-  }
-  return false;
-}
-
-bool Solver::primalRayBox(const std::vector<double>& ray,
-                          const HighsSolution& point) const {
-  // Let d be a candidate primal ray. As in primalRayRadius, any dual feasible
-  // point (y, z) of an LP satisfies
-  //  c^T * d = y^T * (A * d) + z^T * d.
-  // The terms in the recession cone are nonnegative. The others are bounded
-  // using the box |y_i| <= kCertificateBox * (1 + |y*_i|), and similarly for z,
-  // with (y*, z*) the current point. Hence, if c^T * d is below this bound,
-  // there is no dual feasible point in the box.
-  const HighsLp& lp = *model_.lpOrig();
-  if (model_.qp()) return false;
-  const Int n = lp.num_col_;
-  const Int m = lp.num_row_;
-  const double sense = static_cast<double>(static_cast<HighsInt>(lp.sense_));
-
-  double d_norm = 0.0;
-  for (Int j = 0; j < n; ++j) d_norm = std::max(d_norm, std::abs(ray[j]));
-  if (d_norm == 0.0 || !std::isfinite(d_norm)) return false;
-  std::vector<double> d(n);
-  for (Int j = 0; j < n; ++j) d[j] = ray[j] / d_norm;
-
-  std::vector<double> Ad;
-  lp.a_matrix_.product(Ad, d);
-
-  double cd = 0.0;
-  double scale = 0.0;
-  double bound = 0.0;
-  auto add = [&](double v, double lo, double up, double dual) {
-    const bool inconsistent =
-        (v < 0.0 && lo > -kHighsInf) || (v > 0.0 && up < kHighsInf);
-    if (inconsistent)
-      bound += std::abs(v) * kCertificateBox * (1.0 + std::abs(dual));
-  };
-  const double tol = options_.feasibility_tol;
-  for (Int j = 0; j < n; ++j) {
-    cd += sense * lp.col_cost_[j] * d[j];
-    scale += std::abs(lp.col_cost_[j] * d[j]);
-    bound += std::abs(d[j]) * tol;
-    add(d[j], lp.col_lower_[j], lp.col_upper_[j], point.col_dual[j]);
-  }
-  for (Int i = 0; i < m; ++i)
-    add(Ad[i], lp.row_lower_[i], lp.row_upper_[i], point.row_dual[i]);
-
-  return -cd > bound + kCertificateTol * (scale + bound);
-}
-
-double Solver::primalRayRadius(const std::vector<double>& ray) const {
-  // Let d be a candidate primal ray. Any dual feasible point (x, y, z) of the
-  // problem, scaled by the sense so that it is a minimisation, satisfies
-  //  c + Q * x = A^T * y + z
-  // with y, z having the signs required by the bounds, so that
-  //  c^T * d = -x^T * Q * d + y^T * (A * d) + z^T * d.
-  // If d is in the recession cone of the column bounds and A * d is in the
-  // recession cone of the row bounds, the last two terms are nonnegative.
-  // Otherwise, they are bounded below by -||(y, z)||_inf * V, with V the sum of
-  // the violations of the recession cones. The first term is bounded below by
-  // -||x||_inf * ||Q * d||_1, which is added to V.
-  // Hence, if c^T * d < 0, any dual feasible point has
-  //  ||(x, y, z)||_inf >= R = -c^T * d / V.
-  // Returns R, which is infinite if d is an exact primal ray, and zero if d is
-  // not a descent direction. R does not depend on the scaling of d.
-  const HighsLp& lp = *model_.lpOrig();
-  const Int n = lp.num_col_;
-  const Int m = lp.num_row_;
-  const double sense = static_cast<double>(static_cast<HighsInt>(lp.sense_));
-
-  double d_norm = 0.0;
-  for (Int j = 0; j < n; ++j) d_norm = std::max(d_norm, std::abs(ray[j]));
-  if (d_norm == 0.0 || !std::isfinite(d_norm)) return 0.0;
-  std::vector<double> d(n);
-  for (Int j = 0; j < n; ++j) d[j] = ray[j] / d_norm;
-
-  // descent, with a guard against cancellation
-  double cd = 0.0;
-  double cd_scale = 0.0;
-  for (Int j = 0; j < n; ++j) {
-    cd += sense * lp.col_cost_[j] * d[j];
-    cd_scale += std::abs(lp.col_cost_[j] * d[j]);
-  }
-  if (!(cd < -kCertificateTol * cd_scale)) return 0.0;
-
-  double viol = 0.0;
-  for (Int j = 0; j < n; ++j) {
-    if (lp.col_lower_[j] > -kHighsInf) viol += std::max(0.0, -d[j]);
-    if (lp.col_upper_[j] < kHighsInf) viol += std::max(0.0, d[j]);
-  }
-
-  std::vector<double> Ad;
-  lp.a_matrix_.product(Ad, d);
-  for (Int i = 0; i < m; ++i) {
-    if (lp.row_lower_[i] > -kHighsInf) viol += std::max(0.0, -Ad[i]);
-    if (lp.row_upper_[i] < kHighsInf) viol += std::max(0.0, Ad[i]);
-  }
-
-  if (model_.qp()) {
-    std::vector<double> Qd;
-    model_.QOrig()->product(d, Qd);
-    for (Int j = 0; j < n; ++j) viol += std::abs(Qd[j]);
-  }
-
-  return viol > 0.0 ? -cd / viol : kHighsInf;
-}
-
-double Solver::dualRayRadius(const std::vector<double>& ray) const {
-  // Let y be a candidate dual ray (Farkas certificate) and w = A^T * y. Any
-  // primal feasible x,
-  // with r = A * x, satisfies y^T * r = w^T * x. Each entry of y (resp w) is
-  // consistent with the bounds if the row (resp column) bound on the side
-  // given by its sign is finite. Then
-  //  y^T * r >= g - sum_{i inconsistent} |y_i| * |r_i|
-  //          >= g - ||x||_inf * sum_{i inconsistent} |y_i| * ||A_i||_1
-  //  w^T * x <= h + ||x||_inf * sum_{j inconsistent} |w_j|
-  // with
-  //  g = sum_{i consistent} y_i * (y_i > 0 ? row_lower_i : row_upper_i)
-  //  h = sum_{j consistent} w_j * (w_j > 0 ? col_upper_j : col_lower_j).
-  // Hence, if g > h, any feasible x has ||x||_inf >= R = (g - h) / V, with V
-  // the sum of the inconsistent terms.
-  // The sign convention of the duals is irrelevant, since any y with g > h is
-  // a certificate, so both y and -y are tried and the largest R is returned.
-  // R is infinite if y is an exact dual ray, and zero if g <= h. R does not
-  // depend on the scaling of y.
-  const HighsLp& lp = *model_.lpOrig();
-  const Int n = lp.num_col_;
-  const Int m = lp.num_row_;
-  if (m == 0) return 0.0;
-
-  double y_norm = 0.0;
-  for (Int i = 0; i < m; ++i) y_norm = std::max(y_norm, std::abs(ray[i]));
-  if (y_norm == 0.0 || !std::isfinite(y_norm)) return 0.0;
-  std::vector<double> y(m);
-  for (Int i = 0; i < m; ++i) y[i] = ray[i] / y_norm;
-
-  std::vector<double> w;
-  lp.a_matrix_.productTranspose(w, y);
-
-  std::vector<double> row_norm(m, 0.0);
-  for (Int j = 0; j < n; ++j)
-    for (Int el = lp.a_matrix_.start_[j]; el < lp.a_matrix_.start_[j + 1]; ++el)
-      row_norm[lp.a_matrix_.index_[el]] += std::abs(lp.a_matrix_.value_[el]);
-
-  // Add the contribution of entry v, using bound lo if v > 0 and bound up if
-  // v < 0, to sum if the bound is finite, or to viol otherwise.
-  auto add = [](double v, double lo, double up, double weight, double& sum,
-                double& scale, double& viol) {
-    if (v == 0.0) return;
-    const double bound = v > 0 ? lo : up;
-    if (std::abs(bound) >= kHighsInf) {
-      viol += std::abs(v) * weight;
-    } else {
-      sum += v * bound;
-      scale += std::abs(v * bound);
-    }
-  };
-
-  double radius = 0.0;
-  for (double sign : {1.0, -1.0}) {
-    double g = 0.0;
-    double h = 0.0;
-    double scale = 0.0;
-    double viol = 0.0;
-    for (Int i = 0; i < m; ++i)
-      add(sign * y[i], lp.row_lower_[i], lp.row_upper_[i], row_norm[i], g,
-          scale, viol);
-    // h is a maximum, so the bounds are swapped
-    for (Int j = 0; j < n; ++j)
-      add(sign * w[j], lp.col_upper_[j], lp.col_lower_[j], 1.0, h, scale, viol);
-
-    // guard against cancellation in g and h
-    if (!(g - h > kCertificateTol * std::max(scale, 1.0))) continue;
-
-    radius = std::max(radius, viol > 0.0 ? (g - h) / viol : kHighsInf);
-  }
-
-  return radius;
-}
-
-Solver::Certificate Solver::checkPrimalRay(const HighsSolution& point) const {
-  // Candidates are the current point and the displacement from the previous
-  // point. If the iterates diverge, both are dominated by the direction of
-  // divergence. The certificate is accepted if any dual feasible point must be
-  // much larger than the problem data.
-  const HighsLp& lp = *model_.lpOrig();
-  if (!lp.a_matrix_.isColwise()) return {};
-  const Int n = lp.num_col_;
-
-  double radius = primalRayRadius(point.col_value);
-  bool empty_box = primalRayBox(point.col_value, point);
-  if (prev_point_valid_) {
-    std::vector<double> d(n);
-    for (Int j = 0; j < n; ++j)
-      d[j] = point.col_value[j] - prev_point_.col_value[j];
-    radius = std::max(radius, primalRayRadius(d));
-    empty_box = empty_box || primalRayBox(d, point);
-  }
-
-  double c_norm = 0.0;
-  for (Int j = 0; j < n; ++j)
-    c_norm = std::max(c_norm, std::abs(lp.col_cost_[j]));
-  const double threshold = kCertificateMinRadius * (1.0 + c_norm);
-
-  logger_.printDetailed("Primal ray radius %.2e, threshold %.2e, box %s\n",
-                        radius, threshold,
-                        empty_box ? "empty" : "not proven empty");
-  return {radius >= threshold, empty_box, radius};
-}
-
-Solver::Certificate Solver::checkDualRay(const HighsSolution& point) const {
-  // Candidates are the current row duals and the displacement from the
-  // previous point. If the iterates diverge, both are dominated by the
-  // direction of divergence. The certificate is accepted if any feasible point
-  // must be much larger than the problem data.
-  const HighsLp& lp = *model_.lpOrig();
-  if (!lp.a_matrix_.isColwise()) return {};
-  const Int n = lp.num_col_;
-  const Int m = lp.num_row_;
-
-  double radius = dualRayRadius(point.row_dual);
-  bool empty_box = dualRayBox(point.row_dual, point);
-  if (prev_point_valid_) {
-    std::vector<double> y(m);
-    for (Int i = 0; i < m; ++i)
-      y[i] = point.row_dual[i] - prev_point_.row_dual[i];
-    radius = std::max(radius, dualRayRadius(y));
-    empty_box = empty_box || dualRayBox(y, point);
-  }
-
-  double bound_norm = 0.0;
-  for (Int j = 0; j < n; ++j) {
-    if (lp.col_lower_[j] > -kHighsInf)
-      bound_norm = std::max(bound_norm, std::abs(lp.col_lower_[j]));
-    if (lp.col_upper_[j] < kHighsInf)
-      bound_norm = std::max(bound_norm, std::abs(lp.col_upper_[j]));
-  }
-  for (Int i = 0; i < m; ++i) {
-    if (lp.row_lower_[i] > -kHighsInf)
-      bound_norm = std::max(bound_norm, std::abs(lp.row_lower_[i]));
-    if (lp.row_upper_[i] < kHighsInf)
-      bound_norm = std::max(bound_norm, std::abs(lp.row_upper_[i]));
-  }
-  const double threshold = kCertificateMinRadius * (1.0 + bound_norm);
-
-  logger_.printDetailed("Dual ray radius %.2e, threshold %.2e, box %s\n",
-                        radius, threshold,
-                        empty_box ? "empty" : "not proven empty");
-  return {radius >= threshold, empty_box, radius};
 }
 
 void Solver::resetAfterNan(Int iter) {
@@ -2105,7 +1826,7 @@ void Solver::terminateStagnation() {
         it_->swapBest();
     }
     if (at_best) {
-      prev_point_valid_ = false;
+      infeas_monitor_.forgetPoint();
       printOutput(true);
     }
 
@@ -2212,7 +1933,7 @@ shouldTerminate Solver::checkInterrupt() {
 
 void Solver::resetToBestIter(Int iter, bool print) {
   bool did_reset = it_->resetBest(iter);
-  if (did_reset) prev_point_valid_ = false;
+  if (did_reset) infeas_monitor_.forgetPoint();
   if (did_reset && print) printOutput(true);
 }
 

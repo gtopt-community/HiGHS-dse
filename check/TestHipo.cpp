@@ -13,6 +13,7 @@
 #include "HighsExternalApi.h"
 #include "catch.hpp"
 #include "io/Filereader.h"
+#include "ipm/InfeasibilityProof.h"
 #include "ipm/hipo/factorhighs/FactorHighs.h"
 #include "ipm/hipo/factorhighs/FactorHighs_c_api.h"
 #include "ipm/hipo/factorhighs/GraphReduction.h"
@@ -1118,6 +1119,273 @@ TEST_CASE("test-hipo-infeasible-network", "[highs_hipo]") {
         }
       }
     }
+  }
+}
+
+// num_chain copies of
+//  min x_0 + ... + x_n
+//  s.t. x_0 >= rhs, x_k / gain >= x_{k-1}, x >= 0, x_n <= last_upper
+// whose only solution has x_k = rhs * gain^k. The iterates of an IPM start
+// near 1, so they look like those of an infeasible LP for many iterations.
+// Column big, of no use, sets the largest bound of the LP. If transposed, the
+// LP is the dual of the above, so its duals are large
+static HighsLp growingChainLp(const HighsInt num_chain, const HighsInt n,
+                              const double gain, const double last_upper,
+                              const double big, const bool transposed) {
+  const HighsInt dim = num_chain * (n + 1);
+  std::vector<double> cost(dim, 1.0), rhs(dim, 0.0), upper(dim, kHighsInf);
+  // the matrix by columns, and by rows
+  std::vector<std::vector<std::pair<HighsInt, double>>> column(dim), row(dim);
+  auto add = [&](const HighsInt i, const HighsInt j, const double value) {
+    column[j].push_back({i, value});
+    row[i].push_back({j, value});
+  };
+  for (HighsInt c = 0; c < num_chain; c++) {
+    const HighsInt first = c * (n + 1);
+    rhs[first] = c + 1;
+    add(first, first, 1);
+    for (HighsInt k = 1; k <= n; k++) {
+      add(first + k, first + k, 1 / gain);
+      add(first + k, first + k - 1, -1);
+    }
+    upper[first + n] = last_upper;
+  }
+  HighsLp lp;
+  lp.num_col_ = dim;
+  lp.num_row_ = dim;
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  for (const auto& entries : transposed ? row : column) {
+    for (const auto& entry : entries) {
+      lp.a_matrix_.index_.push_back(entry.first);
+      lp.a_matrix_.value_.push_back(entry.second);
+    }
+    lp.a_matrix_.start_.push_back(
+        static_cast<HighsInt>(lp.a_matrix_.index_.size()));
+  }
+  lp.col_lower_.assign(dim, 0);
+  if (transposed) {
+    for (double& v : rhs) v = -v;
+    lp.col_cost_ = rhs;
+    lp.col_upper_.assign(dim, kHighsInf);
+    lp.row_lower_.assign(dim, -kHighsInf);
+    lp.row_upper_ = cost;
+  } else {
+    lp.col_cost_ = cost;
+    lp.col_upper_ = upper;
+    lp.row_lower_ = rhs;
+    lp.row_upper_.assign(dim, kHighsInf);
+  }
+  if (big > 0) {
+    lp.num_col_++;
+    lp.col_cost_.push_back(1);
+    lp.col_lower_.push_back(0);
+    lp.col_upper_.push_back(big);
+    lp.a_matrix_.index_.push_back(0);
+    lp.a_matrix_.value_.push_back(transposed ? -1e-3 : 1e-9 * 2);
+    lp.a_matrix_.start_.push_back(
+        static_cast<HighsInt>(lp.a_matrix_.index_.size()));
+  }
+  lp.a_matrix_.num_col_ = lp.num_col_;
+  lp.a_matrix_.num_row_ = lp.num_row_;
+  return lp;
+}
+
+TEST_CASE("test-hipo-large-solution-not-infeasible", "[highs_hipo]") {
+  // Points of the size of the iterate, or of the bounds, may be excluded while
+  // the LP has a much larger solution: HiPO must not claim infeasibility
+  const HighsInt num_chain = 2;
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    for (const bool transposed : {false, true}) {
+      for (const HighsInt n : {4, 6}) {
+        for (const double gain : {10.0, 100.0}) {
+          for (const double big : {0.0, 1e7}) {
+            for (const std::string& crossover :
+                 {kHighsOnString, kHighsOffString}) {
+              CAPTURE(engine, transposed, n, gain, big, crossover);
+              const HighsLp lp = growingChainLp(num_chain, n, gain, kHighsInf,
+                                                big, transposed);
+              Highs highs;
+              highs.setOptionValue("output_flag", dev_run);
+              highs.setOptionValue("solver", kHipoString);
+              highs.setOptionValue("hipo_engine", engine);
+              highs.setOptionValue("run_crossover", crossover);
+              highs.setOptionValue("presolve", kHighsOffString);
+              REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+              REQUIRE(highs.run() != HighsStatus::kError);
+              const HighsModelStatus status = highs.getModelStatus();
+              // Without crossover there is no simplex clean-up
+              if (crossover == kHighsOnString)
+                REQUIRE(status == HighsModelStatus::kOptimal);
+              else
+                REQUIRE((status == HighsModelStatus::kOptimal ||
+                         status == HighsModelStatus::kUnknown));
+              if (status != HighsModelStatus::kOptimal) continue;
+              // The simplex optimum
+              Highs simplex;
+              simplex.setOptionValue("output_flag", dev_run);
+              simplex.setOptionValue("solver", kSimplexString);
+              REQUIRE(simplex.passModel(lp) == HighsStatus::kOk);
+              REQUIRE(simplex.run() == HighsStatus::kOk);
+              const double objective = simplex.getObjectiveValue();
+              REQUIRE(std::fabs(highs.getObjectiveValue() - objective) <
+                      1e-6 * std::fabs(objective));
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("test-hipo-nearly-dependent-rows", "[highs_hipo]") {
+  // x - y = 1, x - (1 - 1e-8) y = 2 has the solution y = 1e8, x = 1e8 + 1, but
+  // the factorisation of IPX finds the rows dependent and inconsistent
+  HighsLp lp;
+  lp.num_col_ = 2;
+  lp.num_row_ = 2;
+  lp.col_cost_ = {1, 1};
+  lp.col_lower_ = {0, 0};
+  lp.col_upper_ = {kHighsInf, kHighsInf};
+  lp.row_lower_ = {1, 2};
+  lp.row_upper_ = {1, 2};
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0, 2, 4};
+  lp.a_matrix_.index_ = {0, 1, 0, 1};
+  lp.a_matrix_.value_ = {1, 1, -1, -(1 - 1e-8)};
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    CAPTURE(engine);
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    highs.setOptionValue("hipo_engine", engine);
+    highs.setOptionValue("run_crossover", kHighsOffString);
+    highs.setOptionValue("presolve", kHighsOffString);
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    REQUIRE(highs.run() != HighsStatus::kError);
+    const HighsModelStatus status = highs.getModelStatus();
+    REQUIRE((status == HighsModelStatus::kOptimal ||
+             status == HighsModelStatus::kUnknown));
+  }
+}
+
+TEST_CASE("test-hipo-large-values-infeasible", "[highs_hipo]") {
+  // The same chains with an upper bound that makes them infeasible: there is a
+  // proof, so HiPO alone finds it. Without crossover there is no clean-up
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    for (const HighsInt n : {2, 4}) {
+      for (const double gain : {10.0, 100.0}) {
+        CAPTURE(engine, n, gain);
+        Highs highs;
+        highs.setOptionValue("output_flag", dev_run);
+        highs.setOptionValue("solver", kHipoString);
+        highs.setOptionValue("hipo_engine", engine);
+        highs.setOptionValue("run_crossover", kHighsOffString);
+        highs.setOptionValue("presolve", kHighsOffString);
+        REQUIRE(highs.passModel(growingChainLp(
+                    2, n, gain, 0.5 * std::pow(gain, n), 0, false)) ==
+                HighsStatus::kOk);
+        REQUIRE(highs.run() == HighsStatus::kOk);
+        REQUIRE(highs.getModelStatus() == HighsModelStatus::kInfeasible);
+      }
+    }
+  }
+}
+
+TEST_CASE("test-infeasibility-proof", "[highs_hipo]") {
+  // x_0 >= 1, x_1 / 1000 >= x_0, ... : each ray leaves an entry on the last
+  // column, which has no upper bound
+  const double tol = 1e-7;
+  const HighsInt n = 3;
+  const std::vector<double> ray = {1, 1, 1e-3, 1e-6};
+  const std::vector<double> point(n + 1, 1.0);
+  {
+    const InfeasibilityProof proof = InfeasibilityProof::primal(
+        growingChainLp(1, n, 1e3, kHighsInf, 0, false), tol);
+    const RayEvidence evidence = proof.check(ray, point);
+    REQUIRE(!evidence.proven);
+    REQUIRE(evidence.local);
+    REQUIRE(proof.impliedUpper()[n] == kHighsInf);
+    // Either sign of the ray will do
+    const RayEvidence opposite = proof.check({-1, -1, -1e-3, -1e-6}, point);
+    REQUIRE(!opposite.proven);
+    REQUIRE(opposite.local);
+    // The implied lower bounds hold for the solution
+    for (HighsInt k = 0; k <= n; k++)
+      REQUIRE(proof.impliedLower()[k] <= std::pow(1e3, k));
+  }
+  for (const double upper : {0.5e9, 2e9}) {
+    // Solutions need x_3 >= 1e9
+    const InfeasibilityProof proof = InfeasibilityProof::primal(
+        growingChainLp(1, n, 1e3, upper, 0, false), tol);
+    REQUIRE(proof.check(ray, point).proven == (upper < 1e9));
+    REQUIRE(!proof.check({0, 0, 0, 0}, point).proven);
+    REQUIRE(!proof.check({kHighsInf, 0, 0, 0}, point).proven);
+  }
+  {
+    // x_0 - x_1 >= 1, x_1 - x_0 >= 0, x free: infeasible, and the ray (1, 1)
+    // cancels both free columns
+    HighsLp lp;
+    lp.num_col_ = 2;
+    lp.num_row_ = 2;
+    lp.col_cost_ = {0, 0};
+    lp.col_lower_ = {-kHighsInf, -kHighsInf};
+    lp.col_upper_ = {kHighsInf, kHighsInf};
+    lp.row_lower_ = {1, 0};
+    lp.row_upper_ = {kHighsInf, kHighsInf};
+    lp.a_matrix_.format_ = MatrixFormat::kColwise;
+    lp.a_matrix_.num_col_ = 2;
+    lp.a_matrix_.num_row_ = 2;
+    lp.a_matrix_.start_ = {0, 2, 4};
+    lp.a_matrix_.index_ = {0, 1, 0, 1};
+    lp.a_matrix_.value_ = {1, -1, -1, 1};
+    const InfeasibilityProof proof = InfeasibilityProof::primal(lp, tol);
+    REQUIRE(proof.check({1, 1}, {0, 0}).proven);
+    REQUIRE(proof.check({1, 1 + 1e-14}, {0, 0}).proven);
+    // An approximate ray is corrected, but not one that is far from a ray
+    REQUIRE(proof.check({1, 1 + 1e-5}, {0, 0}).proven);
+    REQUIRE(!proof.check({1, 2}, {0, 0}).proven);
+    // (1 + 1e-5) x_1 - x_0 >= 0: now x_1 = 1e5 is feasible, and the same rays
+    // exclude only the points near 0
+    lp.a_matrix_.value_ = {1, -1, -1, 1 + 1e-5};
+    const InfeasibilityProof feasible = InfeasibilityProof::primal(lp, tol);
+    for (const double ray_1 : {1.0, 1 + 1e-14, 1 + 1e-5, 1 / (1 + 1e-5)}) {
+      REQUIRE(!feasible.check({1, ray_1}, {0, 0}).proven);
+      REQUIRE(feasible.check({1, ray_1}, {0, 0}).local);
+    }
+  }
+  {
+    // min -x_0 - x_1 s.t. x_0 - x_1 <= 1, x >= 0 is unbounded along (0, 1),
+    // and (1, 0.5) is not a ray
+    HighsLp lp;
+    lp.num_col_ = 2;
+    lp.num_row_ = 1;
+    lp.col_cost_ = {-1, -1};
+    lp.col_lower_ = {0, 0};
+    lp.col_upper_ = {kHighsInf, kHighsInf};
+    lp.row_lower_ = {-kHighsInf};
+    lp.row_upper_ = {1};
+    lp.a_matrix_.format_ = MatrixFormat::kColwise;
+    lp.a_matrix_.num_col_ = 2;
+    lp.a_matrix_.num_row_ = 1;
+    lp.a_matrix_.start_ = {0, 1, 2};
+    lp.a_matrix_.index_ = {0, 0};
+    lp.a_matrix_.value_ = {1, -1};
+    REQUIRE(
+        InfeasibilityProof::dual(lp, nullptr, tol).check({0, 1}, {0}).proven);
+    lp.sense_ = ObjSense::kMaximize;
+    REQUIRE(
+        !InfeasibilityProof::dual(lp, nullptr, tol).check({0, 1}, {0}).proven);
+    lp.sense_ = ObjSense::kMinimize;
+    // With an objective + x_1^2 / 2 it is bounded along (0, 1)
+    HighsHessian hessian;
+    hessian.dim_ = 2;
+    hessian.format_ = HessianFormat::kTriangular;
+    hessian.start_ = {0, 0, 1};
+    hessian.index_ = {1};
+    hessian.value_ = {1};
+    const InfeasibilityProof qp = InfeasibilityProof::dual(lp, &hessian, tol);
+    REQUIRE(!qp.check({0, 1}, {0, 0, 0}).proven);
+    REQUIRE(!qp.check({1, 1}, {0, 0, 0}).proven);
   }
 }
 

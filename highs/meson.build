@@ -277,6 +277,7 @@ _srcs = [
     'io/LpReader.cpp',
     'ipm/HipoV1Wrapper.cpp',
     'ipm/HipoWrapper.cpp',
+    'ipm/InfeasibilityProof.cpp',
     'ipm/IpxWrapper.cpp',
     'lp_data/Highs.cpp',
     'lp_data/HighsCallback.cpp',

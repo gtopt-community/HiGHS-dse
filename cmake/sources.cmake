@@ -447,6 +447,7 @@ set(highs_sources
     io/LpReader.cpp
     ipm/HipoV1Wrapper.cpp
     ipm/HipoWrapper.cpp
+    ipm/InfeasibilityProof.cpp
     ipm/IpxWrapper.cpp
     lp_data/Highs.cpp
     lp_data/HighsCallback.cpp
@@ -596,6 +597,7 @@ set(highs_headers
     io/HMPSIO.h
     io/LoadOptions.h
     io/LpReader.h
+    ipm/InfeasibilityProof.h
     ipm/IpxSolution.h
     ipm/HipoWrapper.inc.h
     ipm/IpxWrapper.h
