@@ -37,6 +37,12 @@ public:
 
     Int maxiter() const { return maxiter_; }
     void maxiter(Int i) { maxiter_ = i; }
+    // gtopt fork: IPM iterations allowed at a feasible and optimal iterate
+    // before stopping optimal for crossover; < 0 => no limit
+    void max_optimal_iter(Int i, double residual_factor) {
+        max_optimal_iter_ = i;
+        max_optimal_residual_factor_ = residual_factor;
+    }
     void PrintHeader();
 
 private:
@@ -86,6 +92,8 @@ private:
     double best_complementarity_{0.0};
 
     Int maxiter_{-1};
+    Int max_optimal_iter_{-1};
+    double max_optimal_residual_factor_{10.0};
 
     // indicators of centrality for centring steps
     double centring_ratio{0.0};

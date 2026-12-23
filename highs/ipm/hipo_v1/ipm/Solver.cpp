@@ -96,6 +96,10 @@ void Solver::setOptions(const HighsOptions& highs_options) {
   options_.no_progress_crossover = highs_options.ipm_no_progress_crossover;
   options_.no_progress_crossover_tol =
       highs_options.ipm_no_progress_crossover_tolerance;
+  options_.crossover_start_max_optimal_iter =
+      highs_options.ipm_crossover_start_max_optimal_iterations;
+  options_.crossover_start_max_residual_factor =
+      highs_options.ipm_crossover_start_max_residual_factor;
   options_.stop_if_no_memory = highs_options.hipo_stop_if_no_memory;
   options_.nla = highs_options.hipo_system;
   options_.ordering = highs_options.hipo_ordering;
@@ -306,6 +310,10 @@ isFailure Solver::prepareIpx() {
   ipx_param.ipm_maxiter = options_.max_iter - iter_;
   ipx_param.crossover_after_no_progress = options_.no_progress_crossover;
   ipx_param.no_progress_crossover_tol = options_.no_progress_crossover_tol;
+  ipx_param.crossover_start_max_optimal_iter =
+      options_.crossover_start_max_optimal_iter;
+  ipx_param.crossover_start_max_residual_factor =
+      options_.crossover_start_max_residual_factor;
   ipx_lps_.SetParameters(ipx_param);
 
   ipx_lps_.SetCallback(control_.callback());

@@ -602,6 +602,11 @@ void LpSolver::RunMainIPM(IPM& ipm) {
     Timer timer;
     ipm.PrintHeader();
     ipm.maxiter(control_.ipm_maxiter());
+    // Only the main IPM, whose final iterate goes to crossover with the
+    // basis built for it, may stop early at a feasible and optimal iterate
+    if (control_.run_crossover() != 0)
+        ipm.max_optimal_iter(control_.crossover_start_max_optimal_iter(),
+                             control_.crossover_start_max_residual_factor());
     ipm.Driver(&kkt, iterate_.get(), &info_);
     info_.time_ipm2 = timer.Elapsed();
 }

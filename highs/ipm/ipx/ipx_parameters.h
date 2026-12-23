@@ -75,6 +75,14 @@ struct ipx_parameters {
        fields before it. */
     ipxint crossover_after_no_progress;
     double no_progress_crossover_tol;
+    /* IPM iterations allowed once the iterate is feasible and optimal but
+       its residuals after dropping to complementarity are above
+       start_crossover_tol (gtopt fork): beyond them the IPM stops optimal
+       and crossover starts from the current iterate. Negative: no limit. */
+    ipxint crossover_start_max_optimal_iter;
+    /* The limit above applies only when the relative residuals after
+       dropping are at most this factor times start_crossover_tol. */
+    double crossover_start_max_residual_factor;
 };
 
 #ifdef __cplusplus

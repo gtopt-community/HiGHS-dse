@@ -71,11 +71,41 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
     iterate_ = iterate;
     info_ = info;
     num_bad_iter_ = 0;
+    // gtopt fork: iterations at a feasible and optimal iterate that waits
+    // only for the residuals after dropping to reach start_crossover_tol
+    const Int max_optimal_iter = max_optimal_iter_;
+    Int num_optimal_iter = 0;
 
     while (true) {
         if (iterate->term_crit_reached()) {
             info->status_ipm = IPX_STATUS_optimal;
             break;
+        }
+        if (max_optimal_iter >= 0 && iterate->feasible() &&
+            iterate->optimal()) {
+            double pres, dres;
+            iterate->RelativeResidualsFromDropping(&pres, &dres);
+            // Crossover from a point whose residuals after dropping are
+            // far above start_crossover_tol gives a much less precise
+            // basis, so the limit applies only close to the tolerance
+            const double max_residual =
+                max_optimal_residual_factor_ * control_.start_crossover_tol();
+            const bool close = pres <= max_residual && dres <= max_residual;
+            if (num_optimal_iter >= max_optimal_iter && close) {
+                std::stringstream h_logging_stream;
+                h_logging_stream
+                    << " IPM stopped optimal after " << num_optimal_iter
+                    << " iterations at a feasible and optimal iterate "
+                    << "(ipm_crossover_start_max_optimal_iterations); "
+                    << "residuals after dropping primal " << sci2(pres)
+                    << ", dual " << sci2(dres) << ", start_crossover_tol "
+                    << sci2(control_.start_crossover_tol()) << " (factor "
+                    << max_optimal_residual_factor_ << ")\n";
+                control_.hLog(h_logging_stream);
+                info->status_ipm = IPX_STATUS_optimal;
+                break;
+            }
+            num_optimal_iter++;
         }
         if (num_bad_iter_ >= 5 ||
             (best_complementarity_ > 0.0 &&
