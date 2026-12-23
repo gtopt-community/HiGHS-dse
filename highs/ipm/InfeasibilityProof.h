@@ -48,8 +48,11 @@ class InfeasibilityProof {
   // neither its own nor one implied by the rows, must not appear in A^T * ray:
   // otherwise the proof fails, however small the entry.
   // point is the current value of the columns, used for local evidence only.
+  // Removing such entries by changing the ray can leave others, so it is tried
+  // up to max_repair times
   RayEvidence check(const std::vector<double>& ray,
-                    const std::vector<double>& point) const;
+                    const std::vector<double>& point,
+                    HighsInt max_repair = 1) const;
 
   // Column bounds satisfied by any feasible point
   const std::vector<double>& impliedLower() const { return implied_lower_; }
@@ -58,7 +61,8 @@ class InfeasibilityProof {
  private:
   void computeImpliedBounds();
   RayEvidence checkSigned(const std::vector<double>& ray, double sign,
-                          const std::vector<double>& point) const;
+                          const std::vector<double>& point,
+                          HighsInt max_repair) const;
   // Evaluate y, whose entries have a bound on their side. open_cols are the
   // columns in A^T * y without the bound that they need, and open_size the
   // largest size of their entries relative to that of their terms

@@ -11,6 +11,7 @@
 #ifndef SIMPLEX_HEKK_H_
 #define SIMPLEX_HEKK_H_
 
+#include "ipm/InfeasibilityProof.h"
 #include "lp_data/HighsCallback.h"
 #include "simplex/HSimplexNla.h"
 #include "simplex/HighsSimplexAnalysis.h"
@@ -413,6 +414,14 @@ class HEkk {
 
   void updatePivots(const HighsInt variable_in, const HighsInt row_out,
                     const HighsInt move_out);
+  // Proof of primal infeasibility with the column bounds implied by the rows,
+  // for a ray whose coefficients for infinite column bounds are small only
+  // relative to its size. The implied bounds are kept during a solve
+  std::shared_ptr<const InfeasibilityProof> implied_bound_proof_;
+  HighsInt num_implied_bound_proof_failure_ = 0;
+  bool proofWithImpliedBounds(const HVector& row_ep);
+  void clearImpliedBoundProof();
+
   bool isBadBasisChange(const SimplexAlgorithm algorithm,
                         const HighsInt variable_in, const HighsInt row_out,
                         const HighsInt rebuild_reason);

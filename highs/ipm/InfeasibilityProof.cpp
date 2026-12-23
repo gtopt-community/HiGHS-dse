@@ -228,7 +228,8 @@ void InfeasibilityProof::computeImpliedBounds() {
 }
 
 RayEvidence InfeasibilityProof::check(const std::vector<double>& ray,
-                                      const std::vector<double>& point) const {
+                                      const std::vector<double>& point,
+                                      const HighsInt max_repair) const {
   // The sign convention of the ray is irrelevant, since both signs are tried
   assert(static_cast<HighsInt>(ray.size()) >= num_row_);
   assert(static_cast<HighsInt>(point.size()) >= num_col_);
@@ -240,16 +241,18 @@ RayEvidence InfeasibilityProof::check(const std::vector<double>& ray,
   if (norm == 0) return {};
   RayEvidence evidence;
   for (const double sign : {1.0, -1.0}) {
-    const RayEvidence signed_evidence = checkSigned(ray, sign / norm, point);
+    const RayEvidence signed_evidence =
+        checkSigned(ray, sign / norm, point, max_repair);
     evidence.proven = evidence.proven || signed_evidence.proven;
     evidence.local = evidence.local || signed_evidence.local;
   }
   return evidence;
 }
 
-RayEvidence InfeasibilityProof::checkSigned(
-    const std::vector<double>& ray, const double sign,
-    const std::vector<double>& point) const {
+RayEvidence InfeasibilityProof::checkSigned(const std::vector<double>& ray,
+                                            const double sign,
+                                            const std::vector<double>& point,
+                                            const HighsInt max_repair) const {
   // An entry whose row has no bound on its side is dropped: any vector may be
   // tried as a proof
   std::vector<double> y(num_row_, 0.0);
@@ -273,9 +276,15 @@ RayEvidence InfeasibilityProof::checkSigned(
     for (double& v : repaired)
       if (std::fabs(v) <= drop * largest) v = 0;
     evidence.proven = evaluate(repaired, point, open_cols, open_size).proven;
-    if (!evidence.proven && !open_cols.empty() && open_size <= kRepairMaxSize) {
-      clearColumns(open_cols, repaired);
-      evidence.proven = evaluate(repaired, point, open_cols, open_size).proven;
+    if (open_size <= kRepairMaxSize) {
+      std::vector<HighsInt> cols;
+      for (HighsInt k = 0; k < max_repair; k++) {
+        if (evidence.proven || open_cols.empty()) break;
+        cols.insert(cols.end(), open_cols.begin(), open_cols.end());
+        clearColumns(cols, repaired);
+        evidence.proven =
+            evaluate(repaired, point, open_cols, open_size).proven;
+      }
     }
     if (evidence.proven) break;
   }

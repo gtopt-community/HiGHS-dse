@@ -1019,6 +1019,7 @@ HighsStatus HEkk::solve(const bool force_phase2) {
   solve_untimed_work_ = 0;
   solve_work_unit_ = std::max(1.0, simplex_nla_.build_synthetic_tick_);
   solve_work_limit_reached_ = false;
+  clearImpliedBoundProof();
 
   const HighsDebugStatus simplex_nla_status =
       simplex_nla_.debugCheckData("Before HEkk::solve()");
@@ -1123,6 +1124,7 @@ HighsStatus HEkk::solve(const bool force_phase2) {
                                           return_status, "HEkkPrimal::solve");
     }
   }
+  clearImpliedBoundProof();
 
   reportSimplexPhaseIterations(options_->log_options, iteration_count_, info_);
   if (return_status == HighsStatus::kError)
@@ -4370,7 +4372,9 @@ bool HEkk::logicalBasis() const {
 }
 
 bool HEkk::proofOfPrimalInfeasibility() {
-  // To be called from outside HEkk when row_ep is not known
+  // To be called from outside HEkk when row_ep is not known, for an LP that
+  // may not be the one solved
+  clearImpliedBoundProof();
   assert(dual_ray_record_.index >= 0);
   HighsLp& lp = this->lp_;
   HighsInt move_out = dual_ray_record_.sign;
@@ -4420,6 +4424,8 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
   double max_zeroed_for_lb_value = 0;
   HighsInt num_zeroed_for_ub_report = 0;
   double max_zeroed_for_ub_value = 0;
+  double max_multiplier = 0;
+  double sum_multiplier = 0;
   for (HighsInt iX = 0; iX < row_ep.count; iX++) {
     HighsInt iRow = row_ep.index[iX];
     // Give row_ep the sign of the leaving row - as is done in
@@ -4490,6 +4496,9 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
     }
     // add up lower bound of proof constraint
     proof_lower += row_ep.array[iRow] * rowBound;
+    const double abs_multiplier = std::abs(row_ep.array[iRow]);
+    max_multiplier = std::max(abs_multiplier, max_multiplier);
+    sum_multiplier += abs_multiplier;
   }
   // Form the proof constraint coefficients
   proof_value_.clear();
@@ -4530,6 +4539,13 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
       }
     }
   }
+  // The proof doesn't depend on the scale of the ray, but the values of
+  // row_ep do: when the basis is ill-conditioned they can exceed 1e9, and
+  // then coefficients of 1e-10 relative to them, for columns with an
+  // infinite bound, fail an absolute tolerance. If no such ray is accepted,
+  // every infeasible row is tried in vain after each basis change
+  const double sum_inf_tolerance =
+      options_->small_matrix_value * std::max(1.0, max_multiplier);
   HighsCDouble implied_upper = 0.0;
   HighsCDouble sumInf = 0.0;
   for (HighsInt i = 0; i < proof_num_nz; ++i) {
@@ -4538,7 +4554,7 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
     if (value > 0) {
       if (highs_isInfinity(lp.col_upper_[iCol])) {
         sumInf += value;
-        if (sumInf > options_->small_matrix_value) break;
+        if (sumInf > sum_inf_tolerance) break;
         continue;
         // Commented out unreachable code
         //        if (value <= options_->small_matrix_value) continue;
@@ -4547,15 +4563,23 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
     } else {
       if (highs_isInfinity(-lp.col_lower_[iCol])) {
         sumInf += -value;
-        if (sumInf > options_->small_matrix_value) break;
+        if (sumInf > sum_inf_tolerance) break;
         continue;
       }
       implied_upper += value * lp.col_lower_[iCol];
     }
   }
-  bool infinite_implied_upper = sumInf > options_->small_matrix_value;
+  const bool infinite_implied_upper = sumInf > sum_inf_tolerance;
   const double gap = double(proof_lower - implied_upper);
-  const bool gap_ok = gap > options_->primal_feasibility_tolerance;
+  bool gap_ok = gap > options_->primal_feasibility_tolerance;
+  if (!infinite_implied_upper && sumInf > options_->small_matrix_value) {
+    // Only small relative to the ray. That isn't a proof, since the LP may be
+    // feasible with very large values of these columns, so look for one with
+    // the bounds that the rows imply for them
+    gap_ok = gap_ok &&
+             gap > options_->primal_feasibility_tolerance * sum_multiplier &&
+             proofWithImpliedBounds(row_ep);
+  }
   const bool proof_of_primal_infeasibility = !infinite_implied_upper && gap_ok;
 
   const double local_report = false;
@@ -4575,6 +4599,27 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
            proof_of_primal_infeasibility ? "true" : "false");
   }
   return proof_of_primal_infeasibility;
+}
+
+bool HEkk::proofWithImpliedBounds(const HVector& row_ep) {
+  // Each failure takes the work of many iterations
+  const HighsInt kMaxNumFailure = 3;
+  const HighsInt kMaxRepair = 10;
+  if (num_implied_bound_proof_failure_ >= kMaxNumFailure) return false;
+  if (!implied_bound_proof_)
+    implied_bound_proof_ =
+        std::make_shared<const InfeasibilityProof>(InfeasibilityProof::primal(
+            lp_, options_->primal_feasibility_tolerance));
+  const std::vector<double> origin(lp_.num_col_, 0.0);
+  const bool proven =
+      implied_bound_proof_->check(row_ep.array, origin, kMaxRepair).proven;
+  if (!proven) num_implied_bound_proof_failure_++;
+  return proven;
+}
+
+void HEkk::clearImpliedBoundProof() {
+  implied_bound_proof_.reset();
+  num_implied_bound_proof_failure_ = 0;
 }
 
 double HEkk::getValueScale(const HighsInt count,
