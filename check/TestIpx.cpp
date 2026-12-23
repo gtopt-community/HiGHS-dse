@@ -223,6 +223,61 @@ TEST_CASE("postsolve-cleanup-near-optimal-threshold", "[highs_ipx]") {
   }
 }
 
+// gtopt fork: primal simplex in the clean-up of the original LP after
+// postsolve perturbs the bounds by no more than
+// postsolve_cleanup_primal_bound_perturbation_multiplier (default 0), and the
+// multiplier of other solves is not changed, nor increased by the option
+TEST_CASE("postsolve-cleanup-bound-perturbation", "[highs_ipx]") {
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  const std::string option =
+      "postsolve_cleanup_primal_bound_perturbation_multiplier";
+  // Limit (negative => default), multiplier of the user, expected value
+  const double value[4][3] = {{-1, 1, 0}, {0.5, 1, 0.5}, {2, 1, 1}, {2, 0, 0}};
+  for (const bool user_postsolve : {false, true}) {
+    for (const auto& v : value) {
+      CAPTURE(user_postsolve, v[0], v[1]);
+      Highs h;
+      h.setOptionValue("output_flag", true);
+      h.setOptionValue("log_to_console", dev_run);
+      if (v[0] >= 0)
+        REQUIRE(h.setOptionValue(option, v[0]) == HighsStatus::kOk);
+      REQUIRE(h.setOptionValue("primal_simplex_bound_perturbation_multiplier",
+                               v[1]) == HighsStatus::kOk);
+      REQUIRE(h.readModel(filename) == HighsStatus::kOk);
+      std::vector<double> seen;
+      h.setCallback([&](int callback_type, const std::string& message,
+                        const HighsCallbackOutput*, HighsCallbackInput*,
+                        void*) {
+        if (callback_type != kCallbackLogging) return;
+        if (message.find(
+                "Solving the original LP from the solution after postsolve") !=
+            std::string::npos)
+          seen.push_back(
+              h.getOptions().primal_simplex_bound_perturbation_multiplier);
+      });
+      h.startCallback(kCallbackLogging);
+      if (user_postsolve) {
+        REQUIRE(h.presolve() == HighsStatus::kOk);
+        Highs reduced;
+        reduced.setOptionValue("output_flag", dev_run);
+        reduced.setOptionValue("presolve", kHighsOffString);
+        REQUIRE(reduced.passModel(h.getPresolvedLp()) == HighsStatus::kOk);
+        REQUIRE(reduced.run() == HighsStatus::kOk);
+        REQUIRE(h.postsolve(reduced.getSolution(), reduced.getBasis()) ==
+                HighsStatus::kOk);
+      } else {
+        REQUIRE(h.run() == HighsStatus::kOk);
+      }
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(seen.size() == 1);
+      REQUIRE(seen[0] == v[2]);
+      REQUIRE(h.getOptions().primal_simplex_bound_perturbation_multiplier ==
+              v[1]);
+    }
+  }
+}
+
 // gtopt fork: a feasible, bounded LP (synthetic, random) whose initial IPM
 // reaches its CR iteration cap with an iterate that looks divergent. That
 // is the normal switch to the basis preconditioner, not infeasibility.

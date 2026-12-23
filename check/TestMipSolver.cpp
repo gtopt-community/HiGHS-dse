@@ -3630,6 +3630,7 @@ TEST_CASE("mip-lp-solver-fork-options", "[highs_test_mip_solver]") {
         "ipm_crossover_start_max_residual_factor", "ipm_no_progress_crossover",
         "ipm_no_progress_crossover_tolerance",
         "postsolve_cleanup_near_optimal_max_primal_infeasibility",
+        "postsolve_cleanup_primal_bound_perturbation_multiplier",
         "simplex_scale_strategy"}) {
     CAPTURE(name);
     REQUIRE(std::count_if(

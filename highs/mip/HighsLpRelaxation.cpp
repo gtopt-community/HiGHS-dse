@@ -230,6 +230,9 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
   lp_solver.setOptionValue(
       "postsolve_cleanup_near_optimal_max_primal_infeasibility",
       options.postsolve_cleanup_near_optimal_max_primal_infeasibility);
+  lp_solver.setOptionValue(
+      "postsolve_cleanup_primal_bound_perturbation_multiplier",
+      options.postsolve_cleanup_primal_bound_perturbation_multiplier);
   lp_solver.setOptionValue("dual_steepest_edge_initial_weights",
                            options.dual_steepest_edge_initial_weights);
   lp_solver.setOptionValue("dual_steepest_edge_initial_weights_max_work",

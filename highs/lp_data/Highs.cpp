@@ -2347,6 +2347,15 @@ bool Highs::lpCleanupOriginal(OptimizeModelContext& context,
     options_undo.set(
         options_.simplex_near_optimal_max_primal_infeasibility,
         options_.postsolve_cleanup_near_optimal_max_primal_infeasibility);
+    // Primal simplex perturbs the bounds unless the basis is near-optimal,
+    // and a few dual infeasibilities after postsolve are enough for that.
+    // Removing the perturbation can leave thousands of primal
+    // infeasibilities, with many more iterations than the clean-up itself
+    options_undo.set(
+        options_.primal_simplex_bound_perturbation_multiplier,
+        std::min(
+            options_.primal_simplex_bound_perturbation_multiplier,
+            options_.postsolve_cleanup_primal_bound_perturbation_multiplier));
     // The basis returned from postsolve is just basic/nonbasic
     // and EKK expects a refined basis, so set it up now
     refineBasis(incumbent_lp, solution_, basis_);
@@ -5098,6 +5107,16 @@ HighsStatus Highs::callRunPostsolve(const HighsSolution& solution,
         options_undo.set(
             options_.simplex_near_optimal_max_primal_infeasibility,
             options_.postsolve_cleanup_near_optimal_max_primal_infeasibility);
+        // Primal simplex perturbs the bounds unless the basis is near-optimal,
+        // and a few dual infeasibilities after postsolve are enough for that.
+        // Removing the perturbation can leave thousands of primal
+        // infeasibilities, with many more iterations than the clean-up itself
+        options_undo.set(
+            options_.primal_simplex_bound_perturbation_multiplier,
+            std::min(
+                options_.primal_simplex_bound_perturbation_multiplier,
+                options_
+                    .postsolve_cleanup_primal_bound_perturbation_multiplier));
         // The basis returned from postsolve is just basic/nonbasic
         // and EKK expects a refined basis, so set it up now
         HighsLp& incumbent_lp = model_.lp_;

@@ -46,6 +46,13 @@ it (one BTRAN per row of the original LP) unless every infeasibility is below
 without cost perturbation when the basis is dual feasible with fewer than
 1000 primal infeasibilities. On an LP with more than 1M rows the clean-up
 goes from 228 s to 4 s (total solve 965 s -> 739 s, mean of two runs each).
+When the basis is primal feasible instead, primal simplex runs. Upstream
+perturbs the bounds unless the basis is near-optimal; removing the perturbation
+can leave thousands of primal infeasibilities for dual simplex to repair. Option
+`postsolve_cleanup_primal_bound_perturbation_multiplier` (default **0**: no
+perturbation; 1 restores upstream) limits it in this clean-up only. On an LP
+with 1.4M rows the clean-up goes from 96288 iterations (4012 s) to 80
+iterations (2.4 s).
 
 HiPO engine: option `hipo_engine` (default **v1**) selects the HiPO
 implementation. `adaptive` is the one of upstream HiGHS after 1.16.1 (commit

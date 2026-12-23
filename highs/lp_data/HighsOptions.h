@@ -425,6 +425,7 @@ struct HighsOptionsStruct {
   HighsInt ipm_crossover_start_max_optimal_iterations;
   double ipm_crossover_start_max_residual_factor;
   double postsolve_cleanup_near_optimal_max_primal_infeasibility;
+  double postsolve_cleanup_primal_bound_perturbation_multiplier;
   // Not an option: the near-optimal threshold of dual simplex, set from
   // ipm_cleanup_near_optimal_max_primal_infeasibility during the
   // clean-up after an imprecise IPM crossover, and from
@@ -675,6 +676,7 @@ struct HighsOptionsStruct {
         ipm_crossover_start_max_optimal_iterations(-1),
         ipm_crossover_start_max_residual_factor(10),
         postsolve_cleanup_near_optimal_max_primal_infeasibility(1e3),
+        postsolve_cleanup_primal_bound_perturbation_multiplier(0.0),
         simplex_near_optimal_max_primal_infeasibility(1e-3),
         simplex_scale_strategy(0),
         simplex_crash_strategy(0),
@@ -1162,6 +1164,16 @@ class HighsOptions : public HighsOptionsStruct {
         "LP)",
         advanced, &postsolve_cleanup_near_optimal_max_primal_infeasibility, 0.0,
         1e3, kHighsInf);
+    records.push_back(record_double);
+
+    record_double = new OptionRecordDouble(
+        "postsolve_cleanup_primal_bound_perturbation_multiplier",
+        "In the simplex clean-up of the original LP after postsolve, upper "
+        "limit on primal_simplex_bound_perturbation_multiplier: 0 (default) "
+        "=> no bound perturbation, as removing it can leave many primal "
+        "infeasibilities that dual simplex has to repair",
+        advanced, &postsolve_cleanup_primal_bound_perturbation_multiplier, 0.0,
+        0.0, kHighsInf);
     records.push_back(record_double);
 
     record_int = new OptionRecordInt(
