@@ -2542,3 +2542,53 @@ TEST_CASE("fix-presolve-sense", "[highs_test_presolve]") {
 
   h.resetThreadScheduler(true);
 }
+
+TEST_CASE("user-postsolve-cleanup-near-optimal-threshold",
+          "[highs_test_presolve]") {
+  // Highs::postsolve, called by the user after solving the presolved LP
+  // separately, must clean up with the same near-optimal threshold as
+  // the postsolve of Highs::run:
+  // postsolve_cleanup_near_optimal_max_primal_infeasibility replaces
+  // simplex_near_optimal_max_primal_infeasibility while the original LP
+  // is solved from the postsolve basis, and is restored afterwards
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  for (const double threshold : {5.0, 1e3}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    REQUIRE(highs.setOptionValue(
+                "postsolve_cleanup_near_optimal_max_primal_infeasibility",
+                threshold) == HighsStatus::kOk);
+    REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+    REQUIRE(highs.presolve() == HighsStatus::kOk);
+    REQUIRE(highs.getModelPresolveStatus() == HighsPresolveStatus::kReduced);
+    Highs reduced;
+    reduced.setOptionValue("output_flag", dev_run);
+    reduced.setOptionValue("presolve", kHighsOffString);
+    REQUIRE(reduced.passModel(highs.getPresolvedLp()) == HighsStatus::kOk);
+    REQUIRE(reduced.run() == HighsStatus::kOk);
+    REQUIRE(reduced.getModelStatus() == HighsModelStatus::kOptimal);
+    std::vector<double> seen;
+    highs.setCallback([&](int callback_type, const std::string& message,
+                          const HighsCallbackOutput*, HighsCallbackInput*,
+                          void*) {
+      if (callback_type != kCallbackLogging) return;
+      if (message.find(
+              "Solving the original LP from the solution after postsolve") !=
+          std::string::npos)
+        seen.push_back(
+            highs.getOptions().simplex_near_optimal_max_primal_infeasibility);
+    });
+    highs.startCallback(kCallbackLogging);
+    REQUIRE(highs.postsolve(reduced.getSolution(), reduced.getBasis()) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    // The basis is valid, so the original LP is solved once from it
+    REQUIRE(seen.size() == 1);
+    REQUIRE(seen[0] == threshold);
+    // and the threshold of later solves is the default again
+    REQUIRE(highs.getOptions().simplex_near_optimal_max_primal_infeasibility ==
+            1e-3);
+  }
+}

@@ -5091,6 +5091,13 @@ HighsStatus Highs::callRunPostsolve(const HighsSolution& solution,
         // Use any pivot threshold resulting from solving the presolved LP
         // if (factor_pivot_threshold > 0)
         //    options_.factor_pivot_threshold = factor_pivot_threshold;
+        // The postsolve basis is usually near-optimal: as after the
+        // postsolve of run(), its own threshold decides whether dual
+        // simplex skips the cost perturbation and uses Devex for the
+        // initial DSE weights
+        options_undo.set(
+            options_.simplex_near_optimal_max_primal_infeasibility,
+            options_.postsolve_cleanup_near_optimal_max_primal_infeasibility);
         // The basis returned from postsolve is just basic/nonbasic
         // and EKK expects a refined basis, so set it up now
         HighsLp& incumbent_lp = model_.lp_;

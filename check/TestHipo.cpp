@@ -2,6 +2,7 @@
 #include <iostream>
 #include <limits>
 #include <set>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -494,6 +495,86 @@ TEST_CASE("test-hipo-graph-reduction", "[highs_hipo]") {
     REQUIRE(*distinct.begin() == 0);
     REQUIRE(*distinct.rbegin() == n - 1);
   }
+}
+
+// Number of edges that eliminating the vertices in the order perm adds
+static size_t eliminationFill(const hipo::Int n,
+                              const std::vector<hipo::Int>& ptr,
+                              const std::vector<hipo::Int>& rows,
+                              const std::vector<hipo::Int>& perm) {
+  std::vector<std::set<hipo::Int>> adj(n);
+  for (hipo::Int v = 0; v < n; v++)
+    adj[v].insert(rows.begin() + ptr[v], rows.begin() + ptr[v + 1]);
+  std::vector<bool> eliminated(n, false);
+  size_t fill = 0;
+  for (const hipo::Int v : perm) {
+    std::vector<hipo::Int> later;
+    for (const hipo::Int u : adj[v])
+      if (!eliminated[u]) later.push_back(u);
+    for (size_t i = 0; i < later.size(); i++)
+      for (size_t j = i + 1; j < later.size(); j++)
+        if (adj[later[i]].insert(later[j]).second) {
+          adj[later[j]].insert(later[i]);
+          fill++;
+        }
+    eliminated[v] = true;
+  }
+  return fill;
+}
+
+TEST_CASE("test-hipo-graph-reduction-ordering", "[highs_hipo]") {
+  // reorderMetis orders the vertices of degree <= 2 that the graph reduction
+  // eliminates first, in the order of the reduction, and gives METIS only
+  // the core: a long path (empty core) is ordered without fill, which nested
+  // dissection of the whole path does not do
+  if (!HighsExternalApi::isAvailable<HighsExtras::metis>()) return;
+  using Edges = std::vector<std::pair<hipo::Int, hipo::Int>>;
+  std::vector<hipo::Int> ptr, rows;
+  hipo::FHsolver FH;
+
+  const hipo::Int n_path = 2000;
+  Edges path;
+  for (hipo::Int i = 1; i < n_path; i++) path.push_back({i - 1, i});
+  fullGraph(n_path, path, ptr, rows);
+  std::vector<hipo::Int> perm(n_path, -1);
+  REQUIRE(FH.reorderMetis(n_path, ptr.back(), rows.data(), ptr.data(),
+                          perm.data(), true, 0) == 0);
+  REQUIRE(eliminationFill(n_path, ptr, rows, perm) == 0);
+
+  // A grid with paths hanging from its corners: the paths come first in the
+  // permutation, in the order of the reduction, then the grid
+  const hipo::Int m = 20;
+  const hipo::Int n_grid = m * m;
+  const hipo::Int tail = 30;
+  const hipo::Int n = n_grid + 4 * tail;
+  Edges edges;
+  for (hipo::Int k = 0; k < n_grid; k++) {
+    if (k % m < m - 1) edges.push_back({k, k + 1});
+    if (k + m < n_grid) edges.push_back({k, k + m});
+  }
+  const hipo::Int corner[4] = {0, m - 1, n_grid - m, n_grid - 1};
+  for (hipo::Int c = 0; c < 4; c++) {
+    hipo::Int previous = corner[c];
+    for (hipo::Int i = 0; i < tail; i++) {
+      const hipo::Int v = n_grid + c * tail + i;
+      edges.push_back({previous, v});
+      previous = v;
+    }
+  }
+  fullGraph(n, edges, ptr, rows);
+  hipo::GraphReduction reduction;
+  reduction.run(n, ptr.data(), rows.data());
+  const std::vector<hipo::Int>& eliminated = reduction.eliminated();
+  REQUIRE(eliminated.size() >= static_cast<size_t>(4 * tail));
+  perm.assign(n, -1);
+  REQUIRE(FH.reorderMetis(n, ptr.back(), rows.data(), ptr.data(), perm.data(),
+                          true, 0) == 0);
+  REQUIRE(std::vector<hipo::Int>(
+              perm.begin(), perm.begin() + eliminated.size()) == eliminated);
+  std::set<hipo::Int> distinct(perm.begin(), perm.end());
+  REQUIRE(distinct.size() == static_cast<size_t>(n));
+  REQUIRE(*distinct.begin() == 0);
+  REQUIRE(*distinct.rbegin() == n - 1);
 }
 
 TEST_CASE("test-hipo-linear-solver", "[highs_hipo]") {
@@ -1069,4 +1150,76 @@ TEST_CASE("test-hipo-parallel-vectors", "[highs_hipo]") {
   REQUIRE(iterations[0] == iterations[1]);
   REQUIRE(solution[0].col_value == solution[1].col_value);
   REQUIRE(solution[0].row_dual == solution[1].row_dual);
+}
+
+TEST_CASE("test-hipo-ordering-log-timeless", "[highs_hipo]") {
+  // HiPO logs each ordering it tries with its times, but not with
+  // timeless_log, whose log must not depend on the run
+  for (const std::string timeless : {kHighsOffString, kHighsOnString}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+    highs.setOptionValue("timeless_log", timeless);
+    // The orderings are logged at development level
+    highs.setOptionValue("log_dev_level", kHighsLogDevLevelInfo);
+    std::vector<std::string> finished;
+    highs.setCallback([&](int callback_type, const std::string& message,
+                          const HighsCallbackOutput*, HighsCallbackInput*,
+                          void*) {
+      if (callback_type != kCallbackLogging) return;
+      if (message.find("Finished ") != std::string::npos)
+        finished.push_back(message);
+    });
+    highs.startCallback(kCallbackLogging);
+    REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                            "/check/instances/25fv47.mps") == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(!finished.empty());
+    for (const std::string& line : finished) {
+      CAPTURE(line);
+      REQUIRE((line.find(": ordering ") != std::string::npos) ==
+              (timeless == kHighsOffString));
+      REQUIRE((line.find(", symbolic ") != std::string::npos) ==
+              (timeless == kHighsOffString));
+    }
+    highs.resetThreadScheduler(true);
+  }
+}
+
+TEST_CASE("test-hipo-engine-dispatch", "[highs_hipo]") {
+  // hipo_engine selects the engine that runs: each logs its name
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", true);
+    highs.setOptionValue("log_to_console", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    highs.setOptionValue("run_crossover", kHighsOffString);
+    REQUIRE(highs.setOptionValue("hipo_engine", engine) == HighsStatus::kOk);
+    std::vector<std::string> engine_lines;
+    highs.setCallback([&](int callback_type, const std::string& message,
+                          const HighsCallbackOutput*, HighsCallbackInput*,
+                          void*) {
+      if (callback_type != kCallbackLogging) return;
+      if (message.find("Engine:") != std::string::npos)
+        engine_lines.push_back(message);
+    });
+    highs.startCallback(kCallbackLogging);
+    REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                            "/check/instances/afiro.mps") == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    CAPTURE(engine);
+    REQUIRE(engine_lines.size() == 1);
+    // the line comes in a block of the log
+    const std::string& block = engine_lines[0];
+    std::istringstream line(block.substr(block.find("Engine:")));
+    std::string label, name;
+    line >> label >> name;
+    REQUIRE(label == "Engine:");
+    REQUIRE(name == engine);
+    highs.resetThreadScheduler(true);
+  }
 }

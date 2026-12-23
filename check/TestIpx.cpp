@@ -210,3 +210,44 @@ TEST_CASE("ipx-diverging-infeasible", "[highs_ipx]") {
   h.run();
   REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
 }
+
+// gtopt fork: the clean-up of the original LP after postsolve runs dual
+// simplex with postsolve_cleanup_near_optimal_max_primal_infeasibility as its
+// near-optimal threshold, which is then restored. The threshold is read from
+// the log callback when the clean-up says that it starts
+TEST_CASE("postsolve-cleanup-near-optimal-threshold", "[highs_ipx]") {
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  for (const std::string solver : {"simplex", "ipx"}) {
+    for (const double threshold : {1e-3, 5.0, 1e3}) {
+      Highs h;
+      h.setOptionValue("output_flag", true);
+      h.setOptionValue("log_to_console", dev_run);
+      h.setOptionValue("solver", solver);
+      REQUIRE(h.setOptionValue(
+                  "postsolve_cleanup_near_optimal_max_primal_infeasibility",
+                  threshold) == HighsStatus::kOk);
+      REQUIRE(h.readModel(filename) == HighsStatus::kOk);
+      std::vector<double> seen;
+      h.setCallback([&](int callback_type, const std::string& message,
+                        const HighsCallbackOutput*, HighsCallbackInput*,
+                        void*) {
+        if (callback_type != kCallbackLogging) return;
+        if (message.find(
+                "Solving the original LP from the solution after postsolve") !=
+            std::string::npos)
+          seen.push_back(
+              h.getOptions().simplex_near_optimal_max_primal_infeasibility);
+      });
+      h.startCallback(kCallbackLogging);
+      REQUIRE(h.run() == HighsStatus::kOk);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      // 25fv47 is reduced by presolve, so there is one clean-up
+      REQUIRE(seen.size() == 1);
+      REQUIRE(seen[0] == threshold);
+      // and the threshold of later solves is the default again
+      REQUIRE(h.getOptions().simplex_near_optimal_max_primal_infeasibility ==
+              1e-3);
+    }
+  }
+}
