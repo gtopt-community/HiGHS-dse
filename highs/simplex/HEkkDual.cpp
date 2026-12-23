@@ -1720,19 +1720,22 @@ void HEkkDual::chooseColumn(HVector* row_ep) {
           ekk_instance_.analysis_.num_improve_choose_column_row_call++;
           improveChooseColumnRow(row_ep);
         } else {
-          // Remove the pivot
+          // Remove the pivot, and every other entry that would be rejected
+          // by the same test. Removing only the pivot repeats the whole
+          // ratio test once per rejected candidate: with thousands of
+          // them, one iteration takes many seconds
           ekk_instance_.analysis_.num_remove_pivot_from_pack++;
+          HighsInt new_pack_count = 0;
           for (HighsInt i = 0; i < dualRow.packCount; i++) {
-            if (dualRow.packIndex[i] == dualRow.workPivot) {
-              dualRow.packIndex[i] = dualRow.packIndex[dualRow.packCount - 1];
-              dualRow.packValue[i] = dualRow.packValue[dualRow.packCount - 1];
-              dualRow.packCount--;
-              if (chuzc_pass == 0 && debug_small_pivot_issue_report)
-                printf(": removing pivot gives pack count = %6d",
-                       (int)dualRow.packCount);
-              break;
-            }
+            if (dualRow.packIndex[i] == dualRow.workPivot ||
+                std::abs(row_ep_scale * dualRow.packValue[i]) <=
+                    growth_tolerance)
+              continue;
+            dualRow.packIndex[new_pack_count] = dualRow.packIndex[i];
+            dualRow.packValue[new_pack_count] = dualRow.packValue[i];
+            new_pack_count++;
           }
+          dualRow.packCount = new_pack_count;
           if (chuzc_pass == 0 && debug_small_pivot_issue_report)
             printf(" so %s\n", dualRow.packCount > 0 ? "repeat CHUZC"
                                                      : "consider unbounded");
