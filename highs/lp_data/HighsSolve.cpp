@@ -359,6 +359,8 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
                 options.hipo_crossover_shortcut_cleanup_max_work;
           return_status = simplexSolve();
           ekk.solve_work_limit_ = kHighsInf;
+          const bool primal_cleanup =
+              options.simplex_strategy == kSimplexStrategyPrimal;
           options.simplex_strategy = simplex_strategy;
           options.dual_simplex_cost_perturbation_multiplier =
               cost_perturbation_multiplier;
@@ -391,6 +393,23 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
             }
           }
           if (return_status == HighsStatus::kError) return return_status;
+          // Primal simplex can wrongly find an LP with very large primal
+          // values infeasible or unbounded, so dual simplex has to confirm it
+          const HighsModelStatus cleanup_status = solver_object.model_status_;
+          if (crossover_basis && primal_cleanup &&
+              simplex_strategy != kSimplexStrategyPrimal &&
+              (cleanup_status == HighsModelStatus::kInfeasible ||
+               cleanup_status == HighsModelStatus::kUnbounded ||
+               cleanup_status == HighsModelStatus::kUnboundedOrInfeasible)) {
+            highsLogUser(options.log_options, HighsLogType::kInfo,
+                         "Primal simplex clean-up finds the LP %s: confirm it "
+                         "with dual simplex\n",
+                         utilModelStatusToString(cleanup_status).c_str());
+            options.simplex_strategy = kSimplexStrategyDual;
+            return_status = simplexSolve();
+            options.simplex_strategy = simplex_strategy;
+            if (return_status == HighsStatus::kError) return return_status;
+          }
         }  // options.run_crossover == kHighsOnString
            // clang-format off
       }  // unwelcome_ipx_status

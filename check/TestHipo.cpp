@@ -1237,6 +1237,36 @@ TEST_CASE("test-hipo-large-solution-not-infeasible", "[highs_hipo]") {
   }
 }
 
+TEST_CASE("test-hipo-cleanup-large-solution", "[highs_hipo]") {
+  // The LP is feasible, with primal values that grow a thousandfold from one
+  // row to the next. Primal simplex finds it infeasible: as the clean-up after
+  // crossover, dual simplex has to confirm that
+  const std::string model =
+      std::string(HIGHS_DIR) + "/check/instances/cleanup-large-solution.mps";
+  Highs simplex;
+  simplex.setOptionValue("output_flag", dev_run);
+  REQUIRE(simplex.readModel(model) == HighsStatus::kOk);
+  REQUIRE(simplex.run() == HighsStatus::kOk);
+  REQUIRE(simplex.getModelStatus() == HighsModelStatus::kOptimal);
+  const double objective = simplex.getObjectiveValue();
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    CAPTURE(engine);
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    highs.setOptionValue("hipo_engine", engine);
+    highs.setOptionValue("presolve", kHighsOffString);
+    REQUIRE(highs.setOptionValue("ipm_cleanup_simplex_strategy",
+                                 HighsInt{kSimplexStrategyPrimal}) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.readModel(model) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(std::fabs(highs.getObjectiveValue() - objective) <
+            1e-6 * std::fabs(objective));
+  }
+}
+
 TEST_CASE("test-hipo-nearly-dependent-rows", "[highs_hipo]") {
   // x - y = 1, x - (1 - 1e-8) y = 2 has the solution y = 1e8, x = 1e8 + 1, but
   // the factorisation of IPX finds the rows dependent and inconsistent
