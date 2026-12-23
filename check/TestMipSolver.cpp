@@ -4229,3 +4229,59 @@ TEST_CASE("mip-empty-constraint-matrix", "[highs_test_mip_solver]") {
   lp.integrality_ = {HighsVarType::kSemiInteger};
   solveEmpty(lp, HighsModelStatus::kOptimal, 0);
 }
+
+TEST_CASE("issue-3635", "[highs_test_mip_solver]") {
+  // A fractional implied bound of an integer column gave a cut that was
+  // wrongly taken as integral, and cut off the optimum
+  for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                            "/check/instances/3635.mps") == HighsStatus::kOk);
+    solve(highs, presolve, HighsModelStatus::kOptimal, 223.625);
+  }
+}
+
+TEST_CASE("issue-3725", "[highs_test_mip_solver]") {
+  // With an orbitope, solutions with fractional integer columns were offered,
+  // and rejected with a warning only after postsolve
+  Highs highs;
+  highs.setOptionValue("output_flag", true);
+  highs.setOptionValue("log_to_console", dev_run);
+  std::string log;
+  HighsCallbackFunctionType logging =
+      [&log](int callback_type, const std::string& message,
+             const HighsCallbackOutput*, HighsCallbackInput*,
+             void*) { log += message; };
+  highs.setCallback(logging);
+  highs.startCallback(kCallbackLogging);
+  REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                          "/check/instances/3725.lp") == HighsStatus::kOk);
+  solve(highs, kHighsOnString, HighsModelStatus::kOptimal, -386);
+  REQUIRE(log.find("Optimal") != std::string::npos);
+  REQUIRE(log.find("untransformed violations") == std::string::npos);
+}
+
+TEST_CASE("issue-3629", "[highs_test_mip_solver]") {
+  // With the doubleton equation rule off, sparsify met an equation left with
+  // one nonzero and indexed a column that did not exist
+  HighsLp lp;
+  lp.num_col_ = 4;
+  lp.num_row_ = 3;
+  lp.col_cost_ = {-1, 0, 0, 0};
+  lp.col_lower_ = {-kHighsInf, 0, 0, -kHighsInf};
+  lp.col_upper_ = {-3, 1, kHighsInf, kHighsInf};
+  lp.row_lower_ = {1.25, 1.25, -0.25};
+  lp.row_upper_ = {1.25, 1.25, -0.25};
+  lp.a_matrix_.start_ = {0, 3, 6, 9, 11};
+  lp.a_matrix_.index_ = {0, 1, 2, 0, 1, 2, 0, 1, 2, 1, 2};
+  lp.a_matrix_.value_ = {-0.25, -0.25, 0.25, -0.25, -0.25, 0.25,
+                         0.25,  -0.25, -0.5, 0.5,   0.75};
+  lp.integrality_ = {HighsVarType::kContinuous, HighsVarType::kInteger,
+                     HighsVarType::kInteger, HighsVarType::kContinuous};
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  highs.setOptionValue("presolve_rule_off", 512);
+  REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+  solve(highs, kHighsOnString, HighsModelStatus::kOptimal, 3);
+}
