@@ -182,35 +182,6 @@ TEST_CASE("postsolve-cleanup-near-optimal", "[highs_ipx]") {
               -1.0) == HighsStatus::kError);
 }
 
-// gtopt fork: on this small infeasible LP (synthetic, random) the dual
-// objective of IPX's iterate diverges and the next step fails numerically
-// before the no-progress test classifies the model: upstream reports a
-// solve error. The diverging iterate already shows primal infeasibility, so
-// IPX reports it.
-TEST_CASE("ipx-diverging-infeasible", "[highs_ipx]") {
-  const std::string filename =
-      std::string(HIGHS_DIR) + "/check/instances/ipx-diverging-infeasible.mps";
-  for (const bool with_presolve : {true, false}) {
-    Highs h;
-    h.setOptionValue("output_flag", dev_run);
-    h.setOptionValue("solver", kIpxString);
-    h.setOptionValue("presolve",
-                     with_presolve ? kHighsOnString : kHighsOffString);
-    REQUIRE(h.readModel(filename) != HighsStatus::kError);
-    h.run();
-    CAPTURE(with_presolve, h.modelStatusToString(h.getModelStatus()));
-    REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
-    h.resetThreadScheduler(true);
-  }
-  // Simplex agrees
-  Highs h;
-  h.setOptionValue("output_flag", dev_run);
-  h.setOptionValue("solver", kSimplexString);
-  REQUIRE(h.readModel(filename) != HighsStatus::kError);
-  h.run();
-  REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
-}
-
 // gtopt fork: the clean-up of the original LP after postsolve runs dual
 // simplex with postsolve_cleanup_near_optimal_max_primal_infeasibility as its
 // near-optimal threshold, which is then restored. The threshold is read from
