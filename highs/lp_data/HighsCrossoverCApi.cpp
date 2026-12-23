@@ -97,10 +97,24 @@ void restoreIgnoredEntries(const HighsXoverProblem& prob,
   }
 }
 
+// How highs_xover_compute_v3 stops. The other functions do not, and do not
+// distinguish the time limit
+struct StopControl {
+  bool distinct_status = false;
+  HighsXoverShouldStop should_stop = nullptr;
+  void* user_data = nullptr;
+  bool stopped = false;
+  bool poll() {
+    if (!stopped && should_stop != nullptr)
+      stopped = should_stop(user_data) != 0;
+    return stopped;
+  }
+};
+
 int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
                     const HighsXoverOptions* opts, HighsXoverResult* out,
-                    HighsXoverStats* stats, char* err_buf,
-                    int32_t err_buf_size);
+                    HighsXoverStats* stats, char* err_buf, int32_t err_buf_size,
+                    StopControl& stop);
 
 }  // namespace
 
@@ -111,7 +125,22 @@ int32_t highs_xover_compute_v2(const HighsXoverProblem* prob,
                                const HighsXoverOptions* opts,
                                HighsXoverResult* out, HighsXoverStats* stats,
                                char* err_buf, int32_t err_buf_size) {
-  return computeImpl(prob, pt, opts, out, stats, err_buf, err_buf_size);
+  StopControl stop;
+  return computeImpl(prob, pt, opts, out, stats, err_buf, err_buf_size, stop);
+}
+
+int32_t highs_xover_compute_v3(const HighsXoverProblem* prob,
+                               const HighsXoverPoint* pt,
+                               const HighsXoverOptions* opts,
+                               HighsXoverShouldStop should_stop,
+                               void* user_data, HighsXoverResult* out,
+                               HighsXoverStats* stats, char* err_buf,
+                               int32_t err_buf_size) {
+  StopControl stop;
+  stop.distinct_status = true;
+  stop.should_stop = should_stop;
+  stop.user_data = user_data;
+  return computeImpl(prob, pt, opts, out, stats, err_buf, err_buf_size, stop);
 }
 
 uint32_t highs_xover_abi_version(void) { return HIGHS_XOVER_ABI_VERSION; }
@@ -129,15 +158,17 @@ const char* highs_xover_build_info(void) {
 int32_t highs_xover_compute(const HighsXoverProblem* prob,
                             const HighsXoverPoint* pt, HighsXoverResult* out,
                             char* err_buf, int32_t err_buf_size) {
-  return computeImpl(prob, pt, nullptr, out, nullptr, err_buf, err_buf_size);
+  StopControl stop;
+  return computeImpl(prob, pt, nullptr, out, nullptr, err_buf, err_buf_size,
+                     stop);
 }
 
 namespace {
 
 int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
                     const HighsXoverOptions* opts, HighsXoverResult* out,
-                    HighsXoverStats* stats, char* err_buf,
-                    int32_t err_buf_size) {
+                    HighsXoverStats* stats, char* err_buf, int32_t err_buf_size,
+                    StopControl& stop) {
   if (stats != nullptr) {
     *stats = HighsXoverStats{};
     stats->crossover_status = HIGHS_XOVER_STATUS_FAILURE;
@@ -333,10 +364,64 @@ int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
                   "infinite lower bounds or large values)");
     }
 
+    // The interrupt callbacks of HiGHS reach the push loops of crossover and
+    // the simplex iterations
+    if (stop.should_stop != nullptr) {
+      highs.setCallback([&stop](int, const std::string&,
+                                const HighsCallbackOutput*,
+                                HighsCallbackInput* data_in, void*) {
+        if (stop.poll() && data_in != nullptr) data_in->user_interrupt = true;
+      });
+      highs.startCallback(kCallbackIpmInterrupt);
+      highs.startCallback(kCallbackSimplexInterrupt);
+      highs.setOptionValue("simplex_callback_frequency", HighsInt{1});
+    }
+    // Whether the phase that has just ended was cut short, rather than failed
+    auto cutShort = [&](int32_t& status) {
+      if (!stop.distinct_status) return false;
+      if (stop.stopped)
+        status = HIGHS_XOVER_STATUS_STOPPED;
+      else if (highs.getModelStatus() == HighsModelStatus::kTimeLimit)
+        status = HIGHS_XOVER_STATUS_TIME_LIMIT;
+      else
+        return false;
+      return true;
+    };
+    auto endWithoutSolution = [&](const int32_t status,
+                                  const std::string& phase) {
+      out->status = status;
+      out->objective = 0.0;
+      out->max_primal_violation = 0.0;
+      out->max_dual_violation = 0.0;
+      out->num_pushes = 0;
+      out->num_iterations = 0;
+      setError(err_buf, err_buf_size,
+               (status == HIGHS_XOVER_STATUS_STOPPED ? "stopped by the caller "
+                                                     : "time limit reached ") +
+                   phase);
+      return status;
+    };
+    int32_t cut_status = HIGHS_XOVER_STATUS_FAILURE;
+    if (stop.poll()) {
+      if (stats != nullptr)
+        stats->crossover_status = HIGHS_XOVER_STATUS_STOPPED;
+      return endWithoutSolution(HIGHS_XOVER_STATUS_STOPPED, "before crossover");
+    }
+
     const auto t_xover = std::chrono::steady_clock::now();
     const HighsStatus xover_status = highs.crossover(start);
     const double xover_time = secondsSince(t_xover);
     if (stats != nullptr) stats->crossover_time = xover_time;
+    // If the limit is reached while the starting basis is constructed,
+    // crossover fails without a model status
+    const bool late_failure = stop.distinct_status &&
+                              xover_status == HighsStatus::kError &&
+                              xover_time >= time_limit;
+    if (cutShort(cut_status) || late_failure) {
+      if (!stop.stopped) cut_status = HIGHS_XOVER_STATUS_TIME_LIMIT;
+      if (stats != nullptr) stats->crossover_status = cut_status;
+      return endWithoutSolution(cut_status, "in crossover");
+    }
 
     auto classify = [&](const HighsModelStatus ms, const double max_primal,
                         const double max_dual) {
@@ -382,6 +467,12 @@ int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
     // error; IPX's own solve polishes this way after crossover too.
     if (cleanup == HIGHS_XOVER_CLEANUP_SIMPLEX &&
         xover_class != HIGHS_XOVER_STATUS_OPTIMAL) {
+      if (stop.poll())
+        return endWithoutSolution(HIGHS_XOVER_STATUS_STOPPED,
+                                  "before the clean-up");
+      if (stop.distinct_status && time_limit <= xover_time)
+        return endWithoutSolution(HIGHS_XOVER_STATUS_TIME_LIMIT,
+                                  "before the clean-up");
       // Automatic = primal simplex: the crossover basis is close to primal
       // feasible (IPX keeps x near the input point) but rarely dual feasible,
       // so dual simplex would need its own phase 1. On the PDLP points we
@@ -410,6 +501,8 @@ int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
         stats->cleanup_iterations =
             static_cast<int32_t>(highs.getInfo().simplex_iteration_count);
       }
+      if (cutShort(cut_status))
+        return endWithoutSolution(cut_status, "in the clean-up");
       if (run_status == HighsStatus::kError ||
           !highs.getSolution().value_valid || !highs.getBasis().valid) {
         return fail(

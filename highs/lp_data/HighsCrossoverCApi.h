@@ -30,14 +30,18 @@
  *   1: highs_xover_abi_version / highs_xover_build_info /
  *      highs_xover_compute;
  *   2: highs_xover_abi_revision / highs_xover_compute_v2 (simplex clean-up
- *      from the crossover basis, HighsXoverOptions, HighsXoverStats). */
-#define HIGHS_XOVER_ABI_REVISION 2
+ *      from the crossover basis, HighsXoverOptions, HighsXoverStats);
+ *   3: highs_xover_compute_v3 (HighsXoverShouldStop,
+ *      HIGHS_XOVER_STATUS_STOPPED, HIGHS_XOVER_STATUS_TIME_LIMIT). */
+#define HIGHS_XOVER_ABI_REVISION 3
 
 /* Outcome status (both the return value of highs_xover_compute and
  * HighsXoverResult::status): */
 #define HIGHS_XOVER_STATUS_OPTIMAL 0
 #define HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL 1
 #define HIGHS_XOVER_STATUS_FAILURE 2
+#define HIGHS_XOVER_STATUS_STOPPED 3    /* only from _v3 */
+#define HIGHS_XOVER_STATUS_TIME_LIMIT 4 /* only from _v3 */
 
 /* Clean-up after IPX crossover (HighsXoverOptions::cleanup): */
 #define HIGHS_XOVER_CLEANUP_NONE 0 /* revision-1 behaviour */
@@ -116,6 +120,9 @@ typedef struct HighsXoverStats {
   double crossover_max_dual_violation;
 } HighsXoverStats;
 
+/* Polled during highs_xover_compute_v3: nonzero = stop */
+typedef int32_t (*HighsXoverShouldStop)(void* user_data);
+
 HIGHS_XOVER_API uint32_t highs_xover_abi_version(void);
 
 /* Additive revision of ABI version 1 (HIGHS_XOVER_ABI_REVISION). */
@@ -163,6 +170,27 @@ HIGHS_XOVER_API int32_t highs_xover_compute_v2(
     const HighsXoverProblem* prob, const HighsXoverPoint* pt,
     const HighsXoverOptions* opts, HighsXoverResult* out,
     HighsXoverStats* stats, char* err_buf, int32_t err_buf_size);
+
+/**
+ * highs_xover_compute_v2 that can be stopped (revision 3). should_stop may be
+ * NULL. Otherwise it is called with user_data, from the thread that solves,
+ * before crossover, while its starting basis is constructed, before each push,
+ * before the clean-up and in each of its simplex iterations. It is not called
+ * again once it has returned nonzero. Single factorizations are not
+ * interrupted.
+ *
+ * Two more values of status:
+ *   3 (HIGHS_XOVER_STATUS_STOPPED): should_stop returned nonzero;
+ *   4 (HIGHS_XOVER_STATUS_TIME_LIMIT): opts->time_limit was reached.
+ * There is no solution then: the output buffers are not written, the other
+ * members of out are zero, and err_buf says in which phase it ended. If
+ * crossover was the phase, stats->crossover_status is that status too.
+ */
+HIGHS_XOVER_API int32_t highs_xover_compute_v3(
+    const HighsXoverProblem* prob, const HighsXoverPoint* pt,
+    const HighsXoverOptions* opts, HighsXoverShouldStop should_stop,
+    void* user_data, HighsXoverResult* out, HighsXoverStats* stats,
+    char* err_buf, int32_t err_buf_size);
 
 #ifdef __cplusplus
 } /* extern "C" */

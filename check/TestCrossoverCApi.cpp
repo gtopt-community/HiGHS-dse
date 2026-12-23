@@ -1,6 +1,9 @@
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Highs.h"
@@ -577,4 +580,217 @@ TEST_CASE("crossover-c-api-tiny-coefficient-matters",
     REQUIRE(std::fabs(b.rc[1] - 9e-4) < 1e-9);
     REQUIRE(std::fabs(b.out.max_dual_violation - 9e-4) < 1e-9);
   }
+}
+
+namespace {
+
+// A transportation LP with num_source * num_sink columns, all of them strictly
+// between their bounds in the point, so that crossover has many pushes and, as
+// there are no duals, the clean-up many iterations
+struct TransportFixture {
+  int32_t num_source = 12, num_sink = 15;
+  std::vector<double> cost, col_lb, col_ub, row_lb, row_ub, a_value, primal;
+  std::vector<int32_t> a_start{0}, a_index;
+  HighsXoverProblem prob{};
+  HighsXoverPoint pt{};
+  TransportFixture() {
+    const int32_t num_col = num_source * num_sink;
+    for (int32_t j = 0; j < num_col; ++j) {
+      cost.push_back(1 + (j * 37 + (j / num_sink) * 11) % 101);
+      col_lb.push_back(0);
+      col_ub.push_back(kHighsInf);
+      primal.push_back(1);
+      a_index.push_back(j / num_sink);
+      a_index.push_back(num_source + j % num_sink);
+      a_value.push_back(1);
+      a_value.push_back(1);
+      a_start.push_back(static_cast<int32_t>(a_index.size()));
+    }
+    row_lb.assign(num_source, num_sink);
+    row_lb.insert(row_lb.end(), num_sink, num_source);
+    row_ub = row_lb;
+    prob.num_col = num_col;
+    prob.num_row = num_source + num_sink;
+    prob.col_cost = cost.data();
+    prob.col_lower = col_lb.data();
+    prob.col_upper = col_ub.data();
+    prob.row_lower = row_lb.data();
+    prob.row_upper = row_ub.data();
+    prob.a_start = a_start.data();
+    prob.a_index = a_index.data();
+    prob.a_value = a_value.data();
+    prob.sense = 1;
+    pt.primal = primal.data();
+  }
+};
+
+struct StopAfter {
+  int calls = 0;
+  int stop_at = 0;  // stop in this call, counted from 1; 0 = never
+  static int32_t poll(void* user_data) {
+    StopAfter& self = *static_cast<StopAfter*>(user_data);
+    ++self.calls;
+    return self.stop_at > 0 && self.calls >= self.stop_at ? 1 : 0;
+  }
+};
+
+HighsXoverOptions cleanupOptions() {
+  HighsXoverOptions opts{};
+  opts.cleanup = HIGHS_XOVER_CLEANUP_SIMPLEX;
+  opts.simplex_strategy = -1;
+  return opts;
+}
+
+// The buffers still hold what the caller put in them
+void fillBuffers(XoverBuffers& b) {
+  std::fill(b.primal.begin(), b.primal.end(), -999.0);
+  std::fill(b.dual.begin(), b.dual.end(), -999.0);
+  std::fill(b.rc.begin(), b.rc.end(), -999.0);
+  std::fill(b.col_status.begin(), b.col_status.end(), -1);
+  std::fill(b.row_status.begin(), b.row_status.end(), -1);
+}
+
+void requireNoSolution(const XoverBuffers& b, const int32_t status) {
+  REQUIRE(b.out.status == status);
+  for (const double v : b.primal) REQUIRE(v == -999.0);
+  for (const double v : b.dual) REQUIRE(v == -999.0);
+  for (const double v : b.rc) REQUIRE(v == -999.0);
+  for (const int32_t s : b.col_status) REQUIRE(s == -1);
+  for (const int32_t s : b.row_status) REQUIRE(s == -1);
+  REQUIRE(b.out.objective == 0);
+  REQUIRE(b.out.num_pushes == 0);
+  REQUIRE(b.out.num_iterations == 0);
+}
+
+}  // namespace
+
+TEST_CASE("crossover-c-api-v3-same-as-v2", "[highs_crossover_c_api]") {
+  // Without a callback, or with one that never stops, v3 is v2
+  REQUIRE(highs_xover_abi_revision() >= 3);
+  REQUIRE(highs_xover_abi_version() == 1);
+  TransportFixture f;
+  char err[256];
+  const HighsXoverOptions cleanup = cleanupOptions();
+  for (const HighsXoverOptions* opts :
+       {static_cast<const HighsXoverOptions*>(nullptr), &cleanup}) {
+    XoverBuffers v2(f.prob), v3(f.prob), polled(f.prob);
+    HighsXoverStats st2{}, st3{}, stp{};
+    const int32_t rc2 = highs_xover_compute_v2(&f.prob, &f.pt, opts, &v2.out,
+                                               &st2, err, sizeof(err));
+    REQUIRE(rc2 == (opts ? HIGHS_XOVER_STATUS_OPTIMAL
+                         : HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL));
+    REQUIRE(highs_xover_compute_v3(&f.prob, &f.pt, opts, nullptr, nullptr,
+                                   &v3.out, &st3, err, sizeof(err)) == rc2);
+    StopAfter never;
+    REQUIRE(highs_xover_compute_v3(&f.prob, &f.pt, opts, StopAfter::poll,
+                                   &never, &polled.out, &stp, err,
+                                   sizeof(err)) == rc2);
+    // Polled at least once for each push, and for each clean-up iteration
+    REQUIRE(never.calls >= v2.out.num_pushes + st2.cleanup_iterations);
+    for (const XoverBuffers* b : {&v3, &polled}) {
+      REQUIRE(b->primal == v2.primal);
+      REQUIRE(b->dual == v2.dual);
+      REQUIRE(b->rc == v2.rc);
+      REQUIRE(b->col_status == v2.col_status);
+      REQUIRE(b->row_status == v2.row_status);
+      REQUIRE(b->out.objective == v2.out.objective);
+      REQUIRE(b->out.num_pushes == v2.out.num_pushes);
+      REQUIRE(b->out.num_iterations == v2.out.num_iterations);
+    }
+    REQUIRE(st3.crossover_status == st2.crossover_status);
+    REQUIRE(st3.cleanup_iterations == st2.cleanup_iterations);
+    REQUIRE(stp.cleanup_iterations == st2.cleanup_iterations);
+  }
+}
+
+TEST_CASE("crossover-c-api-v3-stop", "[highs_crossover_c_api]") {
+  TransportFixture f;
+  char err[256];
+  const HighsXoverOptions opts = cleanupOptions();
+  // Polls of crossover alone, and in total
+  StopAfter crossover_only, all;
+  XoverBuffers full(f.prob);
+  HighsXoverStats full_stats{};
+  highs_xover_compute_v3(&f.prob, &f.pt, nullptr, StopAfter::poll,
+                         &crossover_only, &full.out, nullptr, err, sizeof(err));
+  REQUIRE(highs_xover_compute_v3(&f.prob, &f.pt, &opts, StopAfter::poll, &all,
+                                 &full.out, &full_stats, err,
+                                 sizeof(err)) == HIGHS_XOVER_STATUS_OPTIMAL);
+  REQUIRE(crossover_only.calls > 20);
+  REQUIRE(all.calls > crossover_only.calls + 4);
+
+  const int first = 1;
+  const int middle = crossover_only.calls / 2;
+  const int before_cleanup = crossover_only.calls + 1;
+  const int in_cleanup = (crossover_only.calls + 1 + all.calls) / 2;
+  for (const int stop_at : {first, middle, before_cleanup, in_cleanup}) {
+    CAPTURE(stop_at, crossover_only.calls, all.calls);
+    XoverBuffers b(f.prob);
+    fillBuffers(b);
+    HighsXoverStats st{};
+    StopAfter stop;
+    stop.stop_at = stop_at;
+    const int32_t status =
+        highs_xover_compute_v3(&f.prob, &f.pt, &opts, StopAfter::poll, &stop,
+                               &b.out, &st, err, sizeof(err));
+    INFO("err = " << err);
+    REQUIRE(status == HIGHS_XOVER_STATUS_STOPPED);
+    requireNoSolution(b, HIGHS_XOVER_STATUS_STOPPED);
+    REQUIRE(std::string(err).find("stopped by the caller") == 0);
+    // It stops at once
+    REQUIRE(stop.calls == stop_at);
+    if (stop_at <= middle) {
+      REQUIRE(st.crossover_status == HIGHS_XOVER_STATUS_STOPPED);
+    } else {
+      REQUIRE(st.crossover_status == full_stats.crossover_status);
+    }
+    REQUIRE(st.cleanup_run == (stop_at == in_cleanup ? 1 : 0));
+    if (stop_at == in_cleanup)
+      REQUIRE(st.cleanup_iterations < full_stats.cleanup_iterations);
+  }
+}
+
+TEST_CASE("crossover-c-api-v3-time-limit", "[highs_crossover_c_api]") {
+  TransportFixture f;
+  char err[256];
+  HighsXoverOptions opts = cleanupOptions();
+  opts.time_limit = 1e-9;
+  XoverBuffers b(f.prob);
+  fillBuffers(b);
+  HighsXoverStats st{};
+  const int32_t status = highs_xover_compute_v3(
+      &f.prob, &f.pt, &opts, nullptr, nullptr, &b.out, &st, err, sizeof(err));
+  INFO("err = " << err);
+  REQUIRE(status == HIGHS_XOVER_STATUS_TIME_LIMIT);
+  requireNoSolution(b, HIGHS_XOVER_STATUS_TIME_LIMIT);
+  REQUIRE(st.crossover_status == HIGHS_XOVER_STATUS_TIME_LIMIT);
+  REQUIRE(st.cleanup_run == 0);
+  // The older function keeps its status
+  REQUIRE(highs_xover_compute_v2(&f.prob, &f.pt, &opts, &b.out, nullptr, err,
+                                 sizeof(err)) == HIGHS_XOVER_STATUS_FAILURE);
+
+  // The limit is reached in the clean-up: the callback waits there
+  opts.time_limit = 0.5;
+  struct Wait {
+    int calls = 0;
+    int wait_at = 0;
+  } wait;
+  StopAfter crossover_only;
+  highs_xover_compute_v3(&f.prob, &f.pt, nullptr, StopAfter::poll,
+                         &crossover_only, &b.out, nullptr, err, sizeof(err));
+  wait.wait_at = crossover_only.calls + 3;
+  fillBuffers(b);
+  const int32_t cleanup_status = highs_xover_compute_v3(
+      &f.prob, &f.pt, &opts,
+      [](void* user_data) -> int32_t {
+        Wait& self = *static_cast<Wait*>(user_data);
+        if (++self.calls == self.wait_at)
+          std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        return 0;
+      },
+      &wait, &b.out, &st, err, sizeof(err));
+  INFO("err = " << err);
+  REQUIRE(cleanup_status == HIGHS_XOVER_STATUS_TIME_LIMIT);
+  requireNoSolution(b, HIGHS_XOVER_STATUS_TIME_LIMIT);
+  REQUIRE(st.cleanup_run == 1);
 }
