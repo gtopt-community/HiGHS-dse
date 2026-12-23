@@ -71,6 +71,14 @@ const HighsInt kDualSimplexStallLimitDefault = 1000;
 // dual_steepest_edge_initial_weights): compute the exact weights (one
 // BTRAN per row, the v1.16.1 behaviour), start with unit weights
 // (steepest edge with unit initial norms), or use Devex for the solve
+enum MipRootDiving : HighsInt {
+  kMipRootDivingMin = 0,
+  kMipRootDivingOff = kMipRootDivingMin,
+  kMipRootDivingEarly,  // 1: before root separation
+  kMipRootDivingLate,   // 2: after the other root heuristics
+  kMipRootDivingMax = kMipRootDivingLate
+};
+
 enum DualSteepestEdgeInitialWeights {
   kDualSteepestEdgeInitialWeightsMin = 0,
   kDualSteepestEdgeInitialWeightsExact = kDualSteepestEdgeInitialWeightsMin,

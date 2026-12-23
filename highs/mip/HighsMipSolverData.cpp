@@ -2361,7 +2361,8 @@ restart:
   if (mipsolver.options_mip_->mip_heuristic_run_shifting)
     heuristics.shifting(worker, firstlpsol);
   heuristics.flushStatistics(mipsolver, worker);
-  if (mipsolver.options_mip_->mip_heuristic_run_root_diving &&
+  if (mipsolver.options_mip_->mip_heuristic_root_diving ==
+          kMipRootDivingEarly &&
       !mipsolver.submip && upper_limit == kHighsInf) {
     heuristics.rootDiving(worker);
     heuristics.flushStatistics(mipsolver, worker);
@@ -2565,12 +2566,6 @@ restart:
     heuristics.shifting(worker, rootlpsol);
     heuristics.flushStatistics(mipsolver, worker);
   }
-  if (mipsolver.options_mip_->mip_heuristic_run_root_diving &&
-      !mipsolver.submip && upper_limit == kHighsInf) {
-    heuristics.rootDiving(worker);
-    heuristics.flushStatistics(mipsolver, worker);
-    if (checkLimits()) return clockOff(profiling);
-  }
 
   if (!analyticCenterComputed && compute_analytic_centre) {
     if (checkLimits()) return clockOff(profiling);
@@ -2696,6 +2691,14 @@ restart:
     heuristics.feasibilityPump(worker);
     profiling->stop(kMipClockRootFeasibilityPump);
     heuristics.flushStatistics(mipsolver, worker);
+
+    if (mipsolver.options_mip_->mip_heuristic_root_diving ==
+            kMipRootDivingLate &&
+        upper_limit == kHighsInf) {
+      if (checkLimits()) return clockOff(profiling);
+      heuristics.rootDiving(worker);
+      heuristics.flushStatistics(mipsolver, worker);
+    }
 
     if (checkLimits()) return clockOff(profiling);
     profiling->start(kMipClockEvaluateRootLp);

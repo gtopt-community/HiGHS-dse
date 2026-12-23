@@ -119,12 +119,19 @@ change (upstream: status "Unknown"); it only reports the LP infeasible with a
 proof. With `dual_simplex_stall_use_primal` (default **on**) off the status is
 "Unknown"; the LPs of the MIP heuristics always stop there.
 
-Root diving: `mip_heuristic_run_root_diving` (default **off**) dives in the LP
+Root diving: `mip_heuristic_root_diving` (default **0**: off) dives in the LP
 relaxation at the root node while there is no feasible solution, rounding the
 fractional columns up, closest first. It is meant for models with build
 decisions or fixed charges, where the relaxation uses small fractions of them,
 and both rounding to nearest and fixing the columns at zero (RENS) give
 infeasible problems. Not used in sub-MIPs.
+
+- 1: before root separation. On network expansion MIPs of about 10^5 columns it
+  found a solution within two minutes where the default had none after more than
+  four. A dive that finds nothing changes the path of the solve, like another
+  random seed does.
+- 2: after the other root heuristics, if none found a solution. Nothing changes
+  in the other cases, but on large models this point may never be reached.
 
 Log: each run lists its options that differ from the defaults
 ("Non-default options: ..."), and the header of HiPO names its engine.

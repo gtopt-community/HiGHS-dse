@@ -619,7 +619,7 @@ struct HighsOptionsStruct {
   bool mip_heuristic_run_root_reduced_cost;
   bool mip_heuristic_run_zi_round;
   bool mip_heuristic_run_shifting;
-  bool mip_heuristic_run_root_diving;
+  HighsInt mip_heuristic_root_diving;
   bool mip_find_analytic_centre;
   double mip_min_logging_interval;
   std::string mip_lp_solver;
@@ -832,7 +832,7 @@ struct HighsOptionsStruct {
         mip_heuristic_run_root_reduced_cost(false),
         mip_heuristic_run_zi_round(false),
         mip_heuristic_run_shifting(false),
-        mip_heuristic_run_root_diving(false),
+        mip_heuristic_root_diving(0),
         mip_find_analytic_centre(false),
         mip_min_logging_interval(0.0),
         mip_lp_solver(""),
@@ -1655,11 +1655,14 @@ class HighsOptions : public HighsOptionsStruct {
                                        &mip_heuristic_run_zi_round, false);
     records.push_back(record_bool);
 
-    record_bool = new OptionRecordBool(
-        "mip_heuristic_run_root_diving",
-        "Use LP diving at the root node while there is no feasible solution",
-        advanced, &mip_heuristic_run_root_diving, false);
-    records.push_back(record_bool);
+    record_int = new OptionRecordInt(
+        "mip_heuristic_root_diving",
+        "LP diving at the root node if there is no feasible solution: 0 => "
+        "off; 1 => before root separation; 2 => after the other root "
+        "heuristics",
+        advanced, &mip_heuristic_root_diving, kMipRootDivingMin,
+        kMipRootDivingOff, kMipRootDivingMax);
+    records.push_back(record_int);
 
     record_bool = new OptionRecordBool("mip_heuristic_run_shifting",
                                        "Use the Shifting heuristic", advanced,

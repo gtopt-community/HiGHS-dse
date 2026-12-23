@@ -3862,10 +3862,12 @@ TEST_CASE("mip-restart-root-basis-lp-iterations", "[highs_test_mip_solver]") {
 
 // Fixed-charge network on a k x k grid, with the source in a corner and
 // demand at the other nodes. An arc carries flow only if it is built: a binary
-// column with a cost, and a capacity of 10 times the total demand, so that the
-// LP relaxation builds less than 10 % of an arc. The limit on the number of
-// arcs makes building all of them infeasible
-static HighsLp fixedChargeGridLp(const HighsInt k) {
+// column with a cost, and a capacity that is a multiple of the total demand,
+// so that the LP relaxation builds a small fraction of an arc. The limit on the
+// number of arcs, relative to those of a tree, makes building all of them
+// infeasible
+static HighsLp fixedChargeGridLp(const HighsInt k, const double capacity_factor,
+                                 const double arc_factor) {
   std::vector<std::pair<HighsInt, HighsInt>> arcs;
   for (HighsInt r = 0; r < k; r++) {
     for (HighsInt c = 0; c < k; c++) {
@@ -3882,7 +3884,7 @@ static HighsLp fixedChargeGridLp(const HighsInt k) {
     total_demand += demand[v];
   }
   demand[0] = -total_demand;
-  const double capacity = 10 * total_demand;
+  const double capacity = capacity_factor * total_demand;
 
   HighsLp lp;
   lp.num_col_ = 2 * num_arc;
@@ -3921,33 +3923,36 @@ static HighsLp fixedChargeGridLp(const HighsInt k) {
   lp.row_upper_ = demand;
   lp.row_lower_.resize(lp.num_row_, -kHighsInf);
   lp.row_upper_.resize(lp.num_row_, 0);
-  lp.row_upper_[lp.num_row_ - 1] = 1.06 * (num_node - 1);
+  lp.row_upper_[lp.num_row_ - 1] = arc_factor * (num_node - 1);
   return lp;
 }
 
 TEST_CASE("mip-root-diving-finds-solution", "[highs_test_mip_solver]") {
-  const HighsLp lp = fixedChargeGridLp(8);
+  // Runs with one thread
+  Highs::resetGlobalScheduler(true);
+  const HighsLp lp = fixedChargeGridLp(8, 2, 1.15);
   // Stop after the root node, without the heuristics that solve sub-MIPs
-  auto setOptions = [&](Highs& h, const bool dive) {
+  auto setOptions = [&](Highs& h, const HighsInt dive) {
     h.setOptionValue("output_flag", dev_run);
     h.setOptionValue("threads", 1);
     h.setOptionValue("mip_max_nodes", 1);
     h.setOptionValue("mip_heuristic_effort", 0.0);
     h.setOptionValue("mip_heuristic_run_rens", false);
     h.setOptionValue("mip_heuristic_run_root_reduced_cost", false);
-    h.setOptionValue("mip_heuristic_run_root_diving", dive);
+    h.setOptionValue("mip_heuristic_root_diving", dive);
     REQUIRE(h.passModel(lp) == HighsStatus::kOk);
   };
-  HighsInt num_found[2] = {0, 0};
+  int64_t num_iterations[2][5];
   for (const bool dive : {false, true}) {
     for (HighsInt seed = 0; seed < 5; seed++) {
       Highs h;
       setOptions(h, dive);
       h.setOptionValue("random_seed", seed);
+      // Stop at the first solution
+      h.setOptionValue("mip_max_improving_sols", 1);
       h.run();
-      if (h.getInfo().primal_solution_status != kSolutionStatusFeasible)
-        continue;
-      num_found[dive]++;
+      REQUIRE(h.getInfo().primal_solution_status == kSolutionStatusFeasible);
+      num_iterations[dive][seed] = h.getInfo().simplex_iteration_count;
       // Check the solution with the original model
       const std::vector<double>& value = h.getSolution().col_value;
       double objective = 0;
@@ -3972,10 +3977,38 @@ TEST_CASE("mip-root-diving-finds-solution", "[highs_test_mip_solver]") {
               1e-6 * std::fabs(objective));
     }
   }
-  if (dev_run)
-    printf("Solutions without / with diving: %d / %d\n", int(num_found[0]),
-           int(num_found[1]));
-  REQUIRE(num_found[1] > num_found[0]);
+  // The dive finds the solution in the first LP relaxation. Without it, the
+  // solution only comes after root separation
+  for (HighsInt seed = 0; seed < 5; seed++) {
+    if (dev_run)
+      printf("Iterations without / with diving: %d / %d\n",
+             int(num_iterations[0][seed]), int(num_iterations[1][seed]));
+    REQUIRE(num_iterations[1][seed] < num_iterations[0][seed]);
+  }
+
+  // The late dive does nothing if there is a solution, and otherwise changes
+  // only what follows
+  for (const bool have_solution : {true, false}) {
+    const HighsLp late_lp = have_solution ? lp : fixedChargeGridLp(8, 10, 1.06);
+    HighsInt iterations[2];
+    double late_objective[2];
+    for (const bool late : {false, true}) {
+      Highs h;
+      setOptions(h, late ? 2 : 0);
+      REQUIRE(h.passModel(late_lp) == HighsStatus::kOk);
+      h.run();
+      REQUIRE((h.getInfo().primal_solution_status == kSolutionStatusFeasible) ==
+              have_solution);
+      iterations[late] = h.getInfo().simplex_iteration_count;
+      late_objective[late] = h.getInfo().objective_function_value;
+    }
+    if (have_solution) {
+      REQUIRE(iterations[1] == iterations[0]);
+      REQUIRE(late_objective[1] == late_objective[0]);
+    } else {
+      REQUIRE(iterations[1] > iterations[0]);
+    }
+  }
 
   // An interrupt at any point of the solve, also while diving, ends it
   struct Interrupt {
@@ -4021,16 +4054,16 @@ TEST_CASE("mip-root-diving-finds-solution", "[highs_test_mip_solver]") {
 // Root diving is a heuristic: it must not change the optimal objective of a
 // MIP, nor find a MIP feasible that is not
 TEST_CASE("mip-root-diving", "[highs_test_mip_solver]") {
-  auto solve = [&](Highs& h, const bool dive) {
+  auto solve = [&](Highs& h, const HighsInt dive) {
     h.setOptionValue("output_flag", dev_run);
     h.setOptionValue("mip_rel_gap", 0.0);
-    REQUIRE(h.setOptionValue("mip_heuristic_run_root_diving", dive) ==
+    REQUIRE(h.setOptionValue("mip_heuristic_root_diving", dive) ==
             HighsStatus::kOk);
     REQUIRE(h.run() == HighsStatus::kOk);
   };
   for (const std::string model : {"egout", "flugpl", "bell5", "p0548"}) {
-    double objective[2];
-    for (const bool dive : {false, true}) {
+    double objective[3];
+    for (const HighsInt dive : {0, 1, 2}) {
       Highs h;
       REQUIRE(h.readModel(std::string(HIGHS_DIR) + "/check/instances/" + model +
                           ".mps") == HighsStatus::kOk);
@@ -4038,11 +4071,12 @@ TEST_CASE("mip-root-diving", "[highs_test_mip_solver]") {
       REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
       objective[dive] = h.getInfo().objective_function_value;
     }
-    REQUIRE(std::fabs(objective[1] - objective[0]) <=
-            1e-6 * std::max(1.0, std::fabs(objective[0])));
+    for (const HighsInt dive : {1, 2})
+      REQUIRE(std::fabs(objective[dive] - objective[0]) <=
+              1e-6 * std::max(1.0, std::fabs(objective[0])));
   }
   // 5 x + 5 y + 5 z = 7 with binary columns
-  for (const bool dive : {false, true}) {
+  for (const HighsInt dive : {0, 1, 2}) {
     Highs h;
     for (HighsInt i = 0; i < 3; i++) {
       h.addVar(0, 1);
