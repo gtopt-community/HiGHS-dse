@@ -320,8 +320,26 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
           // infeasibilities: dual simplex perturbs the costs and can face
           // a dual phase 1 from it, primal simplex continues from it
           const HighsInt simplex_strategy = options.simplex_strategy;
-          if (options.ipm_cleanup_simplex_strategy >= 0)
+          const double cost_perturbation_multiplier =
+              options.dual_simplex_cost_perturbation_multiplier;
+          if (options.ipm_cleanup_simplex_strategy ==
+              kIpmCleanupSimplexStrategyAuto) {
+            // Primal simplex continues from a primal feasible basis; dual
+            // simplex without cost perturbation from a dual feasible one
+            // (perturbing the costs of a dual feasible basis can create
+            // many dual infeasibilities and a dual phase 1); otherwise
+            // simplex_strategy as before
+            bool perturb_costs = true;
+            const HighsInt cleanup_strategy = ipmCleanupAutoStrategy(
+                options, solver_object.lp_, solver_object.solution_,
+                solver_object.basis_, perturb_costs, true);
+            if (!perturb_costs)
+              options.dual_simplex_cost_perturbation_multiplier = 0;
+            if (cleanup_strategy >= 0)
+              options.simplex_strategy = cleanup_strategy;
+          } else if (options.ipm_cleanup_simplex_strategy >= 0) {
             options.simplex_strategy = options.ipm_cleanup_simplex_strategy;
+          }
           // Only the clean-up uses its own near-optimal threshold: later
           // dual simplex solves from the basis keep the default
           const double near_optimal_max_primal_infeasibility =
@@ -340,6 +358,8 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
           return_status = simplexSolve();
           ekk.solve_work_limit_ = kHighsInf;
           options.simplex_strategy = simplex_strategy;
+          options.dual_simplex_cost_perturbation_multiplier =
+              cost_perturbation_multiplier;
           options.simplex_near_optimal_max_primal_infeasibility =
               near_optimal_max_primal_infeasibility;
           if (shortcut) {
@@ -384,6 +404,44 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
       HighsDebugStatus::kLogicalError)
     return_status = HighsStatus::kError;
   return return_status;
+}
+
+HighsInt ipmCleanupAutoStrategy(const HighsOptions& options, const HighsLp& lp,
+                                const HighsSolution& solution,
+                                const HighsBasis& basis, bool& perturb_costs,
+                                const bool logging) {
+  perturb_costs = true;
+  if (!basis.valid || !solution.value_valid || !solution.dual_valid) {
+    if (logging)
+      highsLogUser(options.log_options, HighsLogType::kInfo,
+                   "Clean-up strategy auto: no crossover basis or "
+                   "solution, so simplex_strategy\n");
+    return -1;
+  }
+  HighsInfo kkt_info;
+  getLpKktFailures(options, lp, solution, basis, kkt_info);
+  HighsInt strategy = -1;
+  const char* reason = "neither primal nor dual feasible";
+  if (kkt_info.num_primal_infeasibilities == 0) {
+    strategy = kSimplexStrategyPrimal;
+    reason = "primal feasible";
+  } else if (kkt_info.num_dual_infeasibilities == 0) {
+    strategy = kSimplexStrategyDual;
+    perturb_costs = false;
+    reason = "dual feasible";
+  }
+  if (logging)
+    highsLogUser(
+        options.log_options, HighsLogType::kInfo,
+        "Clean-up strategy auto: crossover basis is %s (%" HIGHSINT_FORMAT
+        " primal, %" HIGHSINT_FORMAT " dual infeasibilities), so %s\n",
+        reason, kkt_info.num_primal_infeasibilities,
+        kkt_info.num_dual_infeasibilities,
+        strategy == kSimplexStrategyPrimal ? "primal simplex"
+        : strategy == kSimplexStrategyDual
+            ? "dual simplex without cost perturbation"
+            : "simplex_strategy");
+  return strategy;
 }
 
 // Solves an unconstrained LP without scaling, setting HighsBasis, HighsSolution

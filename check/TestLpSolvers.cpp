@@ -3,6 +3,7 @@
 #include "HCheckConfig.h"
 #include "Highs.h"
 #include "catch.hpp"
+#include "lp_data/HighsSolve.h"
 
 const bool dev_run = false;
 
@@ -776,9 +777,13 @@ TEST_CASE("issue-3756", "[highs_lp_solver]") {
 TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
   Highs h;
   h.setOptionValue("output_flag", dev_run);
-  // -1 (default) keeps simplex_strategy; otherwise a simplex strategy
+  // -1 (default) keeps simplex_strategy, -2 is auto; otherwise a simplex
+  // strategy
   REQUIRE(h.getOptions().ipm_cleanup_simplex_strategy == -1);
-  REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy", -2) ==
+  REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy",
+                           kIpmCleanupSimplexStrategyAuto) == HighsStatus::kOk);
+  REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy",
+                           kIpmCleanupSimplexStrategyAuto - 1) ==
           HighsStatus::kError);
   REQUIRE(h.setOptionValue("ipm_cleanup_simplex_strategy",
                            kSimplexStrategyMax + 1) == HighsStatus::kError);
@@ -801,8 +806,8 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
     double objective0 = 0;
     bool first = true;
     for (const double near_optimal : {1e-3, 1e3}) {
-      for (HighsInt strategy = -1; strategy <= kSimplexStrategyMax;
-           strategy++) {
+      for (HighsInt strategy = kIpmCleanupSimplexStrategyAuto;
+           strategy <= kSimplexStrategyMax; strategy++) {
         Highs highs;
         highs.setOptionValue("output_flag", dev_run);
         highs.setOptionValue("solver", kHipoString);
@@ -817,7 +822,12 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
                     near_optimal) == HighsStatus::kOk);
         REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
         const HighsInt simplex_strategy = highs.getOptions().simplex_strategy;
+        const double perturbation =
+            highs.getOptions().dual_simplex_cost_perturbation_multiplier;
         highs.run();
+        // auto may switch off the cost perturbation for the clean-up only
+        REQUIRE(highs.getOptions().dual_simplex_cost_perturbation_multiplier ==
+                perturbation);
         REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
         REQUIRE(highs.getBasis().valid);
         REQUIRE(highs.getInfo().simplex_iteration_count > 0);
@@ -852,4 +862,68 @@ TEST_CASE("ipm-cleanup-simplex-strategy", "[highs_lp_solver]") {
     REQUIRE(std::fabs(objective - objective0) <=
             1e-7 * std::max(1.0, std::fabs(objective0)));
   }
+}
+
+TEST_CASE("ipm-cleanup-auto-strategy", "[highs_lp_solver]") {
+  // min x0 + 2 x1 s.t. 1 <= x0 + x1 <= 5, 0 <= x <= 10: one basis per
+  // branch of the auto clean-up strategy
+  HighsLp lp;
+  lp.num_col_ = 2;
+  lp.num_row_ = 1;
+  lp.col_cost_ = {1, 2};
+  lp.col_lower_ = {0, 0};
+  lp.col_upper_ = {10, 10};
+  lp.row_lower_ = {1};
+  lp.row_upper_ = {5};
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0, 1, 2};
+  lp.a_matrix_.index_ = {0, 0};
+  lp.a_matrix_.value_ = {1, 1};
+  HighsOptions options;
+  options.output_flag = dev_run;
+  auto make = [](std::vector<double> col_value, double row_value,
+                 std::vector<double> col_dual, double row_dual,
+                 std::vector<HighsBasisStatus> col_status,
+                 HighsBasisStatus row_status, HighsSolution& solution,
+                 HighsBasis& basis) {
+    solution.col_value = col_value;
+    solution.row_value = {row_value};
+    solution.col_dual = col_dual;
+    solution.row_dual = {row_dual};
+    solution.value_valid = true;
+    solution.dual_valid = true;
+    basis.col_status = col_status;
+    basis.row_status = {row_status};
+    basis.valid = true;
+  };
+  HighsSolution solution;
+  HighsBasis basis;
+  bool perturb_costs = false;
+  // Primal feasible, x0 dual infeasible: x1 = 1 basic, y = 2
+  make({0, 1}, 1, {-1, 0}, 2,
+       {HighsBasisStatus::kLower, HighsBasisStatus::kBasic},
+       HighsBasisStatus::kLower, solution, basis);
+  REQUIRE(ipmCleanupAutoStrategy(options, lp, solution, basis, perturb_costs,
+                                 dev_run) == kSimplexStrategyPrimal);
+  REQUIRE(perturb_costs);
+  // Dual feasible, row below its lower bound: slack basic, x = 0
+  make({0, 0}, 0, {1, 2}, 0,
+       {HighsBasisStatus::kLower, HighsBasisStatus::kLower},
+       HighsBasisStatus::kBasic, solution, basis);
+  REQUIRE(ipmCleanupAutoStrategy(options, lp, solution, basis, perturb_costs,
+                                 dev_run) == kSimplexStrategyDual);
+  REQUIRE(!perturb_costs);
+  // Neither: x0 at its upper bound with a positive reduced cost, row above
+  // its upper bound
+  make({10, 0}, 10, {1, 2}, 0,
+       {HighsBasisStatus::kUpper, HighsBasisStatus::kLower},
+       HighsBasisStatus::kBasic, solution, basis);
+  REQUIRE(ipmCleanupAutoStrategy(options, lp, solution, basis, perturb_costs,
+                                 dev_run) == -1);
+  REQUIRE(perturb_costs);
+  // No basis
+  basis.valid = false;
+  REQUIRE(ipmCleanupAutoStrategy(options, lp, solution, basis, perturb_costs,
+                                 dev_run) == -1);
+  REQUIRE(perturb_costs);
 }

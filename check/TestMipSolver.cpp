@@ -3146,12 +3146,13 @@ TEST_CASE("mip-ipm-cleanup-simplex-strategy", "[highs_test_mip_solver]") {
   // MIP's LP relaxation and its heuristic copies
   const std::string model_file =
       std::string(HIGHS_DIR) + "/check/instances/egout.mps";
-  for (HighsInt strategy = -1; strategy <= kSimplexStrategyMax; strategy++) {
+  for (HighsInt strategy = kIpmCleanupSimplexStrategyAuto;
+       strategy <= kSimplexStrategyMax; strategy++) {
     Highs highs;
     highs.setOptionValue("output_flag", dev_run);
     REQUIRE(highs.setOptionValue("ipm_cleanup_simplex_strategy", strategy) ==
             HighsStatus::kOk);
-    const double near_optimal = 10.0 * (strategy + 2);
+    const double near_optimal = 10.0 * (strategy + 3);
     REQUIRE(highs.setOptionValue(
                 "ipm_cleanup_near_optimal_max_primal_infeasibility",
                 near_optimal) == HighsStatus::kOk);
