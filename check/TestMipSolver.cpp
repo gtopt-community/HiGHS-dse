@@ -3860,6 +3860,164 @@ TEST_CASE("mip-restart-root-basis-lp-iterations", "[highs_test_mip_solver]") {
   }
 }
 
+// Fixed-charge network on a k x k grid, with the source in a corner and
+// demand at the other nodes. An arc carries flow only if it is built: a binary
+// column with a cost, and a capacity of 10 times the total demand, so that the
+// LP relaxation builds less than 10 % of an arc. The limit on the number of
+// arcs makes building all of them infeasible
+static HighsLp fixedChargeGridLp(const HighsInt k) {
+  std::vector<std::pair<HighsInt, HighsInt>> arcs;
+  for (HighsInt r = 0; r < k; r++) {
+    for (HighsInt c = 0; c < k; c++) {
+      if (c + 1 < k) arcs.emplace_back(r * k + c, r * k + c + 1);
+      if (r + 1 < k) arcs.emplace_back(r * k + c, r * k + c + k);
+    }
+  }
+  const HighsInt num_node = k * k;
+  const HighsInt num_arc = HighsInt(arcs.size());
+  std::vector<double> demand(num_node);
+  double total_demand = 0;
+  for (HighsInt v = 1; v < num_node; v++) {
+    demand[v] = 1 + (v * 7) % 3;
+    total_demand += demand[v];
+  }
+  demand[0] = -total_demand;
+  const double capacity = 10 * total_demand;
+
+  HighsLp lp;
+  lp.num_col_ = 2 * num_arc;
+  lp.num_row_ = num_node + 2 * num_arc + 1;
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0};
+  auto add = [&](const HighsInt row, const double value) {
+    lp.a_matrix_.index_.push_back(row);
+    lp.a_matrix_.value_.push_back(value);
+  };
+  auto endCol = [&]() {
+    lp.a_matrix_.start_.push_back(HighsInt(lp.a_matrix_.index_.size()));
+  };
+  for (HighsInt i = 0; i < num_arc; i++) {
+    lp.col_cost_.push_back(0.01 * (1 + i % 3));
+    lp.col_lower_.push_back(-kHighsInf);
+    lp.col_upper_.push_back(kHighsInf);
+    lp.integrality_.push_back(HighsVarType::kContinuous);
+    add(arcs[i].second, 1);
+    add(arcs[i].first, -1);
+    add(num_node + i, 1);
+    add(num_node + num_arc + i, -1);
+    endCol();
+  }
+  for (HighsInt i = 0; i < num_arc; i++) {
+    lp.col_cost_.push_back(10 + (i * 13) % 7);
+    lp.col_lower_.push_back(0);
+    lp.col_upper_.push_back(1);
+    lp.integrality_.push_back(HighsVarType::kInteger);
+    add(num_node + i, -capacity);
+    add(num_node + num_arc + i, -capacity);
+    add(num_node + 2 * num_arc, 1);
+    endCol();
+  }
+  lp.row_lower_ = demand;
+  lp.row_upper_ = demand;
+  lp.row_lower_.resize(lp.num_row_, -kHighsInf);
+  lp.row_upper_.resize(lp.num_row_, 0);
+  lp.row_upper_[lp.num_row_ - 1] = 1.06 * (num_node - 1);
+  return lp;
+}
+
+TEST_CASE("mip-root-diving-finds-solution", "[highs_test_mip_solver]") {
+  const HighsLp lp = fixedChargeGridLp(8);
+  // Stop after the root node, without the heuristics that solve sub-MIPs
+  auto setOptions = [&](Highs& h, const bool dive) {
+    h.setOptionValue("output_flag", dev_run);
+    h.setOptionValue("threads", 1);
+    h.setOptionValue("mip_max_nodes", 1);
+    h.setOptionValue("mip_heuristic_effort", 0.0);
+    h.setOptionValue("mip_heuristic_run_rens", false);
+    h.setOptionValue("mip_heuristic_run_root_reduced_cost", false);
+    h.setOptionValue("mip_heuristic_run_root_diving", dive);
+    REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+  };
+  HighsInt num_found[2] = {0, 0};
+  for (const bool dive : {false, true}) {
+    for (HighsInt seed = 0; seed < 5; seed++) {
+      Highs h;
+      setOptions(h, dive);
+      h.setOptionValue("random_seed", seed);
+      h.run();
+      if (h.getInfo().primal_solution_status != kSolutionStatusFeasible)
+        continue;
+      num_found[dive]++;
+      // Check the solution with the original model
+      const std::vector<double>& value = h.getSolution().col_value;
+      double objective = 0;
+      std::vector<double> activity(lp.num_row_);
+      for (HighsInt col = 0; col < lp.num_col_; col++) {
+        REQUIRE(value[col] >= lp.col_lower_[col] - 1e-6);
+        REQUIRE(value[col] <= lp.col_upper_[col] + 1e-6);
+        if (lp.integrality_[col] == HighsVarType::kInteger)
+          REQUIRE(std::fabs(value[col] - std::round(value[col])) <= 1e-6);
+        objective += lp.col_cost_[col] * value[col];
+        for (HighsInt el = lp.a_matrix_.start_[col];
+             el < lp.a_matrix_.start_[col + 1]; el++)
+          activity[lp.a_matrix_.index_[el]] +=
+              lp.a_matrix_.value_[el] * value[col];
+      }
+      for (HighsInt row = 0; row < lp.num_row_; row++) {
+        // Coefficients of about 1e3
+        REQUIRE(activity[row] >= lp.row_lower_[row] - 1e-5);
+        REQUIRE(activity[row] <= lp.row_upper_[row] + 1e-5);
+      }
+      REQUIRE(std::fabs(objective - h.getInfo().objective_function_value) <=
+              1e-6 * std::fabs(objective));
+    }
+  }
+  if (dev_run)
+    printf("Solutions without / with diving: %d / %d\n", int(num_found[0]),
+           int(num_found[1]));
+  REQUIRE(num_found[1] > num_found[0]);
+
+  // An interrupt at any point of the solve, also while diving, ends it
+  struct Interrupt {
+    HighsInt at = kHighsIInf;
+    HighsInt calls = 0;
+  };
+  auto callback = [](int callback_type, const std::string&,
+                     const HighsCallbackOutput*, HighsCallbackInput* data_in,
+                     void* user_callback_data) {
+    if (callback_type != kCallbackMipInterrupt) return;
+    Interrupt& interrupt = *static_cast<Interrupt*>(user_callback_data);
+    if (++interrupt.calls >= interrupt.at) data_in->user_interrupt = true;
+  };
+  Interrupt all;
+  {
+    Highs h;
+    setOptions(h, true);
+    h.setCallback(callback, &all);
+    REQUIRE(h.startCallback(kCallbackMipInterrupt) == HighsStatus::kOk);
+    h.run();
+    REQUIRE(all.calls > 10);
+  }
+  for (HighsInt i = 0; i < 10; i++) {
+    Interrupt interrupt;
+    interrupt.at = 1 + i * (all.calls - 1) / 10;
+    Highs h;
+    setOptions(h, true);
+    h.setCallback(callback, &interrupt);
+    REQUIRE(h.startCallback(kCallbackMipInterrupt) == HighsStatus::kOk);
+    h.run();
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kInterrupt);
+    // Few more checks until it returns
+    REQUIRE(interrupt.calls <= interrupt.at + 10);
+  }
+
+  Highs h;
+  setOptions(h, true);
+  h.setOptionValue("time_limit", 0.0);
+  h.run();
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kTimeLimit);
+}
+
 // Root diving is a heuristic: it must not change the optimal objective of a
 // MIP, nor find a MIP feasible that is not
 TEST_CASE("mip-root-diving", "[highs_test_mip_solver]") {
