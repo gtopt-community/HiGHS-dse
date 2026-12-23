@@ -23,6 +23,14 @@ HighsStatus solveQp(HighsQpSolverObject& solver_object,
                     const std::string& message);
 
 HighsStatus solveUnconstrainedLp(HighsLpSolverObject& solver_object);
+// gtopt fork: simplex strategy of the clean-up after an imprecise IPM
+// crossover when ipm_cleanup_simplex_strategy is auto: dual without cost
+// perturbation (perturb_costs = false) from a dual feasible basis that is
+// not primal feasible, else primal
+HighsInt ipmCleanupAutoStrategy(const HighsOptions& options, const HighsLp& lp,
+                                const HighsSolution& solution,
+                                const HighsBasis& basis, bool& perturb_costs,
+                                const bool logging = false);
 HighsStatus solveUnconstrainedLp(const HighsOptions& options, const HighsLp& lp,
                                  HighsModelStatus& model_status,
                                  HighsInfo& highs_info, HighsSolution& solution,
