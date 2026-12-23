@@ -177,9 +177,9 @@ double HighsLpRelaxation::slackUpper(HighsInt row,
 
 // The LP solvers of the MIP (the relaxation, its fall-back IPM solve and
 // the repair LP) solve as the user asked for an LP: scaling, LU backend,
-// HiPO, IPM clean-up and no-progress crossover, the clean-up after
-// postsolve and dual steepest edge weight carry-over. They used to
-// run with default options whatever the user set. With these options at
+// HiPO, IPM clean-up, start of crossover and no-progress crossover, the
+// clean-up after postsolve and dual steepest edge weight carry-over. They used
+// to run with default options whatever the user set. With these options at
 // their defaults this is the upstream behaviour. The relaxation's
 // heuristic copies inherit them through the copy constructor, sub-MIPs
 // through their options
@@ -223,6 +223,10 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
                            options.ipm_no_progress_crossover);
   lp_solver.setOptionValue("ipm_no_progress_crossover_tolerance",
                            options.ipm_no_progress_crossover_tolerance);
+  lp_solver.setOptionValue("ipm_crossover_start_max_optimal_iterations",
+                           options.ipm_crossover_start_max_optimal_iterations);
+  lp_solver.setOptionValue("ipm_crossover_start_max_residual_factor",
+                           options.ipm_crossover_start_max_residual_factor);
   lp_solver.setOptionValue(
       "postsolve_cleanup_near_optimal_max_primal_infeasibility",
       options.postsolve_cleanup_near_optimal_max_primal_infeasibility);

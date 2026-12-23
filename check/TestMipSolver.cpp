@@ -1,3 +1,5 @@
+#include <set>
+
 #include "HCheckConfig.h"
 #include "Highs.h"
 #include "SpecialLps.h"
@@ -3521,9 +3523,9 @@ TEST_CASE("mip-restart-root-basis", "[highs_test_mip_solver]") {
 static bool isForkLpSolverOption(const std::string& name) {
   for (const std::string prefix :
        {"carry_over_dse_weights_", "dual_steepest_edge_initial_weights",
-        "gtlu_", "hipo_", "ipm_cleanup_", "ipm_no_progress_crossover",
-        "postsolve_cleanup_", "simplex_scale_strategy", "simplex_lu_backend",
-        "crossover_lu_backend"})
+        "gtlu_", "hipo_", "ipm_cleanup_", "ipm_crossover_start_",
+        "ipm_no_progress_crossover", "postsolve_cleanup_",
+        "simplex_scale_strategy", "simplex_lu_backend", "crossover_lu_backend"})
     if (name.compare(0, prefix.size(), prefix) == 0) return true;
   return false;
 }
@@ -3565,40 +3567,34 @@ static bool setNonDefaultOption(Highs& h, const OptionRecord& record) {
   return false;
 }
 
+template <typename T>
+static bool sameOptionValue(const Highs& user, const Highs& lp_solver,
+                            const std::string& name) {
+  T u, l;
+  REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
+  REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
+  return u == l;
+}
+
+static bool sameOptionValue(const Highs& user, const Highs& lp_solver,
+                            const OptionRecord& record) {
+  switch (record.type) {
+    case HighsOptionType::kBool:
+      return sameOptionValue<bool>(user, lp_solver, record.name);
+    case HighsOptionType::kInt:
+      return sameOptionValue<HighsInt>(user, lp_solver, record.name);
+    case HighsOptionType::kDouble:
+      return sameOptionValue<double>(user, lp_solver, record.name);
+    case HighsOptionType::kString:
+      return sameOptionValue<std::string>(user, lp_solver, record.name);
+  }
+  return false;
+}
+
 static void requireSameOptionValue(const Highs& user, const Highs& lp_solver,
                                    const OptionRecord& record) {
-  const std::string& name = record.name;
-  CAPTURE(name);
-  switch (record.type) {
-    case HighsOptionType::kBool: {
-      bool u, l;
-      REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
-      REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
-      REQUIRE(u == l);
-      break;
-    }
-    case HighsOptionType::kInt: {
-      HighsInt u, l;
-      REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
-      REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
-      REQUIRE(u == l);
-      break;
-    }
-    case HighsOptionType::kDouble: {
-      double u, l;
-      REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
-      REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
-      REQUIRE(u == l);
-      break;
-    }
-    case HighsOptionType::kString: {
-      std::string u, l;
-      REQUIRE(user.getOptionValue(name, u) == HighsStatus::kOk);
-      REQUIRE(lp_solver.getOptionValue(name, l) == HighsStatus::kOk);
-      REQUIRE(u == l);
-      break;
-    }
-  }
+  CAPTURE(record.name);
+  REQUIRE(sameOptionValue(user, lp_solver, record));
 }
 
 TEST_CASE("mip-lp-solver-fork-options", "[highs_test_mip_solver]") {
@@ -3629,7 +3625,9 @@ TEST_CASE("mip-lp-solver-fork-options", "[highs_test_mip_solver]") {
         "carry_over_dse_weights_when_deleting_rows",
         "carry_over_dse_weights_when_setting_identical_basis",
         "dual_steepest_edge_initial_weights_max_work", "hipo_engine",
-        "hipo_crossover_shortcut_tolerance", "ipm_no_progress_crossover",
+        "hipo_crossover_shortcut_tolerance",
+        "ipm_crossover_start_max_optimal_iterations",
+        "ipm_crossover_start_max_residual_factor", "ipm_no_progress_crossover",
         "ipm_no_progress_crossover_tolerance",
         "postsolve_cleanup_near_optimal_max_primal_infeasibility",
         "simplex_scale_strategy"}) {
@@ -3661,6 +3659,152 @@ TEST_CASE("mip-lp-solver-fork-options", "[highs_test_mip_solver]") {
     requireSameOptionValue(highs, submip.mipdata_->getLp().getLpSolver(),
                            *record);
   }
+}
+
+TEST_CASE("mip-lp-solver-all-options", "[highs_test_mip_solver]") {
+  // passLpSolverOptions passes every option, except for those of MIP and of
+  // other solvers, and those listed here. An option added later must be passed,
+  // or added to the list if its value for LPs is not to be used in a MIP
+  const std::set<std::string> not_passed = {
+      "allow_unbounded_or_infeasible",
+      "allowed_cost_scale_factor",
+      "allowed_matrix_scale_factor",
+      "blend_multi_objectives",
+      "centring_ratio_tolerance",
+      "cost_scale_factor",
+      "dual_feasibility_tolerance",
+      "dual_residual_tolerance",
+      "dual_simplex_cost_perturbation_multiplier",
+      "dual_simplex_pivot_growth_tolerance",
+      "dual_steepest_edge_weight_error_tolerance",
+      "dual_steepest_edge_weight_log_error_threshold",
+      "factor_pivot_threshold",
+      "factor_pivot_tolerance",
+      "glpsol_cost_row_location",
+      "highs_analysis_level",
+      "highs_debug_level",
+      "icrash",
+      "icrash_approx_iter",
+      "icrash_breakpoints",
+      "icrash_dualize",
+      "icrash_exact",
+      "icrash_iterations",
+      "icrash_starting_weight",
+      "icrash_strategy",
+      "infinite_bound",
+      "infinite_cost",
+      "ipm_iteration_limit",
+      "ipm_optimality_tolerance",
+      "ipx_dualize_strategy",
+      "keep_n_rows",
+      "kkt_tolerance",
+      "large_matrix_value",
+      "less_infeasible_DSE_check",
+      "less_infeasible_DSE_choose_row",
+      "log_dev_level",
+      "log_file",
+      "log_githash",
+      "log_to_console",
+      "lp_presolve_requires_basis_postsolve",
+      "max_centring_steps",
+      "max_dual_simplex_cleanup_level",
+      "max_dual_simplex_phase1_cleanup_level",
+      "mps_parser_type_free",
+      "no_unnecessary_rebuild_refactor",
+      "objective_bound",
+      "objective_target",
+      "optimality_tolerance",
+      "output_flag",
+      "parallel",
+      "presolve",
+      "presolve_fm_obj_reformulation",
+      "presolve_mode",
+      "presolve_pivot_threshold",
+      "presolve_reduction_limit",
+      "presolve_remove_slacks",
+      "presolve_rule_logging",
+      "presolve_rule_off",
+      "presolve_rule_test",
+      "presolve_substitution_maxfillin",
+      "primal_feasibility_tolerance",
+      "primal_residual_tolerance",
+      "primal_simplex_bound_perturbation_multiplier",
+      "random_seed",
+      "ranging",
+      "read_basis_file",
+      "read_solution_file",
+      "rebuild_refactor_solution_error_tolerance",
+      "restart_presolve_reduction_limit",
+      "run_centring",
+      "run_crossover",
+      "simplex_callback_frequency",
+      "simplex_crash_strategy",
+      "simplex_dual_edge_weight_strategy",
+      "simplex_dualize_strategy",
+      "simplex_iteration_limit",
+      "simplex_max_concurrency",
+      "simplex_min_concurrency",
+      "simplex_permute_strategy",
+      "simplex_price_strategy",
+      "simplex_primal_edge_weight_strategy",
+      "simplex_strategy",
+      "simplex_unscaled_solution_strategy",
+      "simplex_update_limit",
+      "small_matrix_value",
+      "solution_file",
+      "solve_relaxation",
+      "solver",
+      "solver_select_require_basis",
+      "solver_select_strategy",
+      "start_crossover_tolerance",
+      "test_qp_oracle",
+      "threads",
+      "time_limit",
+      "timeless_log",
+      "use_implied_bounds_from_presolve",
+      "use_original_HFactor_logic",
+      "use_warm_start",
+      "user_bound_scale",
+      "user_objective_scale",
+      "write_basis_file",
+      "write_hessian_image",
+      "write_iis_model_file",
+      "write_matrix_image",
+      "write_model_file",
+      "write_model_to_file",
+      "write_presolved_model_file",
+      "write_presolved_model_to_file",
+      "write_solution_style",
+      "write_solution_to_file"};
+  size_t num_not_passed = 0;
+  Highs highs;
+  highs.setOptionValue("output_flag", false);
+  for (const OptionRecord* record : highs.getOptions().records) {
+    const std::string& name = record->name;
+    CAPTURE(name);
+    bool other = false;
+    for (const std::string prefix : {"mip_", "pdlp_", "qp_", "iis_"})
+      other = other || name.compare(0, prefix.size(), prefix) == 0;
+    if (other) continue;
+    if (not_passed.count(name)) {
+      num_not_passed++;
+      continue;
+    }
+#ifndef HIGHS_WITH_GTLU
+    // Without gtlu only "highs" is a valid LU backend
+    if (name == "simplex_lu_backend") continue;
+#endif
+    // One option at a time, in case some depend on others
+    Highs user;
+    user.setOptionValue("output_flag", false);
+    REQUIRE(setNonDefaultOption(user, *record));
+    Highs lp_solver;
+    REQUIRE(!sameOptionValue(user, lp_solver, *record));
+    passLpSolverOptions(lp_solver, user.getOptions());
+    REQUIRE(sameOptionValue(user, lp_solver, *record));
+  }
+  // The list has no old names
+  REQUIRE(num_not_passed == not_passed.size());
 }
 
 TEST_CASE("mip-restart-root-basis-lp-iterations", "[highs_test_mip_solver]") {
