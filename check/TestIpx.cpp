@@ -240,8 +240,7 @@ TEST_CASE("ipx-early-divergence-feasible", "[highs_ipx]") {
                        with_presolve ? kHighsOnString : kHighsOffString);
       REQUIRE(h.readModel(filename) == HighsStatus::kOk);
       REQUIRE(h.run() == HighsStatus::kOk);
-      CAPTURE(solver, with_presolve,
-              h.modelStatusToString(h.getModelStatus()));
+      CAPTURE(solver, with_presolve, h.modelStatusToString(h.getModelStatus()));
       REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
       REQUIRE(std::fabs(h.getInfo().objective_function_value -
                         optimal_objective) < 1e-5 * optimal_objective);
