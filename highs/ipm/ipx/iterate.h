@@ -177,6 +177,9 @@ public:
     // which result from dropping the iterate to complementarity are
     // <= start_crossover_tol().
     bool term_crit_reached() const;
+    // Relative primal and dual residuals after dropping to complementarity,
+    // scaled as in term_crit_reached() (gtopt fork: logging)
+    void RelativeResidualsFromDropping(double* pres, double* dres) const;
 
     double feasibility_tol() const { return feasibility_tol_; }
     double optimality_tol() const { return optimality_tol_; }

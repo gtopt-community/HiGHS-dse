@@ -1070,3 +1070,93 @@ TEST_CASE("test-hipo-parallel-vectors", "[highs_hipo]") {
   REQUIRE(solution[0].col_value == solution[1].col_value);
   REQUIRE(solution[0].row_dual == solution[1].row_dual);
 }
+
+// IPX iterations at a feasible and optimal iterate that waits only for the
+// residuals after dropping to reach start_crossover_tolerance: with
+// ipm_crossover_start_max_optimal_iterations = k, crossover starts after k
+static std::string solveCrossoverStartLimit(
+    Highs& h, const std::string& model, const std::string& solver,
+    const HighsInt max_optimal_iter, const double residual_factor = 1e6) {
+  h.clearSolver();
+  h.setOptionValue("output_flag", true);
+  h.setOptionValue("log_to_console", dev_run);
+  h.setOptionValue("solver", solver);
+  h.setOptionValue("hipo_engine", kHipoEngineV1);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("run_crossover", kHighsOnString);
+  h.setOptionValue("timeless_log", kHighsOnString);
+  REQUIRE(h.setOptionValue("ipm_crossover_start_max_optimal_iterations",
+                           max_optimal_iter) == HighsStatus::kOk);
+  REQUIRE(h.setOptionValue("ipm_crossover_start_max_residual_factor",
+                           residual_factor) == HighsStatus::kOk);
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/" + model;
+  REQUIRE(h.readModel(filename) != HighsStatus::kError);
+  std::string log;
+  h.setCallback([&](int callback_type, const std::string& message,
+                    const HighsCallbackOutput*, HighsCallbackInput*, void*) {
+    if (callback_type != kCallbackLogging) return;
+    if (message.find("IPM stopped optimal after") != std::string::npos ||
+        message.find("Running crossover") != std::string::npos ||
+        message.find("Status crossover") != std::string::npos)
+      log += message;
+  });
+  h.startCallback(kCallbackLogging);
+  h.run();
+  h.stopCallback(kCallbackLogging);
+  return log;
+}
+
+TEST_CASE("test-ipx-crossover-start-max-optimal-iterations", "[highs_hipo]") {
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  HighsInt value;
+  REQUIRE(h.getOptionValue("ipm_crossover_start_max_optimal_iterations",
+                           value) == HighsStatus::kOk);
+  REQUIRE(value == -1);
+  REQUIRE(h.setOptionValue("ipm_crossover_start_max_optimal_iterations", -2) ==
+          HighsStatus::kError);
+  double factor;
+  REQUIRE(h.getOptionValue("ipm_crossover_start_max_residual_factor", factor) ==
+          HighsStatus::kOk);
+  REQUIRE(factor == 10);
+
+  // Where IPX (standalone, or HiPO's crossover with IPX) iterates at a
+  // feasible and optimal iterate before the residuals after dropping are
+  // below start_crossover_tolerance (presolve off)
+  struct Case {
+    std::string solver;
+    std::string model;
+    double objective;
+    std::vector<HighsInt> limits;
+  };
+  const std::vector<Case> cases = {
+      {kIpxString, "80bau3b.mps", 9.8722419241e+05, {0, 1}},
+      {kHipoString, "25fv47.mps", 5.5018458883e+03, {0}},
+  };
+  for (const Case& c : cases) {
+    // No limit: IPX iterates until the residuals after dropping are below
+    // start_crossover_tolerance
+    std::string log = solveCrossoverStartLimit(h, c.model, c.solver, -1);
+    CAPTURE(c.solver, c.model, log);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(log.find("IPM stopped optimal after") == std::string::npos);
+    const HighsInt unlimited_iterations = h.getInfo().ipm_iteration_count;
+    for (const HighsInt k : c.limits) {
+      log = solveCrossoverStartLimit(h, c.model, c.solver, k);
+      CAPTURE(k, log, h.getInfo().ipm_iteration_count, unlimited_iterations);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(std::abs(h.getInfo().objective_function_value - c.objective) <
+              1e-8 * std::abs(c.objective));
+      REQUIRE(log.find("IPM stopped optimal after " + std::to_string(k) +
+                       " iterations") != std::string::npos);
+      REQUIRE(h.getInfo().ipm_iteration_count < unlimited_iterations);
+    }
+    // Residual factor 1: the limit applies only where IPX stops anyway
+    log = solveCrossoverStartLimit(h, c.model, c.solver, 0, 1.0);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(log.find("IPM stopped optimal after") == std::string::npos);
+    REQUIRE(h.getInfo().ipm_iteration_count == unlimited_iterations);
+  }
+  h.resetThreadScheduler(true);
+}

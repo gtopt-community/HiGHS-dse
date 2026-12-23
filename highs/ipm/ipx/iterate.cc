@@ -253,6 +253,12 @@ bool Iterate::term_crit_reached() const {
     return false;
 }
 
+void Iterate::RelativeResidualsFromDropping(double* pres, double* dres) const {
+    ResidualsFromDropping(pres, dres);
+    *pres /= 1.0 + model_.norm_bounds();
+    *dres /= 1.0 + model_.norm_c();
+}
+
 void Iterate::Postprocess() {
     const Int m = model_.rows();
     const Int n = model_.cols();

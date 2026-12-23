@@ -418,6 +418,10 @@ struct HighsOptionsStruct {
   double hipo_crossover_shortcut_cleanup_max_work;
   bool ipm_no_progress_crossover;
   double ipm_no_progress_crossover_tolerance;
+  // IPX iterations at a feasible and optimal iterate that waits only for
+  // the residuals after dropping to complementarity: < 0 => no limit
+  HighsInt ipm_crossover_start_max_optimal_iterations;
+  double ipm_crossover_start_max_residual_factor;
   double postsolve_cleanup_near_optimal_max_primal_infeasibility;
   // Not an option: the near-optimal threshold of dual simplex, set from
   // ipm_cleanup_near_optimal_max_primal_infeasibility during the
@@ -666,6 +670,8 @@ struct HighsOptionsStruct {
         hipo_crossover_shortcut_cleanup_max_work(100),
         ipm_no_progress_crossover(true),
         ipm_no_progress_crossover_tolerance(1e-3),
+        ipm_crossover_start_max_optimal_iterations(-1),
+        ipm_crossover_start_max_residual_factor(10),
         postsolve_cleanup_near_optimal_max_primal_infeasibility(1e3),
         simplex_near_optimal_max_primal_infeasibility(1e-3),
         simplex_scale_strategy(0),
@@ -1118,6 +1124,26 @@ class HighsOptions : public HighsOptionsStruct {
         "Largest relative primal and dual residual of the final IPM iterate "
         "for which ipm_no_progress_crossover runs crossover",
         advanced, &ipm_no_progress_crossover_tolerance, 0.0, 1e-3, kHighsInf);
+    records.push_back(record_double);
+
+    record_int = new OptionRecordInt(
+        "ipm_crossover_start_max_optimal_iterations",
+        "IPX iterations (IPX, or HiPO's crossover with IPX) allowed once the "
+        "iterate is feasible and optimal but its residuals after dropping to "
+        "complementarity are above start_crossover_tolerance; then the IPM "
+        "stops optimal and crossover starts from the current iterate. "
+        "-1 => no limit",
+        advanced, &ipm_crossover_start_max_optimal_iterations, -1, -1,
+        kHighsIInf);
+    records.push_back(record_int);
+
+    record_double = new OptionRecordDouble(
+        "ipm_crossover_start_max_residual_factor",
+        "ipm_crossover_start_max_optimal_iterations stops the IPM only when "
+        "the relative residuals after dropping to complementarity are at "
+        "most this factor times start_crossover_tolerance",
+        advanced, &ipm_crossover_start_max_residual_factor, 1.0, 10.0,
+        kHighsInf);
     records.push_back(record_double);
 
     record_double = new OptionRecordDouble(

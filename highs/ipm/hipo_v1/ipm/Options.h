@@ -27,6 +27,10 @@ struct Options {
   // progress (HighsOptions::ipm_no_progress_crossover[_tolerance])
   bool no_progress_crossover = true;
   double no_progress_crossover_tol = 1e-3;
+  // IPX iterations at a feasible and optimal iterate before crossover
+  // (HighsOptions::ipm_crossover_start_max_optimal_iterations): < 0 => no limit
+  Int crossover_start_max_optimal_iter = -1;
+  double crossover_start_max_residual_factor = 10.0;
   bool stop_if_no_memory = false;
   double time_limit = -1.0;
   Int block_size = 0;

@@ -88,6 +88,12 @@ public:
     double no_progress_crossover_tol() const {
         return parameters_.no_progress_crossover_tol;
     }
+    ipxint crossover_start_max_optimal_iter() const {
+        return parameters_.crossover_start_max_optimal_iter;
+    }
+    double crossover_start_max_residual_factor() const {
+        return parameters_.crossover_start_max_residual_factor;
+    }
     ipxint switchiter() const { return parameters_.switchiter; }
     ipxint stop_at_switch() const { return parameters_.stop_at_switch; }
     ipxint update_heuristic() const { return parameters_.update_heuristic; }
