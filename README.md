@@ -1,4 +1,4 @@
-## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.6)
+## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.7)
 
 This branch carries experimental patches on top of upstream HiGHS 1.16.1
 (base `ae2dc9ee9`) so that dual steepest edge (DSE) weights - recomputed
