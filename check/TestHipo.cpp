@@ -1647,3 +1647,55 @@ TEST_CASE("test-ipx-crossover-start-max-optimal-iterations", "[highs_hipo]") {
   }
   h.resetThreadScheduler(true);
 }
+
+TEST_CASE("test-hipo-no-best-iterate", "[highs_hipo]") {
+  // Upstream issue 3748: with bounds beyond the default infinite bound, no
+  // iterate has a finite violation, so none is saved as the best one, and HiPO
+  // read empty vectors when it went back to it
+  for (const std::string engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    for (const bool centrality_overflow : {true, false}) {
+      HighsLp lp;
+      if (centrality_overflow) {
+        // min 1e19 x + y, x + y >= 1, 0 <= x <= 1e300, y free
+        lp.num_col_ = 2;
+        lp.col_cost_ = {1e19, 1};
+        lp.col_lower_ = {0, -kHighsInf};
+        lp.col_upper_ = {1e300, kHighsInf};
+        lp.a_matrix_.start_ = {0, 1, 2};
+        lp.a_matrix_.index_ = {0, 0};
+        lp.a_matrix_.value_ = {1, 1};
+      } else {
+        // min 1000 x + y + 1e-6 z, x + y + 1e-8 z >= 1, 0 <= x <= 1e306,
+        // y free, z >= 0
+        lp.num_col_ = 3;
+        lp.col_cost_ = {1000, 1, 1e-6};
+        lp.col_lower_ = {0, -kHighsInf, 0};
+        lp.col_upper_ = {1e306, kHighsInf, kHighsInf};
+        lp.a_matrix_.start_ = {0, 1, 2, 3};
+        lp.a_matrix_.index_ = {0, 0, 0};
+        lp.a_matrix_.value_ = {1, 1, 1e-8};
+      }
+      lp.num_row_ = 1;
+      lp.row_lower_ = {1};
+      lp.row_upper_ = {kHighsInf};
+
+      Highs highs;
+      highs.setOptionValue("output_flag", dev_run);
+      REQUIRE(highs.setOptionValue("infinite_bound", kHighsInf) ==
+              HighsStatus::kOk);
+      highs.setOptionValue("presolve", kHighsOffString);
+      highs.setOptionValue("solver", kHipoString);
+      REQUIRE(highs.setOptionValue("hipo_engine", engine) == HighsStatus::kOk);
+      REQUIRE(highs.passModel(lp) != HighsStatus::kError);
+      // The LP is outside what the solver can scale: any status without a
+      // wrong claim is right, but it must return
+      highs.run();
+      const HighsModelStatus status = highs.getModelStatus();
+      REQUIRE(status != HighsModelStatus::kInfeasible);
+      REQUIRE(status != HighsModelStatus::kUnbounded);
+      if (status == HighsModelStatus::kOptimal)
+        REQUIRE(highs.getInfo().objective_function_value ==
+                Approx(1).epsilon(1e-6));
+    }
+  }
+}
