@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "Highs.h"
@@ -468,4 +469,112 @@ TEST_CASE("crossover-c-api-v2-validation", "[highs_crossover_c_api]") {
   opts.time_limit = 60.0;
   REQUIRE(highs_xover_compute_v2(&f.prob, &pt, &opts, &b.out, nullptr, err,
                                  sizeof(err)) == HIGHS_XOVER_STATUS_OPTIMAL);
+}
+
+TEST_CASE("crossover-c-api-tiny-coefficient", "[highs_crossover_c_api]") {
+  // HiGHS ignores matrix entries of size at most 1e-9 with a warning, which is
+  // not a reason to refuse the LP
+  // min x0 + 2 x1 + x2 s.t. x0 + x1 + 1e-10 x2 >= 1, 0 <= x <= 10
+  const std::vector<double> cost = {1, 2, 1};
+  const std::vector<double> col_lower = {0, 0, 0};
+  const std::vector<double> col_upper = {10, 10, 10};
+  const std::vector<double> row_lower = {1};
+  const std::vector<double> row_upper = {kHighsInf};
+  const std::vector<int32_t> a_start = {0, 1, 2, 3};
+  const std::vector<int32_t> a_index = {0, 0, 0};
+  std::vector<double> a_value = {1, 1, 1e-10};
+  HighsXoverProblem prob{};
+  prob.num_col = 3;
+  prob.num_row = 1;
+  prob.col_cost = cost.data();
+  prob.col_lower = col_lower.data();
+  prob.col_upper = col_upper.data();
+  prob.row_lower = row_lower.data();
+  prob.row_upper = row_upper.data();
+  prob.a_start = a_start.data();
+  prob.a_index = a_index.data();
+  prob.a_value = a_value.data();
+  prob.sense = 1;
+  const std::vector<double> primal = {0.9, 0.1, 0.1};
+  HighsXoverPoint pt{};
+  pt.primal = primal.data();
+  for (const double tiny : {1e-10, 1e-9, -1e-10}) {
+    CAPTURE(tiny);
+    a_value[2] = tiny;
+    XoverBuffers b(prob);
+    HighsXoverOptions opts{};
+    opts.cleanup = HIGHS_XOVER_CLEANUP_SIMPLEX;
+    opts.simplex_strategy = -1;
+    char err[256];
+    const int32_t status = highs_xover_compute_v2(&prob, &pt, &opts, &b.out,
+                                                  nullptr, err, sizeof(err));
+    INFO("err = " << err);
+    REQUIRE(status == HIGHS_XOVER_STATUS_OPTIMAL);
+    REQUIRE(b.numBasic() == 1);
+    REQUIRE(std::fabs(b.out.objective - 1) < 1e-7);
+    // The reduced costs are those of the LP with all its entries
+    for (int32_t j = 0; j < 3; ++j)
+      REQUIRE(std::fabs(cost[j] - a_value[j] * b.dual[0] - b.rc[j]) < 1e-14);
+  }
+}
+
+TEST_CASE("crossover-c-api-tiny-coefficient-matters",
+          "[highs_crossover_c_api]") {
+  // The ignored entry changes the activity of the row by 1e-3, or a reduced
+  // cost by 1e-3, so the status must not hide it
+  const std::vector<int32_t> a_start = {0, 1, 2};
+  const std::vector<int32_t> a_index = {0, 0};
+  const std::vector<double> a_value = {1, -1e-9};
+  const std::vector<double> col_lower = {0, 0};
+  const std::vector<double> row_lower = {1};
+  const std::vector<double> row_upper = {kHighsInf};
+  HighsXoverProblem prob{};
+  prob.num_col = 2;
+  prob.num_row = 1;
+  prob.col_lower = col_lower.data();
+  prob.row_lower = row_lower.data();
+  prob.row_upper = row_upper.data();
+  prob.a_start = a_start.data();
+  prob.a_index = a_index.data();
+  prob.a_value = a_value.data();
+  prob.sense = 1;
+  HighsXoverOptions opts{};
+  opts.cleanup = HIGHS_XOVER_CLEANUP_SIMPLEX;
+  opts.simplex_strategy = -1;
+  char err[256];
+  {
+    // min x0 - x1 s.t. x0 - 1e-9 x1 >= 1, x1 <= 1e6
+    const std::vector<double> cost = {1, -1};
+    const std::vector<double> col_upper = {10, 1e6};
+    const std::vector<double> primal = {1, 1e6};
+    prob.col_cost = cost.data();
+    prob.col_upper = col_upper.data();
+    HighsXoverPoint pt{};
+    pt.primal = primal.data();
+    XoverBuffers b(prob);
+    const int32_t status = highs_xover_compute_v2(&prob, &pt, &opts, &b.out,
+                                                  nullptr, err, sizeof(err));
+    INFO("err = " << err);
+    REQUIRE(status == HIGHS_XOVER_STATUS_FAILURE);
+    REQUIRE(std::string(err).find("rejected") == std::string::npos);
+    REQUIRE(std::fabs(b.out.max_primal_violation - 1e-3) < 1e-9);
+  }
+  {
+    // min 1e6 x0 - 1e-4 x1 s.t. x0 - 1e-9 x1 >= 1: the reduced cost of x1 is
+    // -1e-4 without the entry, so x1 is at its upper bound, and 9e-4 with it
+    const std::vector<double> cost = {1e6, -1e-4};
+    const std::vector<double> col_upper = {10, 1};
+    const std::vector<double> primal = {1, 1};
+    prob.col_cost = cost.data();
+    prob.col_upper = col_upper.data();
+    HighsXoverPoint pt{};
+    pt.primal = primal.data();
+    XoverBuffers b(prob);
+    const int32_t status = highs_xover_compute_v2(&prob, &pt, &opts, &b.out,
+                                                  nullptr, err, sizeof(err));
+    INFO("err = " << err);
+    REQUIRE(status == HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL);
+    REQUIRE(std::fabs(b.rc[1] - 9e-4) < 1e-9);
+    REQUIRE(std::fabs(b.out.max_dual_violation - 9e-4) < 1e-9);
+  }
 }

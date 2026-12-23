@@ -58,6 +58,45 @@ double secondsSince(std::chrono::steady_clock::time_point t0) {
       .count();
 }
 
+// HiGHS solves the LP without the matrix entries of size at most
+// small_matrix_value. Their effect can still be large, if the values of the
+// variables or duals are, so assess the solution on the caller's LP: the
+// reduced costs become those of that LP, and the violations of out the largest
+// of both LPs
+void restoreIgnoredEntries(const HighsXoverProblem& prob,
+                           const HighsSolution& sol, const HighsBasis& basis,
+                           std::vector<double>& reduced_cost,
+                           HighsXoverResult& out) {
+  const int32_t n = prob.num_col;
+  const int32_t m = prob.num_row;
+  std::vector<double> activity(m, 0.0);
+  for (int32_t j = 0; j < n; ++j)
+    for (int32_t p = prob.a_start[j]; p < prob.a_start[j + 1]; ++p)
+      activity[prob.a_index[p]] += prob.a_value[p] * sol.col_value[j];
+  for (int32_t i = 0; i < m; ++i)
+    out.max_primal_violation =
+        std::max({out.max_primal_violation, prob.row_lower[i] - activity[i],
+                  activity[i] - prob.row_upper[i]});
+
+  if (static_cast<int32_t>(sol.row_dual.size()) != m ||
+      static_cast<int32_t>(reduced_cost.size()) != n)
+    return;
+  for (int32_t j = 0; j < n; ++j) {
+    double dual = prob.col_cost[j];
+    for (int32_t p = prob.a_start[j]; p < prob.a_start[j + 1]; ++p)
+      dual -= prob.a_value[p] * sol.row_dual[prob.a_index[p]];
+    reduced_cost[j] = dual;
+    if (prob.col_lower[j] == prob.col_upper[j]) continue;
+    dual *= prob.sense;
+    const HighsBasisStatus status = basis.col_status[j];
+    const double violation = status == HighsBasisStatus::kLower ? -dual
+                             : status == HighsBasisStatus::kUpper
+                                 ? dual
+                                 : std::fabs(dual);
+    out.max_dual_violation = std::max(out.max_dual_violation, violation);
+  }
+}
+
 int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
                     const HighsXoverOptions* opts, HighsXoverResult* out,
                     HighsXoverStats* stats, char* err_buf,
@@ -286,7 +325,9 @@ int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
     highs.setOptionValue("dual_feasibility_tolerance",
                          std::max(dual_tol, kMinimumKktTolerance));
     if (time_limit < kHighsInf) highs.setOptionValue("time_limit", time_limit);
-    if (highs.passModel(std::move(lp)) != HighsStatus::kOk) {
+    // A warning is not a rejection: HiGHS warns, for example, when it ignores
+    // matrix entries of size at most small_matrix_value
+    if (highs.passModel(std::move(lp)) == HighsStatus::kError) {
       return fail(out, err_buf, err_buf_size,
                   "HiGHS rejected the LP model (check duplicate indices, "
                   "infinite lower bounds or large values)");
@@ -297,12 +338,12 @@ int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
     const double xover_time = secondsSince(t_xover);
     if (stats != nullptr) stats->crossover_time = xover_time;
 
-    auto classify = [&](const HighsModelStatus ms, const HighsInfo& inf) {
-      if (ms == HighsModelStatus::kOptimal &&
-          inf.max_primal_infeasibility <= primal_tol &&
-          inf.max_dual_infeasibility <= dual_tol)
+    auto classify = [&](const HighsModelStatus ms, const double max_primal,
+                        const double max_dual) {
+      if (ms == HighsModelStatus::kOptimal && max_primal <= primal_tol &&
+          max_dual <= dual_tol)
         return HIGHS_XOVER_STATUS_OPTIMAL;
-      if (inf.max_primal_infeasibility <= primal_tol)
+      if (max_primal <= primal_tol)
         return HIGHS_XOVER_STATUS_FEASIBLE_NON_OPTIMAL;
       return HIGHS_XOVER_STATUS_FAILURE;
     };
@@ -323,8 +364,9 @@ int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
     out->num_pushes =
         static_cast<int32_t>(highs.getInfo().crossover_detail.primal_pushes +
                              highs.getInfo().crossover_detail.dual_pushes);
-    const int32_t xover_class =
-        classify(highs.getModelStatus(), highs.getInfo());
+    const int32_t xover_class = classify(
+        highs.getModelStatus(), highs.getInfo().max_primal_infeasibility,
+        highs.getInfo().max_dual_infeasibility);
     if (stats != nullptr) {
       stats->crossover_status = xover_class;
       stats->crossover_objective = highs.getInfo().objective_function_value;
@@ -387,7 +429,12 @@ int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
     out->max_dual_violation = info.max_dual_infeasibility;
     out->objective = info.objective_function_value;
 
-    const int32_t status = classify(model_status, info);
+    std::vector<double> reduced_cost = sol.col_dual;
+    if (highs.getLp().a_matrix_.numNz() != nnz)
+      restoreIgnoredEntries(*prob, sol, basis, reduced_cost, *out);
+
+    const int32_t status = classify(model_status, out->max_primal_violation,
+                                    out->max_dual_violation);
     if (status == HIGHS_XOVER_STATUS_FAILURE) {
       return fail(
           out, err_buf, err_buf_size,
@@ -400,8 +447,8 @@ int32_t computeImpl(const HighsXoverProblem* prob, const HighsXoverPoint* pt,
     if (out->dual != nullptr && static_cast<int32_t>(sol.row_dual.size()) == m)
       std::copy(sol.row_dual.begin(), sol.row_dual.end(), out->dual);
     if (out->reduced_cost != nullptr &&
-        static_cast<int32_t>(sol.col_dual.size()) == n)
-      std::copy(sol.col_dual.begin(), sol.col_dual.end(), out->reduced_cost);
+        static_cast<int32_t>(reduced_cost.size()) == n)
+      std::copy(reduced_cost.begin(), reduced_cost.end(), out->reduced_cost);
     for (int32_t j = 0; j < n; ++j)
       out->col_status[j] = static_cast<int32_t>(basis.col_status[j]);
     if (out->row_status != nullptr &&

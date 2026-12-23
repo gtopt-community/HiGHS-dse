@@ -135,6 +135,10 @@ HIGHS_XOVER_API const char* highs_xover_build_info(void);
  *   2 (HIGHS_XOVER_STATUS_FAILURE): invalid input, no primal-feasible basic
  *     vertex, or numerical/time-limit failure; err_buf holds the reason.
  *
+ * HiGHS ignores matrix entries of size at most 1e-9 (small_matrix_value). The
+ * reduced costs and the largest violations, hence the status, are those of the
+ * LP with all its entries.
+ *
  * Output buffers of the caller are only written when non-null; primal and
  * col_status are required. If err_buf != NULL and err_buf_size > 0, it is
  * always NUL-terminated.
