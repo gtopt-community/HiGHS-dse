@@ -1068,9 +1068,9 @@ class HighsOptions : public HighsOptionsStruct {
     record_int = new OptionRecordInt(
         "ipm_cleanup_simplex_strategy",
         "Simplex strategy of the clean-up after an imprecise IPM crossover "
-        "-2 => auto: primal simplex from a primal feasible crossover basis, "
-        "dual simplex without cost perturbation from a dual feasible one, "
-        "else simplex_strategy; -1 => simplex_strategy; else as "
+        "-2 => auto: dual simplex without cost perturbation from a dual "
+        "feasible crossover basis that is not primal feasible, else primal "
+        "simplex; -1 => simplex_strategy; else as "
         "simplex_strategy (4 => Primal: the crossover basis is usually "
         "primal feasible)",
         advanced, &ipm_cleanup_simplex_strategy, kIpmCleanupSimplexStrategyAuto,

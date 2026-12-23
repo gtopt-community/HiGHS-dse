@@ -324,11 +324,10 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
               options.dual_simplex_cost_perturbation_multiplier;
           if (options.ipm_cleanup_simplex_strategy ==
               kIpmCleanupSimplexStrategyAuto) {
-            // Primal simplex continues from a primal feasible basis; dual
-            // simplex without cost perturbation from a dual feasible one
-            // (perturbing the costs of a dual feasible basis can create
-            // many dual infeasibilities and a dual phase 1); otherwise
-            // simplex_strategy as before
+            // Dual simplex without cost perturbation from a dual feasible
+            // basis that is not primal feasible (perturbing its costs can
+            // create many dual infeasibilities and a dual phase 1);
+            // otherwise primal simplex
             bool perturb_costs = true;
             const HighsInt cleanup_strategy = ipmCleanupAutoStrategy(
                 options, solver_object.lp_, solver_object.solution_,
@@ -415,20 +414,23 @@ HighsInt ipmCleanupAutoStrategy(const HighsOptions& options, const HighsLp& lp,
     if (logging)
       highsLogUser(options.log_options, HighsLogType::kInfo,
                    "Clean-up strategy auto: no crossover basis or "
-                   "solution, so simplex_strategy\n");
-    return -1;
+                   "solution, so primal simplex\n");
+    return kSimplexStrategyPrimal;
   }
   HighsInfo kkt_info;
   getLpKktFailures(options, lp, solution, basis, kkt_info);
-  HighsInt strategy = -1;
-  const char* reason = "neither primal nor dual feasible";
-  if (kkt_info.num_primal_infeasibilities == 0) {
-    strategy = kSimplexStrategyPrimal;
-    reason = "primal feasible";
-  } else if (kkt_info.num_dual_infeasibilities == 0) {
+  // Primal simplex copes with a few small primal infeasibilities of the
+  // crossover basis; only a dual feasible basis that is not primal
+  // feasible goes to dual simplex, without cost perturbation
+  HighsInt strategy = kSimplexStrategyPrimal;
+  const char* reason = kkt_info.num_primal_infeasibilities == 0
+                           ? "primal feasible"
+                           : "neither primal nor dual feasible";
+  if (kkt_info.num_primal_infeasibilities > 0 &&
+      kkt_info.num_dual_infeasibilities == 0) {
     strategy = kSimplexStrategyDual;
     perturb_costs = false;
-    reason = "dual feasible";
+    reason = "dual feasible, not primal feasible";
   }
   if (logging)
     highsLogUser(
@@ -437,10 +439,9 @@ HighsInt ipmCleanupAutoStrategy(const HighsOptions& options, const HighsLp& lp,
         " primal, %" HIGHSINT_FORMAT " dual infeasibilities), so %s\n",
         reason, kkt_info.num_primal_infeasibilities,
         kkt_info.num_dual_infeasibilities,
-        strategy == kSimplexStrategyPrimal ? "primal simplex"
-        : strategy == kSimplexStrategyDual
-            ? "dual simplex without cost perturbation"
-            : "simplex_strategy");
+        strategy == kSimplexStrategyPrimal
+            ? "primal simplex"
+            : "dual simplex without cost perturbation");
   return strategy;
 }
 

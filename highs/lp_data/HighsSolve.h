@@ -24,9 +24,9 @@ HighsStatus solveQp(HighsQpSolverObject& solver_object,
 
 HighsStatus solveUnconstrainedLp(HighsLpSolverObject& solver_object);
 // gtopt fork: simplex strategy of the clean-up after an imprecise IPM
-// crossover when ipm_cleanup_simplex_strategy is auto: primal from a primal
-// feasible basis, dual without cost perturbation (perturb_costs = false)
-// from a dual feasible one, else -1 (simplex_strategy)
+// crossover when ipm_cleanup_simplex_strategy is auto: dual without cost
+// perturbation (perturb_costs = false) from a dual feasible basis that is
+// not primal feasible, else primal
 HighsInt ipmCleanupAutoStrategy(const HighsOptions& options, const HighsLp& lp,
                                 const HighsSolution& solution,
                                 const HighsBasis& basis, bool& perturb_costs,

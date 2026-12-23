@@ -914,16 +914,25 @@ TEST_CASE("ipm-cleanup-auto-strategy", "[highs_lp_solver]") {
                                  dev_run) == kSimplexStrategyDual);
   REQUIRE(!perturb_costs);
   // Neither: x0 at its upper bound with a positive reduced cost, row above
-  // its upper bound
+  // its upper bound: primal simplex
   make({10, 0}, 10, {1, 2}, 0,
        {HighsBasisStatus::kUpper, HighsBasisStatus::kLower},
        HighsBasisStatus::kBasic, solution, basis);
   REQUIRE(ipmCleanupAutoStrategy(options, lp, solution, basis, perturb_costs,
-                                 dev_run) == -1);
+                                 dev_run) == kSimplexStrategyPrimal);
   REQUIRE(perturb_costs);
-  // No basis
+  // Neither, with a small primal infeasibility (row 1e-5 below its lower
+  // bound, as a crossover basis can be) and x0 dual infeasible: primal
+  // simplex
+  make({0, 1 - 1e-5}, 1 - 1e-5, {-1, 0}, 2,
+       {HighsBasisStatus::kLower, HighsBasisStatus::kBasic},
+       HighsBasisStatus::kLower, solution, basis);
+  REQUIRE(ipmCleanupAutoStrategy(options, lp, solution, basis, perturb_costs,
+                                 dev_run) == kSimplexStrategyPrimal);
+  REQUIRE(perturb_costs);
+  // No basis: primal simplex
   basis.valid = false;
   REQUIRE(ipmCleanupAutoStrategy(options, lp, solution, basis, perturb_costs,
-                                 dev_run) == -1);
+                                 dev_run) == kSimplexStrategyPrimal);
   REQUIRE(perturb_costs);
 }
