@@ -3859,3 +3859,42 @@ TEST_CASE("mip-restart-root-basis-lp-iterations", "[highs_test_mip_solver]") {
               1e-6 * std::max(1.0, std::fabs(objective[0])));
   }
 }
+
+// Root diving is a heuristic: it must not change the optimal objective of a
+// MIP, nor find a MIP feasible that is not
+TEST_CASE("mip-root-diving", "[highs_test_mip_solver]") {
+  auto solve = [&](Highs& h, const bool dive) {
+    h.setOptionValue("output_flag", dev_run);
+    h.setOptionValue("mip_rel_gap", 0.0);
+    REQUIRE(h.setOptionValue("mip_heuristic_run_root_diving", dive) ==
+            HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+  };
+  for (const std::string model : {"egout", "flugpl", "bell5", "p0548"}) {
+    double objective[2];
+    for (const bool dive : {false, true}) {
+      Highs h;
+      REQUIRE(h.readModel(std::string(HIGHS_DIR) + "/check/instances/" + model +
+                          ".mps") == HighsStatus::kOk);
+      solve(h, dive);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      objective[dive] = h.getInfo().objective_function_value;
+    }
+    REQUIRE(std::fabs(objective[1] - objective[0]) <=
+            1e-6 * std::max(1.0, std::fabs(objective[0])));
+  }
+  // 5 x + 5 y + 5 z = 7 with binary columns
+  for (const bool dive : {false, true}) {
+    Highs h;
+    for (HighsInt i = 0; i < 3; i++) {
+      h.addVar(0, 1);
+      h.changeColIntegrality(i, HighsVarType::kInteger);
+      h.changeColCost(i, 1);
+    }
+    const HighsInt index[] = {0, 1, 2};
+    const double value[] = {5, 5, 5};
+    h.addRow(7, 7, 3, index, value);
+    solve(h, dive);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+  }
+}

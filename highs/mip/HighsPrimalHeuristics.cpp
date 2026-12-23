@@ -1573,6 +1573,90 @@ void HighsPrimalHeuristics::ziRound(HighsMipWorker& worker,
   trySolution(current_relax_solution, kSolutionSourceZiRound, worker);
 }
 
+void HighsPrimalHeuristics::rootDiving(HighsMipWorker& worker) {
+  // Diving in the LP relaxation (Berthold, Primal heuristics for mixed integer
+  // programs, 2006; Achterberg, Constraint integer programming, 2007, Section
+  // 9.2). All fractional columns are rounded up, those closest to the integer
+  // above first. In models with fixed charges, open or build decisions and
+  // set partitioning rows, rounding up keeps the rest feasible, whereas
+  // rounding to nearest closes nearly everything, as the relaxation uses only
+  // small fractions of the decisions that it needs
+  if (worker.getGlobalDomain().infeasible()) return;
+  constexpr HighsInt kMaxBacktracks = 30;
+  const int64_t max_lp_iterations =
+      std::max(int64_t{10000}, mipsolver.mipdata_->total_lp_iterations);
+  const double feastol = mipsolver.mipdata_->feastol;
+
+  HighsPseudocost pscost(worker.getPseudocost());
+  HighsSearch heur(worker, pscost);
+  HighsDomain& localdom = heur.getLocalDomain();
+  heur.setHeuristic(true);
+
+  HighsLpRelaxation heurlp(worker.getLpRelaxation());
+  heurlp.setStopIfStalled();
+  heurlp.setMipWorker(worker);
+  heurlp.setProfiling(mipsolver.profiling_);
+  // only use the global upper limit as LP limit so that dual proofs are valid
+  heurlp.setObjectiveLimit(worker.upper_limit);
+  heurlp.setAdjustSymmetricBranchingCol(false);
+  heur.setLpRelaxation(&heurlp);
+  heurlp.getLpSolver().changeColsBounds(0, mipsolver.numCol() - 1,
+                                        localdom.col_lower_.data(),
+                                        localdom.col_upper_.data());
+  localdom.clearChangedCols();
+  heur.createNewNode();
+
+  const double old_upper_limit = worker.upper_limit;
+  std::vector<std::pair<double, HighsInt>> candidates;
+  HighsInt num_backtracks = 0;
+  // Stop at any limit, user interrupt or termination of the MIP, also when
+  // backtracking
+  while (!heur.checkLimits()) {
+    heur.evaluateNode();
+    if (heur.currentNodePruned()) {
+      // Pruned by a new solution, by infeasibility or by the objective
+      if (worker.upper_limit < old_upper_limit ||
+          worker.getGlobalDomain().infeasible() ||
+          ++num_backtracks > kMaxBacktracks || !heur.backtrack())
+        break;
+      continue;
+    }
+    if (heur.getLocalLpIterations() > max_lp_iterations) break;
+
+    candidates.clear();
+    for (const auto& fracint : heurlp.getFractionalIntegers())
+      candidates.emplace_back(std::ceil(fracint.second) - fracint.second,
+                              fracint.first);
+    pdqsort(candidates.begin(), candidates.end());
+    // Round several columns between two LPs as long as the total change is
+    // small
+    double change = 0.0;
+    HighsInt num_branched = 0;
+    for (const auto& candidate : candidates) {
+      const HighsInt col = candidate.second;
+      const double fracval = heurlp.getSolution().col_value[col];
+      const double value = std::ceil(fracval - feastol);
+      // Propagation may have changed the bounds since the LP was solved
+      if (value > localdom.col_upper_[col] || value <= localdom.col_lower_[col])
+        continue;
+      ++num_branched;
+      heur.branchUpwards(col, value, fracval);
+      localdom.propagate();
+      if (localdom.infeasible()) {
+        localdom.conflictAnalysis(worker.getConflictPool(),
+                                  worker.getGlobalDomain(),
+                                  worker.getPseudocost());
+        break;
+      }
+      change += candidate.first;
+      if (change >= 0.5) break;
+    }
+    if (num_branched == 0) break;
+    heurlp.flushDomain(localdom);
+  }
+  worker.getHeurLpIterations() += heur.getLocalLpIterations();
+}
+
 void HighsPrimalHeuristics::feasibilityPump(HighsMipWorker& worker) {
   // LP relaxation instantiation
   HighsLpRelaxation lprelax(worker.getLpRelaxation());

@@ -52,6 +52,11 @@ class HighsPrimalHeuristics {
 
   void RINS(HighsMipWorker& worker, const std::vector<double>& relaxationsol);
 
+  // LP diving at the root node, rounding fractional columns up, until the
+  // relaxation is integral. Unlike RENS, never fixes the columns that the
+  // relaxation has at an integral value, and has no sub-MIP
+  void rootDiving(HighsMipWorker& worker);
+
   void feasibilityPump(HighsMipWorker& worker);
 
   void centralRounding(HighsMipWorker& worker);
