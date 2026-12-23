@@ -414,6 +414,17 @@ class HEkk {
 
   void updatePivots(const HighsInt variable_in, const HighsInt row_out,
                     const HighsInt move_out);
+  // Basis changes that dual simplex rejects take the work of an iteration,
+  // but aren't counted by any iteration limit. All infeasible rows can be
+  // rejected after each basis change, so limit their number per solve
+  HighsInt num_rejected_basis_change_ = 0;
+  HighsInt stall_iteration_count0_ = 0;
+  bool dual_simplex_stalled_ = false;
+  void initialiseStallRecord();
+  bool dualSimplexStalled();
+  HighsStatus solveStalledLp();
+  bool proofFromPrimalPhase1();
+
   // Proof of primal infeasibility with the column bounds implied by the rows,
   // for a ray whose coefficients for infinite column bounds are small only
   // relative to its size. The implied bounds are kept during a solve

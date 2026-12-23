@@ -104,6 +104,21 @@ factorize the basis (synthetic ticks); beyond it the solve uses unit
 weights. When the time limit is reached while computing them, unit weights
 are used too.
 
+Stalled dual simplex: with an ill-conditioned basis, dual simplex can find
+every infeasible row "possibly dual unbounded" without a proof of
+infeasibility, reject them one by one, and try them all again after each
+basis change. No iteration limit counts these attempts, so such a solve could
+take days, usually in a MIP heuristic. The proof failed because its tolerance
+did not take into account the scale of the ray: for a ray with very large
+values, dual simplex now uses the proof made for HiPO, which holds for values
+of any size within the bounds that the rows imply. In addition, a dual simplex
+solve that rejects more than `dual_simplex_stall_limit` (default **1000**)
+basis changes, plus one for every 10 iterations, stops. Primal simplex then
+solves the LP, also when dual simplex has rejected every possible basis
+change (upstream: status "Unknown"); it only reports the LP infeasible with a
+proof. With `dual_simplex_stall_use_primal` (default **on**) off the status is
+"Unknown"; the LPs of the MIP heuristics always stop there.
+
 Log: each run lists its options that differ from the defaults
 ("Non-default options: ..."), and the header of HiPO names its engine.
 

@@ -573,6 +573,10 @@ struct HighsOptionsStruct {
   // Devex (0/1/2); 0 is the v1.16.1 behaviour (experimental)
   HighsInt dual_steepest_edge_initial_weights;
   double dual_steepest_edge_initial_weights_max_work;
+  // Basis changes rejected in a dual simplex solve before it stops, and
+  // whether primal simplex then solves the LP
+  HighsInt dual_simplex_stall_limit;
+  bool dual_simplex_stall_use_primal;
   //  bool allow_pdlp_cleanup;
   bool run_centring;
   HighsInt max_centring_steps;
@@ -787,6 +791,8 @@ struct HighsOptionsStruct {
         dual_steepest_edge_initial_weights(
             kDualSteepestEdgeInitialWeightsExact),
         dual_steepest_edge_initial_weights_max_work(10),
+        dual_simplex_stall_limit(kDualSimplexStallLimitDefault),
+        dual_simplex_stall_use_primal(true),
         //        allow_pdlp_cleanup(false),
         run_centring(false),
         max_centring_steps(0),
@@ -2189,6 +2195,21 @@ class HighsOptions : public HighsOptionsStruct {
         advanced, &dual_steepest_edge_initial_weights_max_work, 0, 10,
         kHighsInf);
     records.push_back(record_double);
+
+    record_int = new OptionRecordInt(
+        "dual_simplex_stall_limit",
+        "Number of basis changes that a dual simplex solve can reject, in "
+        "addition to one for every 10 iterations, before it stops as stalled",
+        advanced, &dual_simplex_stall_limit, 0, kDualSimplexStallLimitDefault,
+        kHighsIInf);
+    records.push_back(record_int);
+
+    record_bool = new OptionRecordBool(
+        "dual_simplex_stall_use_primal",
+        "Use primal simplex if dual simplex has stalled, or has rejected "
+        "every possible basis change: otherwise the model status is unknown",
+        advanced, &dual_simplex_stall_use_primal, true);
+    records.push_back(record_bool);
 
     record_bool = new OptionRecordBool(
         "less_infeasible_DSE_check", "Check whether LP is candidate for LiDSE",

@@ -444,6 +444,7 @@ void HighsPrimalHeuristics::RENS(HighsMipWorker& worker,
 
   // LP relaxation instantiation
   HighsLpRelaxation heurlp(worker.getLpRelaxation());
+  heurlp.setStopIfStalled();
   heurlp.setMipWorker(worker);
   heurlp.setProfiling(mipsolver.profiling_);
   // only use the global upper limit as LP limit so that dual proofs are valid
@@ -695,6 +696,7 @@ void HighsPrimalHeuristics::RINS(HighsMipWorker& worker,
 
   // LP relaxation instantiation
   HighsLpRelaxation heurlp(worker.getLpRelaxation());
+  heurlp.setStopIfStalled();
   heurlp.setMipWorker(worker);
   heurlp.setProfiling(mipsolver.profiling_);
   // only use the global upper limit as LP limit so that dual proofs are valid
@@ -1002,6 +1004,7 @@ bool HighsPrimalHeuristics::tryRoundedPoint(HighsMipWorker& worker,
   if (numintcols != mipsolver.numCol()) {
     // LP relaxation instantiation
     HighsLpRelaxation lprelax(mipsolver);
+    lprelax.setStopIfStalled();
     lprelax.setMipWorker(worker);
     lprelax.setProfiling(mipsolver.profiling_);
     lprelax.loadModel();
@@ -1147,6 +1150,7 @@ void HighsPrimalHeuristics::randomizedRounding(
       static_cast<size_t>(mipsolver.numCol())) {
     // LP relaxation instantiation
     HighsLpRelaxation lprelax(mipsolver);
+    lprelax.setStopIfStalled();
     lprelax.setMipWorker(worker);
     lprelax.setProfiling(mipsolver.profiling_);
     lprelax.loadModel();
@@ -1203,6 +1207,7 @@ void HighsPrimalHeuristics::shifting(HighsMipWorker& worker,
   const HighsLp& currentLp = *mipsolver.model_;
   // LP relaxation instantiation
   HighsLpRelaxation lprelax(worker.getLpRelaxation());
+  lprelax.setStopIfStalled();
   lprelax.setMipWorker(worker);
   lprelax.setProfiling(mipsolver.profiling_);
   HighsRandom& randgen =
@@ -1571,6 +1576,7 @@ void HighsPrimalHeuristics::ziRound(HighsMipWorker& worker,
 void HighsPrimalHeuristics::feasibilityPump(HighsMipWorker& worker) {
   // LP relaxation instantiation
   HighsLpRelaxation lprelax(worker.getLpRelaxation());
+  lprelax.setStopIfStalled();
   lprelax.setMipWorker(worker);
   lprelax.setProfiling(mipsolver.profiling_);
   std::unordered_set<std::vector<HighsInt>, HighsVectorHasher, HighsVectorEqual>

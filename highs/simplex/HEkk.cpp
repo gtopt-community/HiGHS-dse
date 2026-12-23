@@ -1019,6 +1019,7 @@ HighsStatus HEkk::solve(const bool force_phase2) {
   solve_untimed_work_ = 0;
   solve_work_unit_ = std::max(1.0, simplex_nla_.build_synthetic_tick_);
   solve_work_limit_reached_ = false;
+  initialiseStallRecord();
   clearImpliedBoundProof();
 
   const HighsDebugStatus simplex_nla_status =
@@ -1125,6 +1126,13 @@ HighsStatus HEkk::solve(const bool force_phase2) {
     }
   }
   clearImpliedBoundProof();
+  if (num_rejected_basis_change_)
+    highsLogDev(options_->log_options, HighsLogType::kInfo,
+                "Simplex has rejected %" HIGHSINT_FORMAT " basis changes\n",
+                num_rejected_basis_change_);
+  if (dual_simplex_stalled_ && model_status_ == HighsModelStatus::kUnknown &&
+      options_->dual_simplex_stall_use_primal)
+    return_status = solveStalledLp();
 
   reportSimplexPhaseIterations(options_->log_options, iteration_count_, info_);
   if (return_status == HighsStatus::kError)
@@ -1144,6 +1152,84 @@ HighsStatus HEkk::solve(const bool force_phase2) {
   if (analysis_.analyse_factor_data) analysis_.reportInvertFormData();
   if (analysis_.analyse_factor_time) analysis_.reportFactorTimer();
   return returnFromEkkSolve(return_status);
+}
+
+void HEkk::initialiseStallRecord() {
+  num_rejected_basis_change_ = 0;
+  stall_iteration_count0_ = iteration_count_;
+  dual_simplex_stalled_ = false;
+}
+
+bool HEkk::dualSimplexStalled() {
+  const HighsInt excess = num_rejected_basis_change_ -
+                          (iteration_count_ - stall_iteration_count0_) / 10;
+  dual_simplex_stalled_ = excess > options_->dual_simplex_stall_limit;
+  return dual_simplex_stalled_;
+}
+
+HighsStatus HEkk::solveStalledLp() {
+  // Dual simplex has rejected all, or too many, basis changes, so use primal
+  // simplex. From the current basis, which is probably ill-conditioned, only
+  // trust an optimal solution or a proof of infeasibility: otherwise start
+  // again from the logical basis
+  HighsStatus return_status = HighsStatus::kOk;
+  for (HighsInt k = 0; k < 2; k++) {
+    highsLogUser(options_->log_options, HighsLogType::kInfo,
+                 "Dual simplex has stalled: using primal simplex%s\n",
+                 k == 0 ? "" : " from a logical basis");
+    initialiseStallRecord();
+    if (k == 1) {
+      updateStatus(LpAction::kNewBasis);
+      clearBadBasisChange();
+      info_.allow_cost_shifting = true;
+      info_.allow_cost_perturbation = true;
+      info_.allow_bound_perturbation = true;
+      initialiseForSolve();
+    }
+    HighsStatus call_status = HighsStatus::kOk;
+    if (model_status_ != HighsModelStatus::kOptimal) {
+      model_status_ = HighsModelStatus::kNotset;
+      HEkkPrimal primal_solver(*this);
+      call_status = primal_solver.solve();
+      assert(called_return_from_solve_);
+    }
+    return_status = interpretCallStatus(options_->log_options, call_status,
+                                        HighsStatus::kOk, "HEkkPrimal::solve");
+    if (return_status == HighsStatus::kError) continue;
+    if (model_status_ == HighsModelStatus::kInfeasible) {
+      if (proofFromPrimalPhase1()) break;
+      // Primal simplex can wrongly find an LP with very large primal values
+      // infeasible
+      model_status_ = HighsModelStatus::kUnknown;
+      return_status = HighsStatus::kWarning;
+    } else if (model_status_ != HighsModelStatus::kUnbounded &&
+               model_status_ != HighsModelStatus::kUnknown) {
+      break;
+    }
+  }
+  return return_status;
+}
+
+bool HEkk::proofFromPrimalPhase1() {
+  // The row duals of the sum of infeasibilities are the ray
+  HVector ray;
+  ray.setup(lp_.num_row_);
+  ray.clear();
+  for (HighsInt iRow = 0; iRow < lp_.num_row_; iRow++) {
+    const double value = info_.baseValue_[iRow];
+    const double tolerance = options_->primal_feasibility_tolerance;
+    double cost = 0;
+    if (value < info_.baseLower_[iRow] - tolerance) cost = -1;
+    if (value > info_.baseUpper_[iRow] + tolerance) cost = 1;
+    if (cost == 0) continue;
+    ray.array[iRow] = cost;
+    ray.index[ray.count++] = iRow;
+  }
+  btran(ray, 1.0);
+  clearImpliedBoundProof();
+  const bool proven = proofWithImpliedBounds(ray);
+  clearImpliedBoundProof();
+  return proven;
 }
 
 HighsStatus HEkk::setBasis() {
@@ -3465,6 +3551,7 @@ bool HEkk::isBadBasisChange(const SimplexAlgorithm algorithm,
                 (int)variable_in);
     addBadBasisChange(row_out, variable_out, variable_in,
                       BadBasisChangeReason::kCycling, true);
+    num_rejected_basis_change_++;
     return true;
   } else {
     // Look to see whether this basis change is in the list of bad
@@ -3473,6 +3560,7 @@ bool HEkk::isBadBasisChange(const SimplexAlgorithm algorithm,
       if (change.variable_out == variable_out &&
           change.variable_in == variable_in && change.row_out == row_out) {
         change.taboo = true;
+        num_rejected_basis_change_++;
         return true;
       }
     }

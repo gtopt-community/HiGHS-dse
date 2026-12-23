@@ -300,7 +300,8 @@ HighsStatus HEkkDual::solve(const bool pass_force_phase2) {
     assert(solve_phase >= kSolvePhaseMin && solve_phase <= kSolvePhaseMax);
     // Look for scenarios when the major solving loop ends
     if (solve_phase == kSolvePhaseTabooBasis) {
-      // Only basis change is taboo
+      // Only basis change is taboo, or too many have been rejected
+      ekk_instance_.dual_simplex_stalled_ = true;
       ekk_instance_.model_status_ = HighsModelStatus::kUnknown;
       return ekk_instance_.returnFromSolve(HighsStatus::kWarning);
     }
@@ -706,9 +707,16 @@ void HEkkDual::solvePhase1() {
       }
       if (ekk_instance_.bailout()) break;
       assert(solve_phase != kSolvePhaseTabooBasis);
+      if (ekk_instance_.dualSimplexStalled()) break;
       if (rebuild_reason) break;
     }
     if (ekk_instance_.solve_bailout_) break;
+    if (ekk_instance_.dual_simplex_stalled_) {
+      // Too many basis changes have been rejected
+      analysis->simplexTimerStop(IterateClock);
+      solve_phase = kSolvePhaseTabooBasis;
+      return;
+    }
     // If the data are fresh from rebuild(), possibly break out of the
     // outer loop to see what's occurred
     //
@@ -977,10 +985,18 @@ void HEkkDual::solvePhase2() {
       // primal infeasibility.
       if (rebuild_reason == kRebuildReasonPossiblyDualUnbounded)
         assessPossiblyDualUnbounded();
+      if (solve_phase != kSolvePhaseExit && ekk_instance_.dualSimplexStalled())
+        break;
 
       if (rebuild_reason) break;
     }
     if (ekk_instance_.solve_bailout_) break;
+    if (ekk_instance_.dual_simplex_stalled_) {
+      // Too many basis changes have been rejected
+      analysis->simplexTimerStop(IterateClock);
+      solve_phase = kSolvePhaseTabooBasis;
+      return;
+    }
     // If the data are fresh from rebuild(), possibly break out of the
     // outer loop to see what's occurred
     bool finished = status.has_fresh_rebuild &&
@@ -3071,6 +3087,7 @@ void HEkkDual::assessPossiblyDualUnbounded() {
     ekk_instance_.addBadBasisChange(
         row_out, variable_out, variable_in,
         BadBasisChangeReason::kFailedInfeasibilityProof, true);
+    ekk_instance_.num_rejected_basis_change_++;
     rebuild_reason = kRebuildReasonNo;
   }
 }

@@ -1057,3 +1057,186 @@ TEST_CASE("ipm-cleanup-auto-strategy", "[highs_lp_solver]") {
                                  dev_run) == kSimplexStrategyPrimal);
   REQUIRE(perturb_costs);
 }
+
+// Infeasible LP in which dual simplex can reject num_copy rows after each of
+// num_pivot basis changes:
+//
+// x = u - v + sum(z) + 2e-9 * sum(w), 0.1u - 0.1v >= 0.1, z_j >= 0.01
+//
+// y_k = 1000 * x, x <= 0.5, y_k <= 0.5
+//
+// with z >= 0 and w <= 0, but w >= -1e6 only as a row, so that the rays for
+// the rows of y have coefficients of -2e-6 for w. They are 2e-10 relative to
+// the largest value of the ray
+static HighsLp stallLp(const HighsInt num_copy, const HighsInt num_pivot,
+                       const HighsInt num_w) {
+  const HighsInt x = 0, u = 1, v = 2, w = 3, z = w + num_w, y = z + num_pivot;
+  const HighsInt row_x = 0, row_u = 1, row_w = 2, row_z = row_w + num_w,
+                 row_y = row_z + num_pivot;
+  HighsLp lp;
+  lp.num_col_ = y + num_copy;
+  lp.num_row_ = row_y + num_copy;
+  lp.col_cost_.assign(lp.num_col_, 0);
+  lp.col_lower_.assign(lp.num_col_, 0);
+  lp.col_upper_.assign(lp.num_col_, 0.5);
+  lp.row_lower_.assign(lp.num_row_, 0);
+  lp.row_upper_.assign(lp.num_row_, 0);
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.num_col_ = lp.num_col_;
+  lp.a_matrix_.num_row_ = lp.num_row_;
+  lp.a_matrix_.start_.assign(1, 0);
+  std::vector<HighsInt>& index = lp.a_matrix_.index_;
+  std::vector<double>& value = lp.a_matrix_.value_;
+  auto add = [&](const HighsInt row, const double row_value) {
+    index.push_back(row);
+    value.push_back(row_value);
+  };
+  auto endCol = [&]() { lp.a_matrix_.start_.push_back(index.size()); };
+  // x
+  add(row_x, 1);
+  for (HighsInt k = 0; k < num_copy; k++) add(row_y + k, -1000);
+  endCol();
+  // u and v
+  lp.col_cost_[u] = 1;
+  lp.col_upper_[u] = kHighsInf;
+  add(row_x, -1);
+  add(row_u, 0.1);
+  endCol();
+  lp.col_upper_[v] = 1;
+  add(row_x, 1);
+  add(row_u, -0.1);
+  endCol();
+  lp.row_lower_[row_u] = 0.1;
+  lp.row_upper_[row_u] = kHighsInf;
+  for (HighsInt i = 0; i < num_w; i++) {
+    lp.col_lower_[w + i] = -kHighsInf;
+    lp.col_upper_[w + i] = 0;
+    add(row_x, -2e-9);
+    add(row_w + i, 1);
+    endCol();
+    lp.row_lower_[row_w + i] = -1e6;
+    lp.row_upper_[row_w + i] = kHighsInf;
+  }
+  for (HighsInt j = 0; j < num_pivot; j++) {
+    lp.col_cost_[z + j] = 1;
+    lp.col_upper_[z + j] = 1;
+    add(row_x, -1);
+    add(row_z + j, 1);
+    endCol();
+    lp.row_lower_[row_z + j] = 0.01;
+    lp.row_upper_[row_z + j] = kHighsInf;
+  }
+  for (HighsInt k = 0; k < num_copy; k++) {
+    add(row_y + k, 1);
+    endCol();
+  }
+  return lp;
+}
+
+static void setStallOptions(Highs& highs) {
+  highs.setOptionValue("output_flag", dev_run);
+  highs.setOptionValue("presolve", kHighsOffString);
+  highs.setOptionValue("solver", kSimplexString);
+  highs.setOptionValue("simplex_scale_strategy", kSimplexScaleStrategyOff);
+}
+
+TEST_CASE("dual-simplex-large-ray", "[highs_lp_solver]") {
+  // The ray that proves infeasibility has values of 1e4, so an absolute
+  // tolerance for its small coefficients rejected it: all the num_copy rows
+  // were tried after each basis change, and the model status was unknown
+  const HighsInt num_copy = 200;
+  const HighsInt num_pivot = 200;
+  Highs highs;
+  setStallOptions(highs);
+  // No help from primal simplex
+  highs.setOptionValue("dual_simplex_stall_limit", kHighsIInf);
+  highs.setOptionValue("dual_simplex_stall_use_primal", false);
+  REQUIRE(highs.passModel(stallLp(num_copy, num_pivot, 1)) == HighsStatus::kOk);
+  REQUIRE(highs.run() == HighsStatus::kOk);
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kInfeasible);
+
+  // Without the row w >= -1e6, the LP is feasible with w = -5e8. The ray is
+  // the same, but no proof
+  HighsLp lp = stallLp(1, 0, 1);
+  const HighsInt x = 0, w = 3, y = 4, row_w = 2;
+  lp.row_lower_[row_w] = -kHighsInf;
+  for (const bool use_primal : {false, true}) {
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    highs.setOptionValue("dual_simplex_stall_use_primal", use_primal);
+    highs.run();
+    REQUIRE(highs.getModelStatus() != HighsModelStatus::kInfeasible);
+  }
+  // Now y_k <= 998 needs x <= 0.998 although u - v >= 1, and w = -4e5 is enough
+  lp.col_upper_[x] = 1;
+  lp.col_upper_[y] = 998;
+  lp.a_matrix_.value_[lp.a_matrix_.start_[w]] = -5e-9;
+  for (const bool use_primal : {false, true}) {
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    highs.setOptionValue("dual_simplex_stall_use_primal", use_primal);
+    highs.run();
+    REQUIRE(highs.getModelStatus() != HighsModelStatus::kInfeasible);
+  }
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+
+  // Another feasible LP with very large primal values
+  const std::string model =
+      std::string(HIGHS_DIR) + "/check/instances/cleanup-large-solution.mps";
+  for (const bool use_primal : {false, true}) {
+    REQUIRE(highs.readModel(model) == HighsStatus::kOk);
+    highs.setOptionValue("dual_simplex_stall_use_primal", use_primal);
+    highs.run();
+    REQUIRE(highs.getModelStatus() != HighsModelStatus::kInfeasible);
+  }
+}
+
+TEST_CASE("dual-simplex-stall", "[highs_lp_solver]") {
+  // With 10 columns w, the coefficients of the ray for columns with an
+  // infinite bound are too large for a proof, so the rows are rejected
+  const HighsInt num_copy = 200;
+  const HighsInt num_pivot = 200;
+  Highs highs;
+  setStallOptions(highs);
+  REQUIRE(highs.passModel(stallLp(num_copy, num_pivot, 10)) ==
+          HighsStatus::kOk);
+
+  // Without primal simplex, the limit stops the solve after few of the
+  // num_pivot basis changes that dual simplex would do
+  highs.setOptionValue("dual_simplex_stall_limit", 500);
+  highs.setOptionValue("dual_simplex_stall_use_primal", false);
+  REQUIRE(highs.run() == HighsStatus::kWarning);
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kUnknown);
+  const HighsInt stall_iteration_count =
+      highs.getInfo().simplex_iteration_count;
+  highs.clearSolver();
+  highs.setOptionValue("dual_simplex_stall_limit", kHighsIInf);
+  REQUIRE(highs.run() == HighsStatus::kWarning);
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kUnknown);
+  REQUIRE(stall_iteration_count <
+          highs.getInfo().simplex_iteration_count - num_pivot / 2);
+
+  // Primal simplex gives the right status, whether the limit has been
+  // reached, or all rows have been rejected
+  highs.setOptionValue("dual_simplex_stall_use_primal", true);
+  for (const HighsInt limit : {HighsInt{0}, HighsInt{500}, kHighsIInf}) {
+    highs.clearSolver();
+    highs.setOptionValue("dual_simplex_stall_limit", limit);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kInfeasible);
+  }
+}
+
+TEST_CASE("dual-simplex-stall-pami", "[highs_lp_solver]") {
+  // Dual simplex with multiple iterations rejected basis changes for ever
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  highs.setOptionValue("presolve", kHighsOffString);
+  highs.setOptionValue("solver", kSimplexString);
+  highs.setOptionValue("simplex_strategy", kSimplexStrategyDualMulti);
+  // Only so that a failure ends
+  highs.setOptionValue("time_limit", 60.0);
+  const std::string model =
+      std::string(HIGHS_DIR) + "/check/instances/klein1.mps";
+  REQUIRE(highs.readModel(model) == HighsStatus::kOk);
+  REQUIRE(highs.run() == HighsStatus::kOk);
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kInfeasible);
+}

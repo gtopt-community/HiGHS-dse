@@ -377,6 +377,10 @@ class HighsLpRelaxation {
   void setIterationLimit(HighsInt limit = kHighsIInf) {
     lpsolver.setOptionValue("simplex_iteration_limit", limit);
   }
+  // For heuristics: give up an LP when dual simplex stalls
+  void setStopIfStalled() {
+    lpsolver.setOptionValue("dual_simplex_stall_use_primal", false);
+  }
   void setSolvedFirstLp(const bool solved_first_lp_) {
     this->solved_first_lp = solved_first_lp_;
   }

@@ -65,6 +65,7 @@ const bool kCarryOverDseWeightsWhenAddingCols = true;
 // carry_over_dse_weights_when_setting_identical_basis is set)
 const bool kCarryOverDseWeightsWhenSettingIdenticalBasis = true;
 const HighsInt kSimplexCallbackFrequencyDefault = 100;
+const HighsInt kDualSimplexStallLimitDefault = 1000;
 // Initial dual steepest edge weights when the dual simplex starts from
 // a non-logical basis without known weights (runtime option
 // dual_steepest_edge_initial_weights): compute the exact weights (one
