@@ -1,0 +1,133 @@
+# Runs one slow test (check/slow/README.md): fetches its data files into the
+# cache, checks their SHA-256, decompresses them and runs the driver.
+#
+#   cmake -DDRIVER=<exe> -DTAG=<release tag> -DBASE_URL=<asset base URL>
+#         -DFILES=<name>:<sha256 of the asset>:<sha256 decompressed>[,...]
+#         -DARGS=<arg>[,...] -P RunSlowTest.cmake
+#
+# Assets are compressed with zstd (".zst", decompressed with --long=31) or
+# xz (".xz"); both SHA-256 are checked, the decompressed one at every run.
+# In ARGS, {<name>} stands for the decompressed local path of data file
+# <name> (compression suffix dropped).  Environment:
+#   HIGHS_DSE_TESTDATA_DIR  cache directory (default
+#                           $XDG_CACHE_HOME/highs-dse-testdata, else
+#                           ~/.cache/highs-dse-testdata)
+#   HIGHS_DSE_TESTDATA_URL  base URL of the files (default BASE_URL, from
+#                           the pinned manifest: the data release of
+#                           gtopt-community/gtopt-cases)
+#   HIGHS_SLOW_TEST_ARGS    extra driver arguments, comma separated
+#                           (e.g. --set,hipo_crossover_shortcut_tolerance=0)
+# No network and no cached copy, or no zstd / xz: the test prints
+# HIGHS_SLOW_TEST_SKIP, which ctest reports as skipped (not failed).
+cmake_minimum_required(VERSION 3.16)
+
+function(skip why)
+  message(FATAL_ERROR "HIGHS_SLOW_TEST_SKIP: ${why}")
+endfunction()
+
+if(DEFINED ENV{HIGHS_DSE_TESTDATA_DIR} AND NOT "$ENV{HIGHS_DSE_TESTDATA_DIR}" STREQUAL "")
+  set(cache "$ENV{HIGHS_DSE_TESTDATA_DIR}")
+elseif(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+  set(cache "$ENV{XDG_CACHE_HOME}/highs-dse-testdata")
+else()
+  set(cache "$ENV{HOME}/.cache/highs-dse-testdata")
+endif()
+set(cache "${cache}/${TAG}")
+if(DEFINED ENV{HIGHS_DSE_TESTDATA_URL} AND NOT "$ENV{HIGHS_DSE_TESTDATA_URL}" STREQUAL "")
+  set(base_url "$ENV{HIGHS_DSE_TESTDATA_URL}")
+else()
+  set(base_url "${BASE_URL}")
+endif()
+file(MAKE_DIRECTORY "${cache}")
+
+find_program(ZSTD zstd)
+find_program(XZ xz)
+string(REPLACE "," ";" files "${FILES}")
+string(REPLACE "," ";" args "${ARGS}")
+if(DEFINED ENV{HIGHS_SLOW_TEST_ARGS} AND NOT "$ENV{HIGHS_SLOW_TEST_ARGS}" STREQUAL "")
+  string(REPLACE "," ";" extra "$ENV{HIGHS_SLOW_TEST_ARGS}")
+  list(APPEND args ${extra})
+endif()
+
+foreach(entry IN LISTS files)
+  string(REPLACE ":" ";" entry "${entry}")
+  list(GET entry 0 name)
+  list(GET entry 1 sha)
+  list(GET entry 2 plain_sha)
+  set(packed "${cache}/${name}")
+  set(have FALSE)
+  if(EXISTS "${packed}")
+    file(SHA256 "${packed}" got)
+    if(got STREQUAL sha)
+      set(have TRUE)
+    else()
+      message(STATUS "cached ${name} has SHA-256 ${got}, expected ${sha}: fetching it again")
+      file(REMOVE "${packed}")
+    endif()
+  endif()
+  if(NOT have)
+    message(STATUS "fetching ${base_url}/${name} into ${cache}")
+    file(DOWNLOAD "${base_url}/${name}" "${packed}.part"
+         STATUS st INACTIVITY_TIMEOUT 120 TLS_VERIFY ON)
+    list(GET st 0 code)
+    if(NOT code EQUAL 0)
+      file(REMOVE "${packed}.part")
+      list(GET st 1 msg)
+      skip("cannot fetch ${name} (${msg}) and no cached copy in ${cache}")
+    endif()
+    file(SHA256 "${packed}.part" got)
+    if(NOT got STREQUAL sha)
+      file(REMOVE "${packed}.part")
+      message(FATAL_ERROR "fetched ${name} has SHA-256 ${got}, expected ${sha}")
+    endif()
+    file(RENAME "${packed}.part" "${packed}")
+  endif()
+  set(local "${packed}")
+  set(plain_name "${name}")
+  if(name MATCHES "\\.(zst|xz)$")
+    set(ext "${CMAKE_MATCH_1}")
+    string(REGEX REPLACE "\\.(zst|xz)$" "" local "${packed}")
+    string(REGEX REPLACE "\\.(zst|xz)$" "" plain_name "${name}")
+    set(fresh FALSE)
+    if(EXISTS "${local}")
+      file(SHA256 "${local}" got)
+      if(got STREQUAL plain_sha)
+        set(fresh TRUE)
+      endif()
+    endif()
+    if(NOT fresh)
+      if(ext STREQUAL "zst")
+        if(NOT ZSTD)
+          skip("zstd not found: cannot decompress ${name}")
+        endif()
+        set(unpack "${ZSTD}" -d -q -c --long=31 "${packed}")
+      else()
+        if(NOT XZ)
+          skip("xz not found: cannot decompress ${name}")
+        endif()
+        set(unpack "${XZ}" -d -c "${packed}")
+      endif()
+      execute_process(COMMAND ${unpack} OUTPUT_FILE "${local}.part"
+                      RESULT_VARIABLE rc)
+      if(NOT rc EQUAL 0)
+        file(REMOVE "${local}.part")
+        message(FATAL_ERROR "decompressing ${name} failed (${rc})")
+      endif()
+      file(SHA256 "${local}.part" got)
+      if(NOT got STREQUAL plain_sha)
+        file(REMOVE "${local}.part")
+        message(FATAL_ERROR "decompressed ${name} has SHA-256 ${got}, expected ${plain_sha}")
+      endif()
+      file(RENAME "${local}.part" "${local}")
+    endif()
+  elseif(NOT sha STREQUAL plain_sha)
+    message(FATAL_ERROR "${name}: uncompressed asset with two different SHA-256")
+  endif()
+  list(TRANSFORM args REPLACE "{${plain_name}}" "${local}")
+endforeach()
+
+message(STATUS "running ${DRIVER} ${args}")
+execute_process(COMMAND "${DRIVER}" ${args} RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "slow test failed (driver exit ${rc})")
+endif()

@@ -1,0 +1,273 @@
+{
+  "schema": "gtopt-solver-tests/1",
+  "name": "pcp_week",
+  "description": "168-hour unit-commitment week (hourly blocks) of the Chilean national system (SEN), PCP-like, built by gtopt from public data of the Coordinador Eléctrico Nacional (CEN): the week MIP, its LP relaxation and the fixed-integer verify LP of gtopt's MIP start.",
+  "release": {
+    "repository": "gtopt-community/gtopt-cases",
+    "tag": "solver-tests-pcp-week-1",
+    "url": "https://github.com/gtopt-community/gtopt-cases/releases/tag/solver-tests-pcp-week-1",
+    "download_url": "https://github.com/gtopt-community/gtopt-cases/releases/download/solver-tests-pcp-week-1"
+  },
+  "source": {
+    "publisher": "Coordinador Eléctrico Nacional (CEN), Chile",
+    "url": "https://www.coordinador.cl",
+    "data": "CEN PLP (medium/long-term hydrothermal) model base of May 2026 and the CEN PCP daily-programme conventions; week 2026-05-25 to 2026-06-01",
+    "terms": "no licence stated by the publisher; see DISCLAIMER.md and THIRD_PARTY_DATA.md of this repository"
+  },
+  "generation": {
+    "tool": "gtopt 1.5.0 development build (git describe v1.4.0-1250-g82a76fa8244b)",
+    "case": "gtopt daily case built from the CEN PLP base (one scene, 168 hourly blocks; DC power flow with node angles, tangent signed-flow line losses with centered PWL, unit commitment, reserves, hydro cascades, batteries, three boundary cuts of an SDDP future-cost function)",
+    "mip": "gtopt uc_week.json --solver highs --lp-file pcp_week_mip --lp-format mps --lp-only (the LP as gtopt solves it, boundary cuts included); gtopt's MPS writer, column names kept",
+    "relaxation": "the MIP with every integrality dropped, written by HiGHS dse.5 (writeModel)",
+    "verify_r1": "the MIP with all 62,230 integer columns fixed at the round-1 verified MIP start of gtopt (monolithic_options.mip_start.dump_file of the same run; the start gtopt verified at 960704415 = 960704.415 in these units) and integrality dropped, written by HiGHS dse.5",
+    "scope": "only cases on which the solvers work; error and regression cases go to small synthetic unit tests of each solver",
+    "compression": "xz -9e: smallest of xz -9e, zstd -19 and zstd --ultra -22 --long=31 on these files and on a 210 MB LP of the same case (xz 7.9 MB, zstd -19 10.8 MB, zstd -22 --long 11.0 MB); zstd -22 was not run on these three files"
+  },
+  "objective_units": "LP objective = gtopt objective / scale_objective (1000)",
+  "assets": [
+    {
+      "name": "pcp_week_mip.mps.xz",
+      "url": "https://github.com/gtopt-community/gtopt-cases/releases/download/solver-tests-pcp-week-1/pcp_week_mip.mps.xz",
+      "bytes": 7530880,
+      "sha256": "7eeca8c1b64289b588fc6fd78e0b2a270fa9ffa0cf8b6c60e4a650274889dc73",
+      "decompressed": {
+        "name": "pcp_week_mip.mps",
+        "bytes": 479481373,
+        "sha256": "961244b91cca8bc3f50fa4777c7407a9601808937b7c27d076e562172bbb6474"
+      },
+      "decompress": [
+        "xz",
+        "-d",
+        "-c",
+        "{file}"
+      ],
+      "compression_sizes_bytes": {
+        "uncompressed": 479481373,
+        "zstd -19": 11534057,
+        "xz -9e": 7530880
+      },
+      "solver_specific": null
+    },
+    {
+      "name": "pcp_week_relaxation.mps.xz",
+      "url": "https://github.com/gtopt-community/gtopt-cases/releases/download/solver-tests-pcp-week-1/pcp_week_relaxation.mps.xz",
+      "bytes": 7497136,
+      "sha256": "8ba7d77f980b5ad41180980331543af0ef03c96286e0e8ba66c8e7c9c42b2dcb",
+      "decompressed": {
+        "name": "pcp_week_relaxation.mps",
+        "bytes": 479657245,
+        "sha256": "0591c5924bd0989b46e5cdeb7c91028401210338a96a2ec47d066d4de5ec51cd"
+      },
+      "decompress": [
+        "xz",
+        "-d",
+        "-c",
+        "{file}"
+      ],
+      "compression_sizes_bytes": {
+        "uncompressed": 479657245,
+        "zstd -19": 11501520,
+        "xz -9e": 7497136
+      },
+      "solver_specific": null
+    },
+    {
+      "name": "pcp_week_verify_r1.mps.xz",
+      "url": "https://github.com/gtopt-community/gtopt-cases/releases/download/solver-tests-pcp-week-1/pcp_week_verify_r1.mps.xz",
+      "bytes": 7505616,
+      "sha256": "9d1570926bf57340be5e8b3603745a395eb6b9502d1b2cec7f46b6f07220c0ba",
+      "decompressed": {
+        "name": "pcp_week_verify_r1.mps",
+        "bytes": 479657245,
+        "sha256": "a24976570cc7d94ae695b04077ba09b583ccf1ce3f8f1e5cf5222251185df9e8"
+      },
+      "decompress": [
+        "xz",
+        "-d",
+        "-c",
+        "{file}"
+      ],
+      "compression_sizes_bytes": {
+        "uncompressed": 479657245,
+        "zstd -19": 11512096,
+        "xz -9e": 7505616
+      },
+      "solver_specific": null
+    }
+  ],
+  "problems": [
+    {
+      "id": "pcp_week_relaxation",
+      "kind": "lp",
+      "description": "LP relaxation of the week MIP",
+      "size": {
+        "rows": 1382491,
+        "cols": 800958,
+        "nonzeros": 3857908,
+        "integers": 0
+      },
+      "expected_status": "optimal",
+      "reference": {
+        "objective": 959789.547265,
+        "rel_tol": 1e-05,
+        "established_by": "HiGHS dse.5 basic solution (HiPO, crossover, simplex clean-up; primal-dual objective error 2e-15)",
+        "cross_check": [
+          {
+            "solver": "HiGHS 1.16.1, gtopt fork gtopt-1.16.1-dse.5 (gtopt-community/HiGHS-dse), HiPO without crossover, inside gtopt 1.5.0 development build (git describe v1.4.0-1250-g82a76fa8244b)",
+            "objective": 959789.5478,
+            "note": "gtopt log value 959789547.8 / 1000"
+          },
+          {
+            "solver": "cuOpt 26.10.1, gtopt fork dse.1 (commit 070587e88824ccf1e6b97679de028a576b11a67c)",
+            "objective": 959791.008,
+            "note": "barrier, no crossover, relative gap 1e-6"
+          }
+        ],
+        "agreement": "HiGHS in gtopt: relative difference 6e-10; cuOpt barrier without crossover at relative gap 1e-6: 1.52e-6"
+      },
+      "asset": "pcp_week_relaxation.mps.xz"
+    },
+    {
+      "id": "pcp_week_verify_r1",
+      "kind": "lp",
+      "description": "fixed-integer verify LP of the round-1 MIP start (feasible)",
+      "size": {
+        "rows": 1382491,
+        "cols": 800958,
+        "nonzeros": 3857908,
+        "integers": 0
+      },
+      "expected_status": "optimal",
+      "reference": {
+        "objective": 960704.414157,
+        "rel_tol": 1e-05,
+        "established_by": "HiGHS dse.5 basic solution (HiPO, crossover, simplex clean-up)",
+        "cross_check": [
+          {
+            "solver": "HiGHS 1.16.1, gtopt fork gtopt-1.16.1-dse.5 (gtopt-community/HiGHS-dse), inside gtopt 1.5.0 development build (git describe v1.4.0-1250-g82a76fa8244b)",
+            "objective": 960704.415,
+            "note": "gtopt log value 960704415 / 1000 (9 significant digits)"
+          }
+        ],
+        "agreement": "relative difference 9e-10"
+      },
+      "asset": "pcp_week_verify_r1.mps.xz"
+    },
+    {
+      "id": "pcp_week_mip",
+      "kind": "mip",
+      "description": "the week unit-commitment MIP (62,230 binary columns)",
+      "size": {
+        "rows": 1382491,
+        "cols": 800958,
+        "nonzeros": 3857908,
+        "integers": 62230
+      },
+      "expected_status": "optimal",
+      "reference": {
+        "objective": null,
+        "rel_tol": 1e-05,
+        "bounds": {
+          "lower": 959789.547265,
+          "upper": 960704.414157
+        },
+        "established_by": "lower: the LP relaxation; upper: the verified feasible start (verify LP); gap 0.095%. The MIP optimum is not known; a solver's dual bound must lie in [lower, upper] and its incumbent must be >= its bound",
+        "cross_check": [],
+        "agreement": null
+      },
+      "asset": "pcp_week_mip.mps.xz"
+    }
+  ],
+  "results": [
+    {
+      "solver": "HiGHS",
+      "version": "HiGHS 1.16.1, gtopt fork gtopt-1.16.1-dse.5 (gtopt-community/HiGHS-dse)",
+      "problem": "pcp_week_relaxation",
+      "status": "optimal",
+      "objective": 959789.547264,
+      "wall_seconds": 7074.2,
+      "threads": 4,
+      "gpu": null,
+      "options": {
+        "solver": "hipo"
+      },
+      "machine": "x86-64, 4 cores of a shared 40-core server",
+      "note": "fork defaults (hipo_engine v1): HiPO stagnated at gap 4.6e-7 (712 s), IPX iterations + crossover (imprecise) to 4840 s, dual simplex clean-up 1900 s"
+    },
+    {
+      "solver": "HiGHS",
+      "version": "HiGHS 1.16.1, gtopt fork gtopt-1.16.1-dse.5 (gtopt-community/HiGHS-dse)",
+      "problem": "pcp_week_relaxation",
+      "status": "optimal",
+      "objective": 959789.547264,
+      "wall_seconds": 594.5,
+      "threads": 4,
+      "gpu": null,
+      "options": {
+        "solver": "hipo",
+        "hipo_engine": "adaptive",
+        "ipm_cleanup_simplex_strategy": 4,
+        "ipm_cleanup_near_optimal_max_primal_infeasibility": 1000
+      },
+      "machine": "x86-64, 4 cores of a shared 40-core server",
+      "note": "the settings gtopt uses: crossover shortcut, primal simplex clean-up of 202 iterations"
+    },
+    {
+      "solver": "HiGHS",
+      "version": "HiGHS 1.16.1, gtopt fork gtopt-1.16.1-dse.5 (gtopt-community/HiGHS-dse)",
+      "problem": "pcp_week_relaxation",
+      "status": "optimal",
+      "objective": 959789.547265,
+      "wall_seconds": 2420.5,
+      "threads": 4,
+      "gpu": null,
+      "options": {
+        "solver": "hipo",
+        "hipo_engine": "adaptive"
+      },
+      "machine": "x86-64, 4 cores of a shared 40-core server",
+      "note": "adaptive engine, default clean-up: crossover shortcut used, crossover imprecise, dual simplex clean-up 1830 s"
+    },
+    {
+      "solver": "HiGHS",
+      "version": "HiGHS 1.16.1, gtopt fork gtopt-1.16.1-dse.5 (gtopt-community/HiGHS-dse)",
+      "problem": "pcp_week_verify_r1",
+      "status": "optimal",
+      "objective": 960704.414157,
+      "wall_seconds": 1127.0,
+      "threads": 4,
+      "gpu": null,
+      "options": {
+        "solver": "hipo",
+        "hipo_engine": "adaptive"
+      },
+      "machine": "x86-64, 4 cores of a shared 40-core server",
+      "note": "crossover shortcut used, crossover imprecise, dual simplex clean-up"
+    },
+    {
+      "solver": "cuOpt",
+      "version": "cuOpt 26.10.1, gtopt fork dse.1 (commit 070587e88824ccf1e6b97679de028a576b11a67c)",
+      "problem": "pcp_week_relaxation",
+      "status": "optimal",
+      "objective": 959791.008,
+      "wall_seconds": 156.0,
+      "threads": 2,
+      "gpu": "NVIDIA RTX 5060 Laptop GPU",
+      "options": {
+        "method": "barrier (3)",
+        "presolve": "off",
+        "crossover": "off",
+        "primal_tolerance": 1e-06,
+        "relative_gap_tolerance": 1e-06,
+        "time_limit": 900
+      },
+      "machine": "laptop, 2 CPUs + RTX 5060 Laptop GPU",
+      "note": "124 iterations, barrier 145.2 s; relative difference to the reference 1.52e-6"
+    }
+  ],
+  "pass_rule": {
+    "status": "the expected status of the problem",
+    "objective": "relative error to the reference <= reference.rel_tol (1e-5: admits barrier without crossover at a 1e-6 gap); for the MIP, inside reference.bounds",
+    "wall_time": "information only, never a pass/fail condition"
+  }
+}

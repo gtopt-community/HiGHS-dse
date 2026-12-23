@@ -628,3 +628,8 @@ if (BUILD_EXTRA_UNIT_TESTS AND BUILD_EXTRA_UNIT_ONLY)
     endif()
 
 endif()
+
+# Slow tier (gtopt fork), opt-in: check/slow/README.md
+if (HIGHS_SLOW_TESTS)
+  add_subdirectory(slow)
+endif()
