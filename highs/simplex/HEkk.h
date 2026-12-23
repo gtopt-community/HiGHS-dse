@@ -310,8 +310,17 @@ class HEkk {
   double solve_work_limit_ = kHighsInf;
   bool solve_work_limit_reached_ = false;
   double solveWork() const;
+  // Adds the work of a PRICE from row_ep to solve_untimed_work_
+  void countPriceWork(const HVector& row_ep, const bool use_col_price);
   // Work of the solve before the last factorization, and unit of the limit
   double solve_work_ = 0;
+  // Work of the solve that the synthetic clock does not count, in synthetic
+  // ticks: PRICE (the tableau row) and the BTRANs of the rows that dual
+  // CHUZR rejects for an inaccurate edge weight.  Kept out of
+  // total_synthetic_tick_ (which times the refactorizations), so only the
+  // work limit sees it: on large LPs they are most of an iteration, and the
+  // limit missed them
+  double solve_untimed_work_ = 0;
   double solve_work_unit_ = 1;
   HighsInt debug_solve_call_num_;
   HighsInt debug_basis_id_;
