@@ -4713,9 +4713,9 @@ HighsModelStatus HPresolve::run(HighsPostsolveStack& postsolve_stack) {
   postsolve_stack.debug_prev_col_upper = 0;
   postsolve_stack.debug_prev_row_lower = 0;
   postsolve_stack.debug_prev_row_upper = 0;
-  // Presolve should only be called with a model that has a non-empty
-  // constraint matrix unless it has no rows
-  assert(model->numNz() || model->num_row_ == 0);
+  // An LP with an empty constraint matrix is solved without presolve, but a MIP
+  // with one gets here, and its empty rows are removed or found infeasible
+  assert(model->numNz() || model->num_row_ == 0 || mipsolver != nullptr);
   auto reportReductions = [&]() {
     if (options->presolve != kHighsOffString &&
         reductionLimit < kHighsSize_tInf) {

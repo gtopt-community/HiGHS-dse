@@ -4189,3 +4189,43 @@ TEST_CASE("issue-3980", "[highs_test_mip_solver]") {
 
   highs.resetThreadScheduler(true);
 }
+
+TEST_CASE("mip-empty-constraint-matrix", "[highs_test_mip_solver]") {
+  // Upstream issue 3893: an assert failed in presolve for a MIP with rows but
+  // no nonzeros
+  auto solveEmpty = [&](HighsLp lp, const HighsModelStatus require_status,
+                        const double require_objective) {
+    lp.a_matrix_.start_.assign(lp.num_col_ + 1, 0);
+    for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+      Highs highs;
+      highs.setOptionValue("output_flag", dev_run);
+      highs.setOptionValue("presolve", presolve);
+      REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      REQUIRE(highs.getModelStatus() == require_status);
+      if (require_status == HighsModelStatus::kOptimal)
+        REQUIRE(std::fabs(highs.getInfo().objective_function_value -
+                          require_objective) < double_equal_tolerance);
+    }
+  };
+  HighsLp lp;
+  lp.num_col_ = 1;
+  lp.num_row_ = 1;
+  lp.col_cost_ = {-1};
+  lp.col_lower_ = {0};
+  lp.col_upper_ = {1};
+  lp.integrality_ = {HighsVarType::kInteger};
+  // 0 x = 1
+  lp.row_lower_ = {1};
+  lp.row_upper_ = {1};
+  solveEmpty(lp, HighsModelStatus::kInfeasible, 0);
+  // 0 x >= -1
+  lp.row_lower_ = {-1};
+  lp.row_upper_ = {kHighsInf};
+  solveEmpty(lp, HighsModelStatus::kOptimal, -1);
+  // The only value of a semi-integer column between 1.2 and 1.8 is zero
+  lp.col_lower_ = {1.2};
+  lp.col_upper_ = {1.8};
+  lp.integrality_ = {HighsVarType::kSemiInteger};
+  solveEmpty(lp, HighsModelStatus::kOptimal, 0);
+}
