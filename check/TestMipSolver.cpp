@@ -3196,7 +3196,7 @@ TEST_CASE("mip-ipm-root-lp-iterations", "[highs_test_mip_solver]") {
   ipm_solvers.push_back(kHipoString);
 #endif
   const std::string model_file =
-      std::string(HIGHS_DIR) + "/check/instances/flugpl.mps";
+      std::string(HIGHS_DIR) + "/check/instances/egout.mps";
   for (const std::string& ipm_solver : ipm_solvers) {
     Highs highs;
     highs.setOptionValue("output_flag", dev_run);
@@ -3327,7 +3327,7 @@ TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
   // (-1 = automatic, 0 = none, N = at most N) and never changes the optimum.
   // The cap is observable via the "Root separation: n rounds (cap c)" log
   // line, written once per root pass (restarts included) when the cap is set
-  for (const std::string model : {"flugpl", "egout", "bell5"}) {
+  for (const std::string model : {"p0548", "egout", "bell5"}) {
     const std::string model_file =
         std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
     double objective0 = 0;
@@ -3359,7 +3359,7 @@ TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
         objective0 = objective;
         REQUIRE(rounds.empty());
       } else {
-        // flugpl / egout / bell5 all reach the root cut loop
+        // p0548 / egout / bell5 all reach the root cut loop
         REQUIRE(!rounds.empty());
         for (const auto& [n, c] : rounds) {
           REQUIRE(c == cap);
