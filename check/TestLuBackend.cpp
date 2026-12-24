@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <string>
@@ -2066,3 +2067,86 @@ TEST_CASE("LuBackend-mip-unavailable-error", "[highs_lu_backend]") {
   }
 }
 #endif
+
+static std::vector<std::string> simplexLuBackends() {
+#ifdef HIGHS_WITH_GTLU
+  return {"highs", "gtlu", "gtlu_basis"};
+#else
+  return {"highs"};
+#endif
+}
+
+TEST_CASE("LuBackend-small-solve-values", "[highs_lu_backend]") {
+  // The solution has one value that is the difference of nearly equal numbers,
+  // exact in double precision, and of a few rounding units of them. It must not
+  // be dropped as if it were a rounding error
+  const double eps = std::numeric_limits<double>::epsilon();
+  HighsLp lp;
+  lp.num_col_ = 3;
+  lp.num_row_ = 3;
+  lp.col_cost_ = {0, 0, 0};
+  lp.col_lower_ = {0, 0, 0};
+  lp.col_upper_ = {kHighsInf, kHighsInf, kHighsInf};
+  lp.row_lower_ = {0, 0, 0};
+  lp.row_upper_ = {1, 1, 1};
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0, 3, 5, 6};
+  lp.a_matrix_.index_ = {0, 1, 2, 1, 2, 2};
+  lp.a_matrix_.value_ = {1, 1, 1, 1, 1, 1};
+  HighsBasis basis;
+  basis.valid = true;
+  basis.col_status.assign(3, HighsBasisStatus::kBasic);
+  basis.row_status.assign(3, HighsBasisStatus::kLower);
+  for (const std::string& backend : simplexLuBackends()) {
+    for (const double num_unit : {16.0, 64.0, 900.0}) {
+      CAPTURE(backend, num_unit);
+      Highs h;
+      h.setOptionValue("output_flag", kDevRun);
+      h.setOptionValue("simplex_scale_strategy", 0);
+      REQUIRE(h.setOptionValue("simplex_lu_backend", backend) ==
+              HighsStatus::kOk);
+      REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+      REQUIRE(h.setBasis(basis) == HighsStatus::kOk);
+      std::vector<HighsInt> basic_variables(3);
+      REQUIRE(h.getBasicVariables(basic_variables.data()) == HighsStatus::kOk);
+      const double base = 1024;
+      const double above = base * (1 + num_unit * eps);
+      // x_0 = base, x_1 = above - base, x_2 = 0
+      std::vector<double> rhs = {base, above, above};
+      std::vector<double> x(3);
+      REQUIRE(h.getBasisSolve(rhs.data(), x.data()) == HighsStatus::kOk);
+      REQUIRE(x[0] == base);
+      REQUIRE(x[1] == above - base);
+      REQUIRE(x[2] == 0);
+      // y_2 = base, y_1 = 0, y_0 = above - base
+      rhs = {above, base, base};
+      REQUIRE(h.getBasisTransposeSolve(rhs.data(), x.data()) ==
+              HighsStatus::kOk);
+      REQUIRE(x[0] == above - base);
+      REQUIRE(x[1] == 0);
+      REQUIRE(x[2] == base);
+    }
+  }
+}
+
+TEST_CASE("LuBackend-small-solve-values-lp", "[highs_lu_backend]") {
+  // Ill-conditioned LP: gtlu_basis dropped a pivot of the ratio test, and the
+  // dual simplex stopped with excessive primal values
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/lu-small-solve-values.mps";
+  for (const std::string& backend : simplexLuBackends()) {
+    CAPTURE(backend);
+    Highs h;
+    h.setOptionValue("output_flag", kDevRun);
+    h.setOptionValue("presolve", kHighsOffString);
+    h.setOptionValue("simplex_strategy", kSimplexStrategyPrimal);
+    h.setOptionValue("simplex_scale_strategy", 4);
+    REQUIRE(h.setOptionValue("simplex_lu_backend", backend) ==
+            HighsStatus::kOk);
+    REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(std::fabs(h.getInfo().objective_function_value - 1985.207076) <
+            1e-4);
+  }
+}

@@ -250,6 +250,10 @@ struct HighsGtluBasisBackend::Impl {
     basis_opts_.update_limit = updateLimit(ft);
     basis_opts_.update_fill_limit = ft ? 5.0 : 1.0;
     basis_opts_.drop_tolerance = kHighsTiny;
+    // Only the absolute tolerance, as HFactor. The relative test of BasisLu
+    // also drops correct values when the basis is ill-conditioned, so that the
+    // pivot can be zero by column and nonzero by row
+    basis_opts_.roundoff_drop = 0;
     setLogOptions(log_options);
     verify_ = static_cast<int>(config_.verify);
   }
