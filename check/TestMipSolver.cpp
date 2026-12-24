@@ -3210,7 +3210,6 @@ TEST_CASE("mip-ipm-root-lp-iterations", "[highs_test_mip_solver]") {
     HighsProfiling profiling;
     HighsMipSolver mipsolver(callback, highs.getOptions(), highs.getLp(),
                              solution);
-    mipsolver.timer_.start();
     profiling.initialize(mipsolver.timer_, true, true);
     mipsolver.setProfiling(&profiling);
     mipsolver.run();
