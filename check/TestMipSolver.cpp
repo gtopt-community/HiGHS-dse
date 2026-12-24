@@ -9,6 +9,7 @@
 #include "mip/HighsImplications.h"
 #include "mip/HighsMipSolver.h"
 #include "mip/HighsMipSolverData.h"
+#include "mip/HighsTransformedLp.h"
 
 const bool dev_run = false;
 const double double_equal_tolerance = 1e-5;
@@ -3195,7 +3196,7 @@ TEST_CASE("mip-ipm-root-lp-iterations", "[highs_test_mip_solver]") {
   ipm_solvers.push_back(kHipoString);
 #endif
   const std::string model_file =
-      std::string(HIGHS_DIR) + "/check/instances/flugpl.mps";
+      std::string(HIGHS_DIR) + "/check/instances/egout.mps";
   for (const std::string& ipm_solver : ipm_solvers) {
     Highs highs;
     highs.setOptionValue("output_flag", dev_run);
@@ -3209,7 +3210,6 @@ TEST_CASE("mip-ipm-root-lp-iterations", "[highs_test_mip_solver]") {
     HighsProfiling profiling;
     HighsMipSolver mipsolver(callback, highs.getOptions(), highs.getLp(),
                              solution);
-    mipsolver.timer_.start();
     profiling.initialize(mipsolver.timer_, true, true);
     mipsolver.setProfiling(&profiling);
     mipsolver.run();
@@ -3326,7 +3326,7 @@ TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
   // (-1 = automatic, 0 = none, N = at most N) and never changes the optimum.
   // The cap is observable via the "Root separation: n rounds (cap c)" log
   // line, written once per root pass (restarts included) when the cap is set
-  for (const std::string model : {"flugpl", "egout", "bell5"}) {
+  for (const std::string model : {"p0548", "egout", "bell5"}) {
     const std::string model_file =
         std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
     double objective0 = 0;
@@ -3358,7 +3358,7 @@ TEST_CASE("mip-root-max-separation-rounds", "[highs_test_mip_solver]") {
         objective0 = objective;
         REQUIRE(rounds.empty());
       } else {
-        // flugpl / egout / bell5 all reach the root cut loop
+        // p0548 / egout / bell5 all reach the root cut loop
         REQUIRE(!rounds.empty());
         for (const auto& [n, c] : rounds) {
           REQUIRE(c == cap);
@@ -4089,4 +4089,232 @@ TEST_CASE("mip-root-diving", "[highs_test_mip_solver]") {
     solve(h, dive);
     REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
   }
+}
+
+TEST_CASE("presolve-scaled-row-activity", "[highs_test_mip_solver]") {
+  HighsLp lp;
+  lp.num_col_ = 6;
+  lp.num_row_ = 3;
+  lp.col_cost_ = {-256, 0, 35.84375, 0.390625, 2.75, 3.71875};
+  lp.col_lower_ = {-8192, -kHighsInf, -kHighsInf, 6, -kHighsInf, 3};
+  lp.col_upper_ = {kHighsInf, kHighsInf, 5, 12, -1, 4};
+  lp.row_lower_ = {-95, -23.125, 148.40625};
+  lp.row_upper_ = {-94.9375, -23.109375, 148.40625};
+  lp.a_matrix_.start_ = {0, 1, 3, 5, 6, 7, 8};
+  lp.a_matrix_.index_ = {0, 0, 1, 1, 2, 1, 2, 2};
+  lp.a_matrix_.value_ = {-1024, -0.5, 0.5, 0.125, 35.8125, -2.4375, 3, 2.71875};
+  lp.integrality_ = {HighsVarType::kContinuous, HighsVarType::kInteger,
+                     HighsVarType::kInteger,    HighsVarType::kContinuous,
+                     HighsVarType::kContinuous, HighsVarType::kInteger};
+
+  for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    solve(highs, presolve, HighsModelStatus::kOptimal, 128.125);
+  }
+}
+
+TEST_CASE("presolve-scaled-row-activity-infeasible",
+          "[highs_test_mip_solver]") {
+  HighsLp lp;
+  lp.num_col_ = 9;
+  lp.num_row_ = 5;
+  lp.offset_ = 18;
+  lp.col_cost_ = {8.46875, 0.59765625, -0.75, -1.25390625, -224,
+                  0.03125, 0.03125,    0.125, 0.44140625};
+  lp.col_lower_ = {-kHighsInf, -7.015625,  -kHighsInf, 2, -16384,
+                   -kHighsInf, -kHighsInf, -kHighsInf, 4};
+  lp.col_upper_ = {4,  -6.984375, -1,        2, kHighsInf,
+                   13, kHighsInf, kHighsInf, 10};
+  lp.row_lower_ = {-47.03125, 55.171875, -39.55859375, -kHighsInf, 13.875};
+  lp.row_upper_ = {-46.96875, 55.171875, -39.54296875, -27, 13.875};
+  lp.a_matrix_.start_ = {0, 2, 3, 4, 5, 6, 7, 9, 10, 11};
+  lp.a_matrix_.index_ = {2, 4, 1, 4, 4, 0, 1, 0, 2, 3, 2};
+  lp.a_matrix_.value_ = {0.125, 4.96875, -6.875, 3,  0.984375, -512,
+                         1,     -0.5,    0.5,    -1, -7.0625};
+  lp.integrality_ = {HighsVarType::kInteger,    HighsVarType::kContinuous,
+                     HighsVarType::kContinuous, HighsVarType::kInteger,
+                     HighsVarType::kContinuous, HighsVarType::kContinuous,
+                     HighsVarType::kInteger,    HighsVarType::kContinuous,
+                     HighsVarType::kContinuous};
+
+  for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    solve(highs, presolve, HighsModelStatus::kOptimal, 67573.0 / 4096.0);
+  }
+}
+
+TEST_CASE("issue-3980", "[highs_test_mip_solver]") {
+  // the transformed lp computes the distances of the lp solution to the
+  // column bounds after the clean-up of the variable bounds, which may tighten
+  // the column bounds. here, the clean-up turns the infinite lower bound of a
+  // free integer column into a finite one.
+  // objective: min x
+  // columns: x (free integer), y (binary)
+  // row: x >= -5
+  HighsLp lp;
+  lp.num_col_ = 2;
+  lp.num_row_ = 1;
+  lp.col_cost_ = {1, 0};
+  lp.col_lower_ = {-kHighsInf, 0};
+  lp.col_upper_ = {kHighsInf, 1};
+  lp.row_lower_ = {-5};
+  lp.row_upper_ = {kHighsInf};
+  lp.a_matrix_.start_ = {0, 1, 1};
+  lp.a_matrix_.index_ = {0};
+  lp.a_matrix_.value_ = {1};
+  lp.integrality_ = {HighsVarType::kInteger, HighsVarType::kInteger};
+
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  highs.passModel(lp);
+
+  HighsCallback callback(&highs);
+  const HighsOptions& options = highs.getOptions();
+  HighsSolution solution;
+  HighsMipSolver mipsolver(callback, options, lp, solution);
+  HighsProfiling profiling;
+  profiling.multi_threaded = false;
+  profiling.initialize(mipsolver.timer_, true);
+  mipsolver.setProfiling(&profiling);
+  mipsolver.mipdata_ =
+      std::unique_ptr<HighsMipSolverData>(new HighsMipSolverData(mipsolver));
+  mipsolver.mipdata_->feastol = 1e-6;
+  mipsolver.mipdata_->epsilon = 1e-9;
+  mipsolver.mipdata_->setupDomainPropagation();
+  mipsolver.mipdata_->integral_cols = {0, 1};
+
+  // solve the lp relaxation: x = -5
+  HighsLpRelaxation lprelaxation(mipsolver);
+  lprelaxation.setProfiling(&profiling);
+  lprelaxation.loadModel();
+  REQUIRE(lprelaxation.resolveLp() == HighsLpRelaxation::Status::kOptimal);
+  REQUIRE(lprelaxation.getSolution().col_value[0] == -5.0);
+
+  // variable lower bound x >= 100 y - 150 that implies x >= -150
+  HighsDomain& domain = mipsolver.mipdata_->getDomain();
+  HighsImplications& implications = mipsolver.mipdata_->implications;
+  implications.addVLB(0, 1, 100.0, -150.0);
+  REQUIRE(domain.col_lower_[0] == -kHighsInf);
+
+  HighsTransformedLp transLp(lprelaxation, implications, domain);
+  REQUIRE(domain.col_lower_[0] == -150.0);
+
+  // transform -x <= 5: x is shifted by its lower bound, i.e. x = x' - 150 with
+  // x' >= 0, which gives -x' <= -145 with x' = 145 in the lp solution. with
+  // integersPositive = false, the integer column is complemented with its
+  // closest bound, which picks the infinite upper bound if the distances are
+  // stale.
+  std::vector<HighsInt> inds = {0};
+  std::vector<double> vals = {-1.0};
+  std::vector<double> upper;
+  std::vector<double> solval;
+  double rhs = 5.0;
+  bool integersPositive = false;
+  REQUIRE(transLp.transform(vals, upper, solval, inds, rhs, integersPositive));
+  REQUIRE(inds.size() == 1);
+  REQUIRE(rhs == -145.0);
+  REQUIRE(vals[0] == -1.0);
+  REQUIRE(solval[0] == 145.0);
+
+  highs.resetThreadScheduler(true);
+}
+
+TEST_CASE("mip-empty-constraint-matrix", "[highs_test_mip_solver]") {
+  // Upstream issue 3893: an assert failed in presolve for a MIP with rows but
+  // no nonzeros
+  auto solveEmpty = [&](HighsLp lp, const HighsModelStatus require_status,
+                        const double require_objective) {
+    lp.a_matrix_.start_.assign(lp.num_col_ + 1, 0);
+    for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+      Highs highs;
+      highs.setOptionValue("output_flag", dev_run);
+      highs.setOptionValue("presolve", presolve);
+      REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      REQUIRE(highs.getModelStatus() == require_status);
+      if (require_status == HighsModelStatus::kOptimal)
+        REQUIRE(std::fabs(highs.getInfo().objective_function_value -
+                          require_objective) < double_equal_tolerance);
+    }
+  };
+  HighsLp lp;
+  lp.num_col_ = 1;
+  lp.num_row_ = 1;
+  lp.col_cost_ = {-1};
+  lp.col_lower_ = {0};
+  lp.col_upper_ = {1};
+  lp.integrality_ = {HighsVarType::kInteger};
+  // 0 x = 1
+  lp.row_lower_ = {1};
+  lp.row_upper_ = {1};
+  solveEmpty(lp, HighsModelStatus::kInfeasible, 0);
+  // 0 x >= -1
+  lp.row_lower_ = {-1};
+  lp.row_upper_ = {kHighsInf};
+  solveEmpty(lp, HighsModelStatus::kOptimal, -1);
+  // The only value of a semi-integer column between 1.2 and 1.8 is zero
+  lp.col_lower_ = {1.2};
+  lp.col_upper_ = {1.8};
+  lp.integrality_ = {HighsVarType::kSemiInteger};
+  solveEmpty(lp, HighsModelStatus::kOptimal, 0);
+}
+
+TEST_CASE("issue-3635", "[highs_test_mip_solver]") {
+  // A fractional implied bound of an integer column gave a cut that was
+  // wrongly taken as integral, and cut off the optimum
+  for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                            "/check/instances/3635.mps") == HighsStatus::kOk);
+    solve(highs, presolve, HighsModelStatus::kOptimal, 223.625);
+  }
+}
+
+TEST_CASE("issue-3725", "[highs_test_mip_solver]") {
+  // With an orbitope, solutions with fractional integer columns were offered,
+  // and rejected with a warning only after postsolve
+  Highs highs;
+  highs.setOptionValue("output_flag", true);
+  highs.setOptionValue("log_to_console", dev_run);
+  std::string log;
+  HighsCallbackFunctionType logging =
+      [&log](int callback_type, const std::string& message,
+             const HighsCallbackOutput*, HighsCallbackInput*,
+             void*) { log += message; };
+  highs.setCallback(logging);
+  highs.startCallback(kCallbackLogging);
+  REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                          "/check/instances/3725.lp") == HighsStatus::kOk);
+  solve(highs, kHighsOnString, HighsModelStatus::kOptimal, -386);
+  REQUIRE(log.find("Optimal") != std::string::npos);
+  REQUIRE(log.find("untransformed violations") == std::string::npos);
+}
+
+TEST_CASE("issue-3629", "[highs_test_mip_solver]") {
+  // With the doubleton equation rule off, sparsify met an equation left with
+  // one nonzero and indexed a column that did not exist
+  HighsLp lp;
+  lp.num_col_ = 4;
+  lp.num_row_ = 3;
+  lp.col_cost_ = {-1, 0, 0, 0};
+  lp.col_lower_ = {-kHighsInf, 0, 0, -kHighsInf};
+  lp.col_upper_ = {-3, 1, kHighsInf, kHighsInf};
+  lp.row_lower_ = {1.25, 1.25, -0.25};
+  lp.row_upper_ = {1.25, 1.25, -0.25};
+  lp.a_matrix_.start_ = {0, 3, 6, 9, 11};
+  lp.a_matrix_.index_ = {0, 1, 2, 0, 1, 2, 0, 1, 2, 1, 2};
+  lp.a_matrix_.value_ = {-0.25, -0.25, 0.25, -0.25, -0.25, 0.25,
+                         0.25,  -0.25, -0.5, 0.5,   0.75};
+  lp.integrality_ = {HighsVarType::kContinuous, HighsVarType::kInteger,
+                     HighsVarType::kInteger, HighsVarType::kContinuous};
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  highs.setOptionValue("presolve_rule_off", 512);
+  REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+  solve(highs, kHighsOnString, HighsModelStatus::kOptimal, 3);
 }
