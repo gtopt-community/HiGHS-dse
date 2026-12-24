@@ -48,6 +48,28 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
 
   HighsMipSolverData& mipdata = *lp->getMipSolver().mipdata_;
 
+  // Developer log of the root rounds: time and yield of each part. The times
+  // are only printed, no decision uses them.
+  const HighsMipSolver& log_mip = lp->getMipSolver();
+  const bool log_round = !log_mip.submip && !mipdata.parallelLockActive() &&
+                         log_mip.options_mip_->log_dev_level > 0;
+  std::string round_log;
+  double part_time = log_round ? log_mip.timer_.read() : 0.0;
+  HighsInt part_cuts = mipworker_.getCutPool().getNumCuts();
+  int64_t part_iters = lp->getNumLpIterations();
+  auto logPart = [&](const char* name) {
+    if (!log_round) return;
+    const double now = log_mip.timer_.read();
+    const HighsInt cuts_now = mipworker_.getCutPool().getNumCuts();
+    const int64_t iters_now = lp->getNumLpIterations();
+    round_log += highsFormatToString(" %s %.1fs %d cuts %d it;", name,
+                                     now - part_time, int(cuts_now - part_cuts),
+                                     int(iters_now - part_iters));
+    part_time = now;
+    part_cuts = cuts_now;
+    part_iters = iters_now;
+  };
+
   auto propagateAndResolve = [&]() {
     if (propdomain.infeasible() || mipworker_.getGlobalDomain().infeasible()) {
       status = HighsLpRelaxation::Status::kInfeasible;
@@ -99,9 +121,11 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
       mipdata.parallelLockActive());
   if (!mipdata.parallelLockActive())
     lp->getMipSolver().profiling_->stop(implBoundClock);
+  logPart("implbound");
 
   HighsInt ncuts = 0;
   HighsInt numboundchgs = propagateAndResolve();
+  logPart("resolve");
   if (numboundchgs == -1)
     return 0;
   else
@@ -119,6 +143,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
           : mipdata.cliquetable.getNumNeighbourhoodQueries());
   if (!mipdata.parallelLockActive())
     lp->getMipSolver().profiling_->stop(cliqueClock);
+  logPart("clique");
 
   numboundchgs = propagateAndResolve();
   if (numboundchgs == -1)
@@ -138,9 +163,24 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
     return 0;
   }
   HighsLpAggregator lpAggregator(*lp);
+  logPart("transform");
 
   for (const std::unique_ptr<HighsSeparator>& separator : separators) {
     separator->run(*lp, lpAggregator, transLp, mipworker_.getCutPool());
+    if (log_round) {
+      logPart(separator == separators[0]   ? "tableau"
+              : separator == separators[1] ? "path"
+              : separator == separators[2] ? "modk"
+                                           : "machsched");
+      const HighsSeparationRoundStats stats = separator->takeRoundStats();
+      if (stats.num_fractional > 0)
+        round_log += highsFormatToString(
+            " [fractional %d btran %d avg nnz %.0f rows used %d]",
+            int(stats.num_fractional), int(stats.num_btran),
+            double(stats.btran_nonzeros) /
+                std::max(double(stats.num_btran), 1.0),
+            int(stats.num_rows_used));
+    }
     if (mipworker_.getGlobalDomain().infeasible()) {
       status = HighsLpRelaxation::Status::kInfeasible;
       return 0;
@@ -153,6 +193,8 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
   else
     ncuts += numboundchgs;
 
+  logPart("resolve");
+
   mipworker_.getCutPool().separate(sol.col_value, propdomain, cutset,
                                    mipdata.feastol, mipdata.cutpools);
   // Also separate the global cut pool
@@ -160,6 +202,9 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
     mipdata.getCutPool().separate(sol.col_value, propdomain, cutset,
                                   mipdata.feastol, mipdata.cutpools, lp);
   }
+
+  logPart("select");
+  const HighsInt num_selected = cutset.numCuts();
 
   if (cutset.numCuts() > 0) {
     ncuts += cutset.numCuts();
@@ -176,6 +221,11 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
         mipdata.redcostfixing.propagateRootRedcost(mipdata.mipsolver);
     }
   }
+  logPart("addcuts+lp");
+  if (log_round)
+    highsLogDev(log_mip.options_mip_->log_options, HighsLogType::kInfo,
+                "Separation round: %d rows, %d cuts chosen;%s\n",
+                int(lp->numRows()), int(num_selected), round_log.c_str());
 
   return ncuts;
 }

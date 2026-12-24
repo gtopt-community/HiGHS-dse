@@ -20,12 +20,19 @@
 class HighsTableauSeparator : public HighsSeparator {
  private:
   int64_t numTries;
+  HighsSeparationRoundStats round_stats_;
 
  public:
   void separateLpSolution(HighsLpRelaxation& lpRelaxation,
                           HighsLpAggregator& lpAggregator,
                           HighsTransformedLp& transLp,
                           HighsCutPool& cutpool) override;
+
+  HighsSeparationRoundStats takeRoundStats() override {
+    const HighsSeparationRoundStats stats = round_stats_;
+    round_stats_ = {};
+    return stats;
+  }
 
   HighsTableauSeparator(const HighsMipSolver& mipsolver)
       : HighsSeparator(mipsolver, kTableauSepaString), numTries(0) {}

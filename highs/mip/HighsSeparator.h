@@ -33,6 +33,14 @@ class HighsMipSolver;
 
 /// Helper class to compute single-row relaxations from the current LP
 /// relaxation by substituting bounds and aggregating rows
+/// What one separation round did and cost: developer log only
+struct HighsSeparationRoundStats {
+  int64_t num_fractional = 0;  ///< fractional basic variables of the tableau
+  int64_t num_btran = 0;       ///< rows of the basis inverse computed
+  int64_t btran_nonzeros = 0;  ///< their nonzeros
+  int64_t num_rows_used = 0;   ///< tableau rows given to the cut generation
+};
+
 class HighsSeparator {
  private:
   HighsInt numCutsFound;
@@ -49,6 +57,8 @@ class HighsSeparator {
 
   void run(HighsLpRelaxation& lpRelaxation, HighsLpAggregator& lpAggregator,
            HighsTransformedLp& transLp, HighsCutPool& cutpool);
+
+  virtual HighsSeparationRoundStats takeRoundStats() { return {}; }
 
   HighsInt getNumCutsFound() const { return numCutsFound; }
 

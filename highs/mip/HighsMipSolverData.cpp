@@ -2592,6 +2592,16 @@ restart:
       }
       smoothprogress = nextprogress;
     }
+    if (!mipsolver.submip)
+      highsLogDev(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+                  "Root round %d: objective %.4f, gain %.4f of %.4f since the "
+                  "first LP, direction progress %.4g smoothed %.4g, stall %d, "
+                  "%d cuts, separation LP iterations %lld\n",
+                  int(nseparounds), getLp().getObjective(),
+                  getLp().getObjective() - rootlpsolobj,
+                  getLp().getObjective() - firstlpsolobj, progress,
+                  smoothprogress, int(stall), int(ncuts),
+                  (long long)sepa_lp_iterations);
 
     rootlpsolobj = getLp().getObjective();
     getLp().setIterationLimit(std::max(10000, int(10 * avgrootlpiters)));

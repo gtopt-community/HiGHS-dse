@@ -81,6 +81,7 @@ void HighsTableauSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
     fractionalBasisvars.emplace_back(i, my_fractionality);
   }
 
+  round_stats_.num_fractional += fractionalBasisvars.size();
   if (fractionalBasisvars.empty()) return;
   int64_t maxTries = 5000 + getNumCalls() * 50 +
                      (mip.mipdata_->total_lp_iterations -
@@ -144,6 +145,8 @@ void HighsTableauSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
     if (lpSolver.getBasisInverseRowSparse(fracvar.basisIndex, rowEpBuffer) !=
         HighsStatus::kOk)
       continue;
+    ++round_stats_.num_btran;
+    round_stats_.btran_nonzeros += rowEpBuffer.count;
 
     // handled by other separator
     if (rowEpBuffer.count == 1) continue;
@@ -197,6 +200,7 @@ void HighsTableauSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
       break;
 
     assert(lpAggregator.isEmpty());
+    ++round_stats_.num_rows_used;
     for (const auto& rowWeight : fracvar.row_ep)
       lpAggregator.addRow(rowWeight.first, rowWeight.second);
 
