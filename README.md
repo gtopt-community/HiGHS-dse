@@ -81,7 +81,8 @@ this value. If crossover gives no basis, IPX iterates as before; if the
 simplex clean-up after it does not end optimal, or uses more than
 `hipo_crossover_shortcut_cleanup_max_work` (default **100**) times the work
 to factorize the crossover basis (counted in synthetic ticks, so
-reproducible), the LP is solved again without the shortcut. The log says
+reproducible), IPX continues from HiPO's final point as without the shortcut
+(since dse.8; before, HiPO ran again from its first iteration). The log says
 whether the shortcut was used, why not, and how the clean-up ended. On an LP
 with about 1M rows it took the solve from 3600 s without a solution to
 610 s.

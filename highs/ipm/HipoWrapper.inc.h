@@ -48,7 +48,8 @@ static HighsStatus solveHipoWithEngine(
     const HighsOptions& options, HighsTimer& timer, const HighsLp& lp,
     const HighsHessian& Q, HighsBasis& highs_basis,
     HighsSolution& highs_solution, HighsModelStatus& model_status,
-    HighsInfo& highs_info, HighsCallback& callback, bool* crossover_shortcut) {
+    HighsInfo& highs_info, HighsCallback& callback,
+    HipoCrossoverShortcut* crossover_shortcut) {
   // Use HiPO
   //
   // Can return HighsModelStatus (HighsStatus) values:
@@ -75,7 +76,7 @@ static HighsStatus solveHipoWithEngine(
   //
   //
   // Indicate that there is no valid primal solution, dual solution or basis
-  if (crossover_shortcut) *crossover_shortcut = false;
+  if (crossover_shortcut) crossover_shortcut->clear();
   highs_basis.valid = false;
   highs_solution.value_valid = false;
   highs_solution.dual_valid = false;
@@ -130,7 +131,7 @@ static HighsStatus solveHipoWithEngine(
 
   // Get solver and solution information.
   const hipo_engine::Info hipo_info = hipo.getInfo();
-  if (crossover_shortcut) *crossover_shortcut = hipoCrossoverShortcut(hipo);
+  if (crossover_shortcut) getHipoCrossoverShortcut(hipo, *crossover_shortcut);
   hipo_engine::Status solve_status = hipo_info.status;
   highs_info.ipm_iteration_count +=
       hipo_info.ipm_iter + hipo_info.ipx_info.iter;

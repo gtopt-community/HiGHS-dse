@@ -2236,6 +2236,13 @@ void Solver::getInteriorSolution(
   }
 }
 
+void Solver::getHipoPoint(std::vector<double>& x, std::vector<double>& xl,
+                          std::vector<double>& xu, std::vector<double>& slack,
+                          std::vector<double>& y, std::vector<double>& zl,
+                          std::vector<double>& zu) const {
+  model_.postprocess(x, xl, xu, slack, y, zl, zu, *it_);
+}
+
 Int Solver::getBasicSolution(std::vector<double>& x, std::vector<double>& slack,
                              std::vector<double>& y, std::vector<double>& z,
                              Int* cbasis, Int* vbasis) const {

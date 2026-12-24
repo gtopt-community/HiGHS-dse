@@ -26,7 +26,12 @@ HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
                        const HighsLp& lp, HighsBasis& highs_basis,
                        HighsSolution& highs_solution,
                        HighsModelStatus& model_status, HighsInfo& highs_info,
-                       HighsCallback& callback);
+                       HighsCallback& callback,
+                       const HipoCrossoverShortcut* start_point = nullptr);
+
+// Continue with IPX, and its normal crossover, from the final point of HiPO
+// that solver_object.hipo_crossover_shortcut_ holds
+HighsStatus solveLpIpxFromHipo(HighsLpSolverObject& solver_object);
 
 HighsStatus solveLpHipo(HighsLpSolverObject& solver_object);
 
@@ -37,25 +42,24 @@ HighsStatus solveHipo(const HighsOptions& options, HighsTimer& timer,
                       HighsBasis& highs_basis, HighsSolution& highs_solution,
                       HighsModelStatus& model_status, HighsInfo& highs_info,
                       HighsCallback& callback,
-                      bool* crossover_shortcut = nullptr);
+                      HipoCrossoverShortcut* crossover_shortcut = nullptr);
 
 // HiPO with each value of option hipo_engine. If crossover_shortcut is not
 // null, it says whether crossover started from HiPO's final point without IPX
-// iterations (option hipo_crossover_shortcut_tolerance)
-HighsStatus solveHipoAdaptive(const HighsOptions& options, HighsTimer& timer,
-                              const HighsLp& lp, const HighsHessian& Q,
-                              HighsBasis& highs_basis,
-                              HighsSolution& highs_solution,
-                              HighsModelStatus& model_status,
-                              HighsInfo& highs_info, HighsCallback& callback,
-                              bool* crossover_shortcut = nullptr);
+// iterations (option hipo_crossover_shortcut_tolerance), and holds that point
+HighsStatus solveHipoAdaptive(
+    const HighsOptions& options, HighsTimer& timer, const HighsLp& lp,
+    const HighsHessian& Q, HighsBasis& highs_basis,
+    HighsSolution& highs_solution, HighsModelStatus& model_status,
+    HighsInfo& highs_info, HighsCallback& callback,
+    HipoCrossoverShortcut* crossover_shortcut = nullptr);
 
 HighsStatus solveHipoV1(const HighsOptions& options, HighsTimer& timer,
                         const HighsLp& lp, const HighsHessian& Q,
                         HighsBasis& highs_basis, HighsSolution& highs_solution,
                         HighsModelStatus& model_status, HighsInfo& highs_info,
                         HighsCallback& callback,
-                        bool* crossover_shortcut = nullptr);
+                        HipoCrossoverShortcut* crossover_shortcut = nullptr);
 
 // Return nonzero if OpenBLAS can't be prepared for HiPO
 HighsInt prepareOpenBLAS(const HighsOptions& options);

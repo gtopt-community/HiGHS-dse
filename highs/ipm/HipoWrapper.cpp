@@ -8,13 +8,19 @@
 /**@file ipm/HipoWrapper.cpp
  * @brief
  */
+#include "ipm/IpxSolution.h"
 #include "ipm/hipo/ipm/Solver.h"
 
 namespace hipo_engine = hipo;
 
-// Whether crossover started from HiPO's final point without IPX iterations
-static bool hipoCrossoverShortcut(const hipo_engine::Solver& hipo) {
-  return hipo.getInfo().crossover_shortcut;
+// Whether crossover started from HiPO's final point without IPX iterations,
+// and that point
+static void getHipoCrossoverShortcut(const hipo_engine::Solver& hipo,
+                                     HipoCrossoverShortcut& shortcut) {
+  shortcut.used = hipo.getInfo().crossover_shortcut;
+  if (shortcut.used)
+    hipo.getHipoPoint(shortcut.x, shortcut.xl, shortcut.xu, shortcut.slack,
+                      shortcut.y, shortcut.zl, shortcut.zu);
 }
 
 #include "ipm/HipoWrapper.inc.h"
@@ -25,7 +31,7 @@ HighsStatus solveHipoAdaptive(const HighsOptions& options, HighsTimer& timer,
                               HighsSolution& highs_solution,
                               HighsModelStatus& model_status,
                               HighsInfo& highs_info, HighsCallback& callback,
-                              bool* crossover_shortcut) {
+                              HipoCrossoverShortcut* crossover_shortcut) {
   return solveHipoWithEngine(options, timer, lp, Q, highs_basis, highs_solution,
                              model_status, highs_info, callback,
                              crossover_shortcut);

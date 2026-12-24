@@ -11,6 +11,7 @@
 #ifndef LP_DATA_HIGHS_LP_SOLVER_OBJECT_H_
 #define LP_DATA_HIGHS_LP_SOLVER_OBJECT_H_
 
+#include "ipm/IpxSolution.h"
 #include "lp_data/HighsInfo.h"
 #include "lp_data/HighsOptions.h"
 #include "simplex/HEkk.h"
@@ -41,8 +42,10 @@ class HighsLpSolverObject {
   HighsProfiling* profiling_ = nullptr;
   HighsModelStatus model_status_ = HighsModelStatus::kNotset;
   // Set by solveLpHipo: crossover started from HiPO's final point without
-  // IPX iterations
-  bool hipo_crossover_shortcut_ = false;
+  // IPX iterations. Holds that point
+  HipoCrossoverShortcut hipo_crossover_shortcut_;
+  // Solve with IPX from that point, not with HiPO
+  bool continue_from_hipo_ = false;
   void setProfiling(HighsProfiling* profiling) {
     assert(profiling);
     profiling_ = profiling;

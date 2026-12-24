@@ -43,11 +43,21 @@ HighsStatus solveLpIpx(HighsLpSolverObject& solver_object) {
                     solver_object.highs_info_, solver_object.callback_);
 }
 
+HighsStatus solveLpIpxFromHipo(HighsLpSolverObject& solver_object) {
+  assert(solver_object.hipo_crossover_shortcut_.used);
+  return solveLpIpx(solver_object.options_, solver_object.timer_,
+                    solver_object.lp_, solver_object.basis_,
+                    solver_object.solution_, solver_object.model_status_,
+                    solver_object.highs_info_, solver_object.callback_,
+                    &solver_object.hipo_crossover_shortcut_);
+}
+
 HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
                        const HighsLp& lp, HighsBasis& highs_basis,
                        HighsSolution& highs_solution,
                        HighsModelStatus& model_status, HighsInfo& highs_info,
-                       HighsCallback& callback) {
+                       HighsCallback& callback,
+                       const HipoCrossoverShortcut* start_point) {
   // Use IPX to try to solve the LP
   //
   // Can return HighsModelStatus (HighsStatus) values:
@@ -133,6 +143,8 @@ HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
   } else {
     assert(111 == 222);
   }
+  // A starting point needs the model as it is
+  if (start_point) parameters.dualize = 0;
 
   parameters.ipm_feasibility_tol = min(options.primal_feasibility_tolerance,
                                        options.dual_feasibility_tolerance);
@@ -229,6 +241,14 @@ HighsStatus solveLpIpx(const HighsOptions& options, HighsTimer& timer,
     model_status = HighsModelStatus::kSolveError;
     return HighsStatus::kError;
   }
+
+  if (start_point &&
+      lps.LoadIPMStartingPoint(start_point->x.data(), start_point->xl.data(),
+                               start_point->xu.data(),
+                               start_point->slack.data(), start_point->y.data(),
+                               start_point->zl.data(), start_point->zu.data()))
+    highsLogUser(options.log_options, HighsLogType::kWarning,
+                 "IPX can't use the starting point, so uses its own\n");
 
   // Use IPX to solve the LP!
   ipx::Int solve_status = lps.Solve();
@@ -473,7 +493,8 @@ HighsStatus solveHipo(const HighsOptions& options, HighsTimer& timer,
                       const HighsLp& lp, const HighsHessian& Q,
                       HighsBasis& highs_basis, HighsSolution& highs_solution,
                       HighsModelStatus& model_status, HighsInfo& highs_info,
-                      HighsCallback& callback, bool* crossover_shortcut) {
+                      HighsCallback& callback,
+                      HipoCrossoverShortcut* crossover_shortcut) {
   return (options.hipo_engine == kHipoEngineV1 ? solveHipoV1
                                                : solveHipoAdaptive)(
       options, timer, lp, Q, highs_basis, highs_solution, model_status,

@@ -133,6 +133,12 @@ class Solver {
                            std::vector<double>& xu, std::vector<double>& slack,
                            std::vector<double>& y, std::vector<double>& zl,
                            std::vector<double>& zu) const;
+  // The final point of HiPO, also if IPX ran after it
+  void getHipoPoint(std::vector<double>& x, std::vector<double>& xl,
+                    std::vector<double>& xu, std::vector<double>& slack,
+                    std::vector<double>& y, std::vector<double>& zl,
+                    std::vector<double>& zu) const;
+
   Int getBasicSolution(std::vector<double>& x, std::vector<double>& slack,
                        std::vector<double>& y, std::vector<double>& z,
                        Int* cbasis, Int* vbasis) const;

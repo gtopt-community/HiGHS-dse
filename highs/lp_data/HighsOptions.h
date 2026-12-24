@@ -415,8 +415,8 @@ struct HighsOptionsStruct {
   // to complementarity up to this value: 0 => off
   double hipo_crossover_shortcut_tolerance;
   // Limit on the work of the simplex clean-up after the shortcut, as a
-  // multiple of the work to factorize the crossover basis: beyond it, the LP
-  // is solved again without the shortcut
+  // multiple of the work to factorize the crossover basis: beyond it, IPX
+  // continues from HiPO's point, as without the shortcut
   double hipo_crossover_shortcut_cleanup_max_work;
   bool ipm_no_progress_crossover;
   double ipm_no_progress_crossover_tolerance;
@@ -1118,8 +1118,8 @@ class HighsOptions : public HighsOptionsStruct {
         "hipo_crossover_shortcut_cleanup_max_work",
         "Limit on the work of the simplex clean-up after the HiPO crossover "
         "shortcut, as a multiple of the work to factorize the crossover basis: "
-        "beyond it, or if the clean-up does not end optimal, the LP is solved "
-        "again without the shortcut",
+        "beyond it, or if the clean-up does not end optimal, IPX continues "
+        "from HiPO's point, as without the shortcut",
         advanced, &hipo_crossover_shortcut_cleanup_max_work, 0.0, 100.0,
         kHighsInf);
     records.push_back(record_double);

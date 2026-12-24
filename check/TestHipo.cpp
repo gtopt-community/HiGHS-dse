@@ -805,7 +805,7 @@ static bool shortcutUsed(const std::string& log) {
 }
 
 static bool shortcutUndone(const std::string& log) {
-  return log.find("solve again without the shortcut") != std::string::npos;
+  return log.find("continue from the HiPO point without") != std::string::npos;
 }
 
 // The first iteration limit at which HiPO stops optimal with the shortcut
@@ -923,12 +923,14 @@ TEST_CASE("test-hipo-crossover-shortcut-guard", "[highs_hipo]") {
   REQUIRE(std::abs(h.getInfo().objective_function_value + 2.2130138816e+07) <
           1e-8 * 2.2130138816e+07);
 
-  // With no work allowed, the clean-up stops and the LP is solved again
-  // without the shortcut: the result is as with the shortcut off
+  // With no work allowed, the clean-up stops and IPX continues from HiPO's
+  // point: the result is as with the shortcut off
   log = solveHipoShortcut(h, model, limit, 1e10, 0);
   REQUIRE(shortcutUsed(log));
   REQUIRE(shortcutUndone(log));
   REQUIRE(h.getModelStatus() == off_status);
+  // HiPO did not run again
+  REQUIRE(h.getInfo().ipm_iteration_count == limit);
   h.resetThreadScheduler(true);
 }
 
@@ -945,10 +947,10 @@ static double shortcutCleanupWork(const std::string& log) {
 
 TEST_CASE("test-hipo-crossover-shortcut-guard-work", "[highs_hipo]") {
   // The guard compares the work it reports: a limit below it stops the
-  // clean-up and the LP is solved again without the shortcut, a limit above
-  // it does not.  The work counts PRICE and the BTRANs of rejected CHUZR
-  // candidates, not only FTRAN: on a week UC LP with about 1M rows the
-  // FTRAN-only count said 4 factorizations for a 30 min clean-up
+  // clean-up and IPX continues from HiPO's point, a limit above it does not.
+  // The work counts PRICE and the BTRANs of rejected CHUZR candidates, not only
+  // FTRAN: on a week UC LP with about 1M rows the FTRAN-only count said 4
+  // factorizations for a 30 min clean-up
   Highs h;
   const std::string model = "issue-3170.mps";
   const HighsInt limit = shortcutIterationLimit(h, model, 5, 40);

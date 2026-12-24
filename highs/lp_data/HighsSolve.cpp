@@ -243,9 +243,18 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
     // Use IPM or PDLP
     if (use_only_ipm) {
       // Use IPM to solve the LP
-      if (use_hipo) {
+      if (solver_object.continue_from_hipo_) {
+        // The crossover shortcut failed, so do what HiPO does without it:
+        // IPX iterations from HiPO's final point and crossover
+        call_status = solveCatchCall(
+            options.log_options, "IPX", solver_object.model_status_,
+            [&] { return solveLpIpxFromHipo(solver_object); });
+        return_status = interpretCallStatus(options.log_options, call_status,
+                                            return_status, "solveLpIpx");
+        solver_object.hipo_crossover_shortcut_.clear();
+      } else if (use_hipo) {
         // Use HiPO to solve the LP
-        solver_object.hipo_crossover_shortcut_ = false;
+        solver_object.hipo_crossover_shortcut_.clear();
         call_status = solveCatchCall(
             options.log_options, "HiPO(LP)", solver_object.model_status_,
             [&] { return solveLpHipo(solver_object); });
@@ -353,9 +362,9 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
           options.simplex_near_optimal_max_primal_infeasibility =
               options.ipm_cleanup_near_optimal_max_primal_infeasibility;
           // After the HiPO crossover shortcut, the clean-up has a limit on
-          // its work: beyond it, or if it does not end optimal, the LP is
-          // solved again without the shortcut
-          const bool shortcut = solver_object.hipo_crossover_shortcut_;
+          // its work: beyond it, or if it does not end optimal, IPX
+          // continues from HiPO's final point, as without the shortcut
+          const bool shortcut = solver_object.hipo_crossover_shortcut_.used;
           HEkk& ekk = solver_object.ekk_instance_;
           ekk.solve_work_limit_reached_ = false;
           if (shortcut)
@@ -386,13 +395,13 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
                 "times the factorization work%s\n",
                 utilModelStatusToString(status).c_str(),
                 ekk.solveWork() / ekk.solve_work_unit_,
-                keep ? "" : ", so solve again without the shortcut");
+                keep ? ""
+                     : ", so continue from the HiPO point without the "
+                       "shortcut");
             if (!keep) {
-              const double tolerance =
-                  options.hipo_crossover_shortcut_tolerance;
-              options.hipo_crossover_shortcut_tolerance = 0;
+              solver_object.continue_from_hipo_ = true;
               return_status = solveLp(solver_object, message);
-              options.hipo_crossover_shortcut_tolerance = tolerance;
+              solver_object.continue_from_hipo_ = false;
               return return_status;
             }
           }

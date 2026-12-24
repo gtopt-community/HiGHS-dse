@@ -29,4 +29,14 @@ struct IpxSolution {
   std::vector<ipxint> ipx_row_status;
 };
 
+// Crossover from HiPO's final point without IPX iterations: whether HiPO did
+// it, and then the point, in the form of ipx::LpSolver::LoadIPMStartingPoint.
+// If the simplex clean-up fails, IPX continues from the point, so HiPO doesn't
+// run again
+struct HipoCrossoverShortcut {
+  bool used = false;
+  std::vector<double> x, xl, xu, slack, y, zl, zu;
+  void clear() { *this = HipoCrossoverShortcut(); }
+};
+
 #endif
