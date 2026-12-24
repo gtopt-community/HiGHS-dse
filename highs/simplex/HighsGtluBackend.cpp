@@ -660,24 +660,37 @@ struct HighsGtluBackend::Impl {
             ref_b_[rhs.index[k]] = rhs.array[rhs.index[k]];
           }
         }
-        auto res = transpose ? numeric_->solve_sparse_transpose(nz, x, out_nz)
-                             : numeric_->solve_sparse(nz, x, out_nz);
+        // B = B_0 E_1 ... E_k: FTRAN solves with B_0 and then the etas,
+        // BTRAN the etas (each changes its pivot entry only) and then B_0
+        std::span<const gtlu::Index> solve_nz = nz;
+        if (transpose) {
+          applyEtasBackward(x.data());
+          eta_support_.assign(rhs.index.begin(), rhs.index.begin() + rhs.count);
+          for (const EtaUpdate& e : etas_) eta_support_.push_back(e.pivot);
+          std::sort(eta_support_.begin(), eta_support_.end());
+          eta_support_.erase(
+              std::unique(eta_support_.begin(), eta_support_.end()),
+              eta_support_.end());
+          solve_nz = {reinterpret_cast<const gtlu::Index*>(eta_support_.data()),
+                      eta_support_.size()};
+        }
+        auto res = transpose
+                       ? numeric_->solve_sparse_transpose(solve_nz, x, out_nz)
+                       : numeric_->solve_sparse(solve_nz, x, out_nz);
         bool ok = static_cast<bool>(res);
         if (ok) {
           rhs.count = *res;
-          if (transpose) {
-            applyEtasBackward(x.data());
-          } else {
-            applyEtasForward(x.data());
-          }
+          if (!transpose) applyEtasForward(x.data());
           eta_support_.clear();
           eta_support_.reserve(static_cast<size_t>(rhs.count) + 64);
           for (HighsInt k = 0; k < rhs.count; k++) {
             eta_support_.push_back(rhs.index[k]);
           }
-          for (const EtaUpdate& e : etas_) {
-            eta_support_.push_back(e.pivot);
-            for (const HighsInt i : e.index) eta_support_.push_back(i);
+          if (!transpose) {
+            for (const EtaUpdate& e : etas_) {
+              eta_support_.push_back(e.pivot);
+              for (const HighsInt i : e.index) eta_support_.push_back(i);
+            }
           }
           std::sort(eta_support_.begin(), eta_support_.end());
           eta_support_.erase(

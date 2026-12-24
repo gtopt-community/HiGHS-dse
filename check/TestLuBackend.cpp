@@ -479,6 +479,76 @@ TEST_CASE("LuBackend-direct-adverse-order", "[highs_lu_backend]") {
 #endif
 }
 
+#ifdef HIGHS_WITH_GTLU
+// The sparse solves of the gtlu backend (64 rows or more) after updates
+TEST_CASE("LuBackend-gtlu-sparse-solve-after-updates", "[highs_lu_backend]") {
+  const HighsInt n = 80;
+  std::vector<HighsInt> start{0}, index;
+  std::vector<double> value;
+  for (HighsInt j = 0; j < n; j++) {
+    index.push_back(j);
+    value.push_back(3.0 + j % 4);
+    index.push_back((j + 1) % n);
+    value.push_back(-1.0);
+    index.push_back((j + 7) % n);
+    value.push_back(0.5);
+    start.push_back(static_cast<HighsInt>(index.size()));
+  }
+  for (const bool refine : {false, true}) {
+    HighsLuConfig config;
+    config.backend = HighsLuBackendType::kGtlu;
+    config.update_mode = HighsGtluUpdateMode::kProductForm;
+    config.refine = refine;
+    HighsGtluBackend backend(config, nullptr);
+    std::vector<HighsInt> basic(n);
+    std::iota(basic.begin(), basic.end(), HighsInt{0});
+    backend.setup(n, n, n, start.data(), index.data(), value.data(),
+                  basic.data(), 0.1, 1e-10, nullptr);
+    REQUIRE(backend.build() == 0);
+    std::vector<double> current = value;
+    for (const HighsInt col : {5, 40, 6, 70}) {
+      // The new column has the rows of the old one and other values
+      HVector aq;
+      aq.setup(n);
+      for (HighsInt k = start[col]; k < start[col + 1]; k++) {
+        current[k] = value[k] + 1.0 + 0.5 * (k - start[col]);
+        aq.index[aq.count++] = index[k];
+        aq.array[index[k]] = current[k];
+      }
+      aq.packFlag = true;
+      backend.ftran(aq, 0.0, nullptr);
+      HighsInt row = col;
+      HighsInt hint = -1;
+      backend.update(&aq, nullptr, &row, &hint);
+      REQUIRE(hint == 0);
+      for (const bool transpose : {false, true}) {
+        for (HighsInt i = 0; i < n; i++) {
+          INFO("refine = " << refine << ", transpose = " << transpose
+                           << ", column = " << col << ", unit vector = " << i);
+          std::vector<double> b(n, 0.0);
+          b[i] = 1.0;
+          HVector x;
+          x.setup(n);
+          x.count = 1;
+          x.index[0] = i;
+          x.array[i] = 1.0;
+          if (transpose)
+            backend.btran(x, 0.0, nullptr);
+          else
+            backend.ftran(x, 0.0, nullptr);
+          std::vector<double> dense(x.array.begin(), x.array.begin() + n);
+          REQUIRE(solveResidual(n, start, index, current, dense, b,
+                                transpose) < 1e-11);
+          HighsInt num_nz = 0;
+          for (const double v : dense) num_nz += v != 0.0;
+          REQUIRE(x.count == num_nz);
+        }
+      }
+    }
+  }
+}
+#endif
+
 TEST_CASE("LuBackend-solve-original-permuted-basis", "[highs_lu_backend]") {
   // solveOriginal solves with the matrix in the order of its columns, the
   // variables, whatever the order of the basic variables in basic_index:
