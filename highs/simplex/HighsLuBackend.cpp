@@ -219,6 +219,10 @@ bool resolveHighsLuConfig(const HighsOptions& options,
   return true;
 }
 
+#ifndef HIGHS_WITH_GTLU
+std::string highsGtluVersion() { return ""; }
+#endif
+
 std::string describeHighsLuBackend(const HighsLuConfig& config) {
   if (config.backend == HighsLuBackendType::kHighs) {
     return "highs (HFactor)";
@@ -232,10 +236,11 @@ std::string describeHighsLuBackend(const HighsLuConfig& config) {
   char u_buf[32];
   std::snprintf(u_buf, sizeof(u_buf), "%g", config.threshold_u);
   if (config.backend == HighsLuBackendType::kGtluBasis) {
-    return "gtlu_basis 0.2.0 (markowitz+btf, threshold u=" +
-           std::string(u_buf) + ", update=" + update_name + ")";
+    return "gtlu_basis " + highsGtluVersion() +
+           " (markowitz+btf, threshold u=" + std::string(u_buf) +
+           ", update=" + update_name + ")";
   }
-  std::string desc = "gtlu 0.2.0 (";
+  std::string desc = "gtlu " + highsGtluVersion() + " (";
   desc += highsGtluOrderingName(config.ordering);
   desc += ", threshold u=" + std::string(u_buf);
   desc += ", scaling=" + std::string(config.scaling_max ? "max" : "none");

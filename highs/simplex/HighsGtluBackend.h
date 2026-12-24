@@ -27,7 +27,7 @@ class HighsGtluBackend : public HighsLuBackend {
   HighsLuBackendType type() const override {
     return HighsLuBackendType::kGtlu;
   }
-  const char* name() const override { return "gtlu 0.2.0"; }
+  const char* name() const override;
 
   void setup(const HighsInt num_col, const HighsInt num_row,
              const HighsInt num_basic, const HighsInt* a_start,

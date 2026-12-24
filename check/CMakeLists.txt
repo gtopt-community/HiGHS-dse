@@ -121,6 +121,10 @@ if ((NOT FAST_BUILD OR ALL_TESTS) AND NOT (BUILD_EXTRA_UNIT_ONLY))
 
   if (FAST_BUILD)
     target_link_libraries(unit_tests highs Catch)
+    if(HIGHS_WITH_GTLU)
+      set_source_files_properties(TestLuBackend.cpp PROPERTIES
+        COMPILE_DEFINITIONS "GTLU_EXPECTED_VERSION=\"$<TARGET_PROPERTY:gtlu,VERSION>\"")
+    endif()
 
     if (CUPDLP_GPU)
         # Link unit tests to cuda too!

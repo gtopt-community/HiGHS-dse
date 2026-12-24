@@ -1354,6 +1354,26 @@ TEST_CASE("LuBackend-gtlu-basis-row-ep-after-deleted-rows",
 }
 #endif
 
+#ifdef HIGHS_WITH_GTLU
+// GTLU_EXPECTED_VERSION is the version of the gtopt-lu project that was built
+TEST_CASE("LuBackend-gtlu-version", "[highs_lu_backend]") {
+  const std::string version = GTLU_EXPECTED_VERSION;
+  REQUIRE(!version.empty());
+  REQUIRE(highsGtluVersion() == version);
+  for (const bool basis : {false, true}) {
+    HighsLuConfig config;
+    config.backend =
+        basis ? HighsLuBackendType::kGtluBasis : HighsLuBackendType::kGtlu;
+    const std::string name = (basis ? "gtlu_basis " : "gtlu ") + version;
+    const std::unique_ptr<HighsLuBackend> backend =
+        basis ? createHighsGtluBasisBackend(config, nullptr)
+              : createHighsGtluBackend(config, nullptr);
+    REQUIRE(std::string(backend->name()) == name);
+    REQUIRE(describeHighsLuBackend(config).rfind(name + " (", 0) == 0);
+  }
+}
+#endif
+
 #ifndef HIGHS_WITH_GTLU
 TEST_CASE("LuBackend-gtlu-unavailable-error", "[highs_lu_backend]") {
   for (const char* backend : {"gtlu", "gtlu_basis"}) {

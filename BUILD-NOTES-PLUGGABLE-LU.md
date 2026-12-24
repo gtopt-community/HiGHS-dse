@@ -167,8 +167,8 @@ HIGHS_SIMPLEX_LU_BACKEND=gtlu HIGHS_GTLU_ORDERING=btf_md \
 Log lines on creation and at the end of a simplex/crossover solve:
 
 ```text
-LU backend: gtlu 0.2.0 (btf_md, threshold u=0.1, scaling=max, update=pf)
-LU backend summary [gtlu 0.2.0 simplex]: factors=... refactors=... repivots=... updates=... analyze_s=... factor_s=... refactor_s=... ftran_s=... btran_s=... update_s=... fill_nnz=... max_growth=... last_pivot_ratio=...
+LU backend: gtlu <version> (btf_md, threshold u=0.1, scaling=max, update=pf)
+LU backend summary [gtlu <version> simplex]: factors=... refactors=... repivots=... updates=... analyze_s=... factor_s=... refactor_s=... ftran_s=... btran_s=... update_s=... fill_nnz=... max_growth=... last_pivot_ratio=...
 ```
 
 Note: with `simplex_lu_backend="gtlu"` or `"gtlu_basis"`, parallel simplex

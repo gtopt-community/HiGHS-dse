@@ -664,8 +664,8 @@ void LpSolver::RunCrossover() {
     if (basis_->usingGtluLu()) {
         const HighsLuDiagnostics& d = basis_->gtluDiagnostics();
         std::stringstream h_logging_stream;
-        h_logging_stream << "LU backend summary [gtlu 0.2.0 crossover]: factors="
-                         << d.num_factorizations
+        h_logging_stream << "LU backend summary [gtlu " << highsGtluVersion()
+                         << " crossover]: factors=" << d.num_factorizations
                          << " refactors=" << d.num_refactorizations
                          << " repivots=" << d.num_repivots
                          << " updates=" << d.num_updates

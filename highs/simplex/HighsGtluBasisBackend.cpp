@@ -1321,6 +1321,11 @@ const HighsLuDiagnostics& HighsGtluBasisBackend::diagnostics() const {
   return impl_->diag_;
 }
 
+const char* HighsGtluBasisBackend::name() const {
+  static const std::string name = "gtlu_basis " + highsGtluVersion();
+  return name.c_str();
+}
+
 std::unique_ptr<HighsLuBackend> createHighsGtluBasisBackend(
     const HighsLuConfig& config, const HighsLogOptions* log_options) {
   return std::unique_ptr<HighsLuBackend>(

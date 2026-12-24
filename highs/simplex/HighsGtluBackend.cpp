@@ -12,14 +12,14 @@
 
 #ifdef HIGHS_WITH_GTLU
 
-#include <gtlu/sparse_lu.hpp>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <gtlu/sparse_lu.hpp>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -1117,6 +1117,13 @@ HighsInt HighsGtluBackend::btfLargestBlock() const {
 
 HighsInt HighsGtluBackend::thresholdRetries() const {
   return impl_->numeric_ ? impl_->numeric_->stats().threshold_retries : 0;
+}
+
+std::string highsGtluVersion() { return std::string(gtlu::version()); }
+
+const char* HighsGtluBackend::name() const {
+  static const std::string name = "gtlu " + highsGtluVersion();
+  return name.c_str();
 }
 
 std::unique_ptr<HighsLuBackend> createHighsGtluBackend(
