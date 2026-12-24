@@ -60,6 +60,8 @@ class HSimplexNla {
   void setupLuBackend();
   void setBasicIndexPointers(HighsInt* basic_index);
   bool usingExternalBackend() const { return lu_backend_ != nullptr; }
+  void setupNativeLu(const HighsSparseMatrix* factor_a_matrix,
+                     const double factor_pivot_threshold);
   // Continue with HFactor, whatever the options say, until allowLuBackend()
   void useNativeLu(const HighsSparseMatrix* factor_a_matrix,
                    const double factor_pivot_threshold);

@@ -52,10 +52,8 @@ void HSimplexNla::setup(const HighsLp* lp, HighsInt* basic_index,
   assert(debugCheckData("After HSimplexNla::setup") == HighsDebugStatus::kOk);
 }
 
-void HSimplexNla::useNativeLu(const HighsSparseMatrix* factor_a_matrix,
-                              const double factor_pivot_threshold) {
-  native_lu_only_ = true;
-  lu_backend_.reset();
+void HSimplexNla::setupNativeLu(const HighsSparseMatrix* factor_a_matrix,
+                                const double factor_pivot_threshold) {
   factor_.setupGeneral(lp_->num_col_, lp_->num_row_, lp_->num_row_,
                        factor_a_matrix->start_.data(),
                        factor_a_matrix->index_.data(),
@@ -63,6 +61,13 @@ void HSimplexNla::useNativeLu(const HighsSparseMatrix* factor_a_matrix,
                        factor_pivot_threshold, options_->factor_pivot_tolerance,
                        options_->highs_debug_level, &(options_->log_options));
   factor_.refactor_info_.clear();
+}
+
+void HSimplexNla::useNativeLu(const HighsSparseMatrix* factor_a_matrix,
+                              const double factor_pivot_threshold) {
+  native_lu_only_ = true;
+  lu_backend_.reset();
+  setupNativeLu(factor_a_matrix, factor_pivot_threshold);
 }
 
 void HSimplexNla::setupLuBackend() {
@@ -137,6 +142,9 @@ void HSimplexNla::setPointers(const HighsLp* for_lp,
                                  factor_a_matrix->index_.data(),
                                  factor_a_matrix->value_.data());
       }
+    } else if (backend_changed_) {
+      // HFactor may never have been set up for this LP
+      setupNativeLu(factor_a_matrix, options_->factor_pivot_threshold);
     } else {
       factor_.setupMatrix(factor_a_matrix);
     }
