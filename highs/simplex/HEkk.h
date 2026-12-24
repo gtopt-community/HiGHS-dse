@@ -181,6 +181,7 @@ class HEkk {
     return computeBasisCondition(this->lp_, false, false);
   }
 
+  void allowLuBackend() { simplex_nla_.allowLuBackend(); }
   HighsStatus initialiseSimplexLpBasisAndFactor(
       const bool only_from_known_basis = false);
   void handleRankDeficiency();
@@ -356,6 +357,7 @@ class HEkk {
   void computeDualObjectiveValue(const HighsInt phase = 2);
   bool rebuildRefactor(HighsInt rebuild_reason);
   HighsInt computeFactor();
+  HighsInt computeFactorWithNativeLu();
   // Compute the dual steepest edge weights, returning how many were computed
   // before reaching the time limit or, for the initial weights, the limit on
   // the work. If not all were computed, unit weights are used

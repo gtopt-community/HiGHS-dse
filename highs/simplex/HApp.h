@@ -148,6 +148,8 @@ inline HighsStatus solveLpSimplex(HighsLpSolverObject& solver_object) {
 
   // Initialise the simplex stats
   ekk_instance.initialiseSimplexStats();
+  // A previous solve may have continued with HFactor
+  ekk_instance.allowLuBackend();
 
   // Assumes that the LP has a positive number of rows, since
   // unconstrained LPs should be solved in solveLp

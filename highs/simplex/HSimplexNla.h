@@ -40,6 +40,8 @@ struct ProductFormUpdate {
 
 struct SimplexIterate {
   bool valid_ = false;
+  // Whether invert_ is of HFactor, rather than of another LU backend
+  bool native_invert_ = true;
   SimplexBasis basis_;
   InvertibleRepresentation invert_;
   std::vector<double> dual_edge_weight_;
@@ -58,6 +60,11 @@ class HSimplexNla {
   void setupLuBackend();
   void setBasicIndexPointers(HighsInt* basic_index);
   bool usingExternalBackend() const { return lu_backend_ != nullptr; }
+  // Continue with HFactor, whatever the options say, until allowLuBackend()
+  void useNativeLu(const HighsSparseMatrix* factor_a_matrix,
+                   const double factor_pivot_threshold);
+  // The next setPointers() or setup() uses the LU backend of the options again
+  void allowLuBackend() { native_lu_only_ = false; }
   const HighsLuDiagnostics& luDiagnostics() const {
     return lu_backend_->diagnostics();
   }
@@ -193,6 +200,7 @@ class HSimplexNla {
   HFactor factor_;
   std::unique_ptr<HighsLuBackend> lu_backend_;
   bool backend_changed_ = false;
+  bool native_lu_only_ = false;
 
   bool report_;
   double build_synthetic_tick_;

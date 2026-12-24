@@ -52,8 +52,21 @@ void HSimplexNla::setup(const HighsLp* lp, HighsInt* basic_index,
   assert(debugCheckData("After HSimplexNla::setup") == HighsDebugStatus::kOk);
 }
 
+void HSimplexNla::useNativeLu(const HighsSparseMatrix* factor_a_matrix,
+                              const double factor_pivot_threshold) {
+  native_lu_only_ = true;
+  lu_backend_.reset();
+  factor_.setupGeneral(lp_->num_col_, lp_->num_row_, lp_->num_row_,
+                       factor_a_matrix->start_.data(),
+                       factor_a_matrix->index_.data(),
+                       factor_a_matrix->value_.data(), basic_index_,
+                       factor_pivot_threshold, options_->factor_pivot_tolerance,
+                       options_->highs_debug_level, &(options_->log_options));
+  factor_.refactor_info_.clear();
+}
+
 void HSimplexNla::setupLuBackend() {
-  if (!options_) return;
+  if (!options_ || native_lu_only_) return;
   HighsLuConfig config;
   std::string error_message;
   if (!resolveHighsLuConfig(*options_, /*for_crossover=*/false, config,
@@ -105,7 +118,10 @@ void HSimplexNla::setPointers(const HighsLp* for_lp,
                               HighsSimplexAnalysis* analysis) {
   if (options) options_ = options;
   this->setLpAndScalePointers(for_lp);
+  const bool was_native = !lu_backend_;
   this->setupLuBackend();
+  // Any INVERT is of HFactor, so not one of the new backend
+  if (was_native && lu_backend_) backend_changed_ = true;
   if (basic_index) setBasicIndexPointers(basic_index);
   if (factor_a_matrix) {
     if (lu_backend_) {
@@ -140,6 +156,7 @@ void HSimplexNla::clear() {
   build_synthetic_tick_ = 0;
   lu_backend_.reset();
   backend_changed_ = false;
+  native_lu_only_ = false;
 }
 
 HighsInt HSimplexNla::invert() {

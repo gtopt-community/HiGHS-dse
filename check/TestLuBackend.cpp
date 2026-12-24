@@ -1390,6 +1390,74 @@ TEST_CASE("LuBackend-gtlu-version", "[highs_lu_backend]") {
 #endif
 
 #ifndef HIGHS_WITH_GTLU
+#ifdef HIGHS_WITH_GTLU
+TEST_CASE("LuBackend-continue-with-hfactor", "[highs_lu_backend]") {
+  // The two first columns are nearly dependent, and gtlu finds a basis with
+  // both singular after one update, so that there is no basis to go back to
+  HighsLp lp;
+  lp.num_col_ = 4;
+  lp.num_row_ = 5;
+  lp.col_cost_ = {0, 0, 0, 0};
+  lp.col_lower_ = {0, 0, 0, -kHighsInf};
+  lp.col_upper_.assign(4, kHighsInf);
+  lp.row_lower_.assign(5, -kHighsInf);
+  lp.row_upper_ = {0, 0, 0, 0, -1};
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0, 4, 8, 11, 14};
+  lp.a_matrix_.index_ = {0, 2, 3, 4, 0, 2, 3, 4, 0, 1, 4, 1, 2, 4};
+  lp.a_matrix_.value_ = {2, -1, 3e6, -1, -1e13, 1,    -3000001,
+                         1, 1,  1,   -2, 1e7,   -1e7, 1};
+  auto count = [](const std::string& log, const std::string& text) {
+    int num = 0;
+    for (size_t at = log.find(text); at != std::string::npos;
+         at = log.find(text, at + 1))
+      num++;
+    return num;
+  };
+  const std::string warning = "this solve continues with HFactor";
+  for (const std::string backend : {"gtlu", "gtlu_basis"}) {
+    CAPTURE(backend);
+    std::string log;
+    Highs h;
+    h.setOptionValue("log_to_console", kDevRun);
+    h.setCallback(
+        [&log](int, const std::string& message, const HighsCallbackOutput*,
+               HighsCallbackInput*, void*) { log += message; },
+        nullptr);
+    h.startCallback(kCallbackLogging);
+    h.setOptionValue("presolve", kHighsOffString);
+    h.setOptionValue("simplex_lu_backend", backend);
+    REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(count(log, warning) == 1);
+
+    // The next solve uses the backend again, from the basis of the first
+    log.clear();
+    REQUIRE(h.changeColCost(2, 1) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(count(log, "LU backend: gtlu") == 1);
+
+    // As does a solve from a basis for which the factorization is of HFactor
+    REQUIRE(h.setOptionValue("simplex_lu_backend", "highs") ==
+            HighsStatus::kOk);
+    REQUIRE(h.changeColCost(2, 0.5) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    log.clear();
+    REQUIRE(h.setOptionValue("simplex_lu_backend", backend) ==
+            HighsStatus::kOk);
+    REQUIRE(h.changeColCost(2, 0.25) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(count(log, "LU backend: gtlu") == 1);
+    REQUIRE(count(log, "ERROR") == 0);
+    h.resetThreadScheduler(true);
+  }
+}
+#endif
+
 TEST_CASE("LuBackend-gtlu-unavailable-error", "[highs_lu_backend]") {
   for (const char* backend : {"gtlu", "gtlu_basis"}) {
     Highs h;

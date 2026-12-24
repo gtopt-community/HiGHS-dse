@@ -1720,7 +1720,16 @@ HighsStatus HEkk::initialiseSimplexLpBasisAndFactor(
   }
 
   if (!status_.has_invert) {
-    const HighsInt rank_deficiency = computeFactor();
+    // An INVERT that fails, or finds the basis singular, may have changed the
+    // basic variables
+    const vector<HighsInt> basicIndex_before_compute_factor =
+        basis_.basicIndex_;
+    HighsInt rank_deficiency = computeFactor();
+    if ((rank_deficiency < 0 || (rank_deficiency && only_from_known_basis)) &&
+        simplex_nla_.usingExternalBackend()) {
+      basis_.basicIndex_ = basicIndex_before_compute_factor;
+      rank_deficiency = computeFactorWithNativeLu();
+    }
     if (rank_deficiency < 0) {
       highsLogUser(options_->log_options, HighsLogType::kError,
                    "HEkk::initialiseSimplexLpBasisAndFactor: LU backend "
@@ -2036,6 +2045,16 @@ bool HEkk::getNonsingularInverse(const HighsInt solve_phase) {
 
   // Call computeFactor to perform INVERT
   HighsInt rank_deficiency = computeFactor();
+  // Without an earlier basis to go back to, the solve would end here. An LU
+  // backend may find a basis singular that HFactor can factorize
+  const bool can_backtrack = rank_deficiency >= 0 &&
+                             info_.valid_backtracking_basis_ &&
+                             simplex_update_count > 1;
+  if (rank_deficiency && !can_backtrack &&
+      simplex_nla_.usingExternalBackend()) {
+    basis_.basicIndex_ = basicIndex_before_compute_factor;
+    rank_deficiency = computeFactorWithNativeLu();
+  }
   if (rank_deficiency)
     highsLogDev(
         options_->log_options, HighsLogType::kInfo,
@@ -2075,6 +2094,10 @@ bool HEkk::getNonsingularInverse(const HighsInt solve_phase) {
     visited_basis_.insert(deficient_hash);
     this->updateStatus(LpAction::kBacktracking);
     HighsInt backtrack_rank_deficiency = computeFactor();
+    if (backtrack_rank_deficiency && simplex_nla_.usingExternalBackend()) {
+      basis_.basicIndex_ = info_.backtracking_basis_.basicIndex_;
+      backtrack_rank_deficiency = computeFactorWithNativeLu();
+    }
     // This basis has previously been inverted successfully, so it shouldn't be
     // singular
     if (backtrack_rank_deficiency) return false;
@@ -2290,6 +2313,18 @@ HighsInt HEkk::computeFactor() {
 
   simplex_stats_.num_invert++;
   return rank_deficiency;
+}
+
+HighsInt HEkk::computeFactorWithNativeLu() {
+  highsLogUser(options_->log_options, HighsLogType::kWarning,
+               "LU backend %s cannot factorize the basis matrix: this solve "
+               "continues with HFactor\n",
+               simplex_nla_.luBackendName());
+  simplex_nla_.useNativeLu(getScaledAMatrixPointer(),
+                           info_.factor_pivot_threshold);
+  status_.has_invert = false;
+  status_.has_fresh_invert = false;
+  return computeFactor();
 }
 
 bool HEkk::discardCarriedDualEdgeWeightsIfScaleChanged() {
