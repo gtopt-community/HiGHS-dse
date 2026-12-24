@@ -358,7 +358,14 @@ void Iterate::DropToComplementarity(Vector& x, Vector& y, Vector& z) const {
             z[j] = zlj-zuj;
         } else if (std::isfinite(lb[j]) && std::isfinite(ub[j])) {
             // boxed variable
-            if (zlj*xuj >= zuj*xlj) {
+            if (zlj >= xlj && zuj >= xuj) {
+                // gtopt fork: active at both bounds, as they are very close.
+                // Then zlj and zuj can be large with a small difference, and
+                // comparing zlj*xuj with zuj*xlj can choose the bound for
+                // which that difference has the wrong sign and is lost.
+                x[j] = zlj >= zuj ? lb[j] : ub[j];
+                z[j] = zlj-zuj;
+            } else if (zlj*xuj >= zuj*xlj) {
                 // either active at lower bound or inactive
                 if (zlj >= xlj) {
                     x[j] = lb[j];
