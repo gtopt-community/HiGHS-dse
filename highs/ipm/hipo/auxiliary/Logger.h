@@ -1,6 +1,7 @@
 #ifndef HIPO_LOGGER_H
 #define HIPO_LOGGER_H
 
+#include <mutex>
 #include <sstream>
 
 #include "io/HighsIO.h"
@@ -27,10 +28,15 @@ class Logger {
   // setOptions. nullptr if logging is off.
   const HighsLogOptions* log_options_ = nullptr;
 
+  // The orderings run in parallel and log as they go. The log stream and the
+  // log callback of the user must not be used by two threads at once.
+  mutable std::mutex mutex_;
+
   template <typename... Args>
   void log(bool dev, HighsLogType type, const char* format,
            Args... args) const {
     if (!log_options_) return;
+    const std::lock_guard<std::mutex> lock(mutex_);
     if (dev)
       highsLogDev(*log_options_, type, format, args...);
     else

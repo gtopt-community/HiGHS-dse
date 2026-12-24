@@ -1,9 +1,12 @@
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <set>
 #include <sstream>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1521,6 +1524,43 @@ TEST_CASE("test-hipo-ordering-log-timeless", "[highs_hipo]") {
     }
     highs.resetThreadScheduler(true);
   }
+}
+
+TEST_CASE("test-hipo-log-callback-one-thread", "[highs_hipo]") {
+  // The orderings run in parallel, but the log callback of the user is never
+  // called by two threads at once
+  Highs::resetGlobalScheduler(true);
+  Highs highs;
+  highs.setOptionValue("output_flag", true);
+  highs.setOptionValue("log_to_console", dev_run);
+  highs.setOptionValue("threads", 4);
+  highs.setOptionValue("parallel", kHighsOnString);
+  highs.setOptionValue("solver", kHipoString);
+  highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+  highs.setOptionValue("run_crossover", kHighsOffString);
+  highs.setOptionValue("log_dev_level", kHighsLogDevLevelInfo);
+  std::atomic<int> inside{0};
+  std::atomic<int> overlaps{0};
+  int orderings = 0;
+  highs.setCallback([&](int callback_type, const std::string& message,
+                        const HighsCallbackOutput*, HighsCallbackInput*,
+                        void*) {
+    if (callback_type != kCallbackLogging) return;
+    if (inside.fetch_add(1) != 0) overlaps++;
+    if (message.find("Running ") != std::string::npos) {
+      orderings++;
+      // Long enough for the next ordering to start
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    inside.fetch_sub(1);
+  });
+  highs.startCallback(kCallbackLogging);
+  REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                          "/check/instances/25fv47.mps") == HighsStatus::kOk);
+  REQUIRE(highs.run() == HighsStatus::kOk);
+  REQUIRE(orderings >= 2);
+  REQUIRE(overlaps == 0);
+  Highs::resetGlobalScheduler(true);
 }
 
 TEST_CASE("test-hipo-engine-dispatch", "[highs_hipo]") {

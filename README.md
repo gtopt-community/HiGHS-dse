@@ -67,6 +67,9 @@ METIS orderings stay serial, as in 1.16.1.
 `adaptive` is opt-in: on large LPs where `v1` stalls it converges without IPX
 and takes less than half the time, but on at least one small convex QP it ends
 "Unknown" close to the optimum, where `v1` is optimal.
+Known limit of `v1`: on a few small LPs with badly scaled coefficients (5 of
+4000 random ones) a NaN in the direction ends the solve with an error;
+`adaptive` solves them.
 
 Crossover shortcut (`adaptive` engine, since dse.5): when HiPO stops
 optimal but its infeasibility after dropping to complementarity is above
