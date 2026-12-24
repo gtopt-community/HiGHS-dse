@@ -539,5 +539,20 @@ if(HIGHS_WITH_GTLU)
     target_link_libraries(libhighs
       "$<BUILD_INTERFACE:$<TARGET_FILE:gtlu>>")
   endif()
+  # A program may link its own copy of gtopt-lu and also load HiGHS: the two
+  # must never bind to each other. --exclude-libs hides the symbols of the
+  # archive, and the version script those of its headers that HiGHS instantiates.
+  if(BUILD_SHARED_LIBS AND UNIX AND NOT APPLE)
+    set(_gtlu_hide "${CMAKE_CURRENT_SOURCE_DIR}/simplex/hide_gtlu.map")
+    foreach(_highs_target highs libhighs)
+      if(TARGET ${_highs_target})
+        target_link_options(${_highs_target} PRIVATE
+          "LINKER:--exclude-libs,libgtlu.a"
+          "LINKER:--version-script,${_gtlu_hide}")
+        set_property(TARGET ${_highs_target} APPEND PROPERTY
+          LINK_DEPENDS "${_gtlu_hide}")
+      endif()
+    endforeach()
+  endif()
 endif()
 # ---- End pluggable LU backend ----
