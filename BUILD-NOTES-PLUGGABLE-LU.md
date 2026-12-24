@@ -202,7 +202,7 @@ Exports (verified with `nm -D build/lib/libhighs.so | grep highs_lu_`):
 - `double highs_lu_condest(void* h)` (Hager–Higham $\kappa_1$ estimate, or `-1`)
 - `void highs_lu_destroy(void* h)`
 
-## Verification (host `contabo`, Ubuntu `g++-15` 15.2.0, Release)
+## Verification (x86-64 virtual machine, Ubuntu `g++-15` 15.2.0, Release)
 
 - `HIGHS_WITH_GTLU=ON`, `FAST_BUILD=OFF`:
   - `unit_tests`: **556 / 556 test cases passed (3,592,750 assertions)**,
@@ -224,7 +224,7 @@ Exports (verified with `nm -D build/lib/libhighs.so | grep highs_lu_`):
   `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1`:
   **5 / 5 test cases passed (88,548 assertions), 0 ASan / UBSan / LSan reports**.
 
-## CPU benchmark (host `contabo`, single thread pinned with `taskset -c 17`)
+## CPU benchmark (x86-64 virtual machine, single thread pinned with `taskset -c 17`)
 
 Methodology:
 - Direct basis LU (`basis_bench`, `HIGHS_WITH_GTLU=ON`, best of 3 reps):
@@ -374,7 +374,7 @@ refactor_s`, and `ftran_s + btran_s`); `xover iters` is shown for IPM arms.
 | `min899_lp` (100,002) | `ipm-highs` | Optimal | 1430.423829 | 25 | 13.5632 | - | - | - | - |
 | `min899_lp` (100,002) | `ipm-gtlu` | Optimal | 1430.423829 | 25 | 26.1788 | 0.0189 | 0.6313 | 101,161 | 27.1 |
 
-## `gtlu_basis` fixes and tuning (2026-12-17, host `nsv-003`, `g++-15` Release, pinned to one core)
+## `gtlu_basis` fixes and tuning (2026-12-17, x86-64 server, `g++-15` Release, pinned to one core)
 
 Three changes in `HighsGtluBasisBackend`, one in IPX's `GtluLuUpdate`:
 
@@ -409,7 +409,7 @@ Three changes in `HighsGtluBasisBackend`, one in IPX's `GtluLuUpdate`:
 | + fresh factor | 1.40 s | 65 x 4.7 ms |
 | + tick scale 4 | 1.11 s | 29 |
 
-After the fixes, min wall of 3 runs, `nsv-003`:
+After the fixes, min wall of 3 runs, same server:
 
 | Model (rows) | simplex HFactor | simplex `gtlu_basis` | IPM+crossover HFactor | IPM+crossover `gtlu_basis` (before -> after) |
 |---|---|---|---|---|
@@ -429,7 +429,7 @@ pivots). There, a fresh gtlu INVERT is still 1.3-1.5x HFactor's: the next
 step is in gtopt-lu (`BasisLu::refactor` with the triangular phase first,
 then forced elimination of the kernel only).
 
-## `gtlu_basis` speed-up round 2 (2026-12-17, host `nsv-003`, `g++-15` Release)
+## `gtlu_basis` speed-up round 2 (2026-12-17, x86-64 server, `g++-15` Release)
 
 gtopt-lu (`perf/hypersparse-solve`, needs `ef98c80` or later; the
 adapter commit message says `d8c24dc`, the same change before a rebase):

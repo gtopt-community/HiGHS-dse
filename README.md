@@ -1,4 +1,4 @@
-## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.7)
+## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.8)
 
 This branch carries experimental patches on top of upstream HiGHS 1.16.1
 (base `ae2dc9ee9`) so that dual steepest edge (DSE) weights - recomputed
@@ -131,6 +131,12 @@ crossover after HiPO always uses the native LU: `crossover_lu_backend` has no
 effect there, and the log says so. Without
 that build option the gtlu values are refused. Parallel simplex (SIP and PAMI)
 falls back to the serial dual simplex with gtlu.
+
+**Known defect of dse.7 (earlier releases not checked), fixed in dse.8:** with
+`simplex_lu_backend = gtlu_basis` and scaling on, a MIP can end as optimal
+with a wrong objective value. The factor restored between strong-branching
+trials was of the unscaled matrix. The default backend, "highs", is not
+affected.
 
 Root diving: `mip_heuristic_root_diving` (default **0**: off) dives in the LP
 relaxation at the root node while there is no feasible solution, rounding the
