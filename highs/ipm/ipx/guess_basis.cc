@@ -65,7 +65,7 @@ static Int ComputeValues(const SparseMatrix& L, const SparseMatrix& AI,
 // entry is chosen as pivot row.
 static void ProcessFreeColumns(const Control& control, const Model& model,
                                const double* weights, std::vector<Int>* basis,
-                               Int* rownumber, int* active, bool& interrupt) {
+                               Int* rownumber, int* active, Int& interrupt) {
     const Int m = model.rows();
     const Int n = model.cols();
     const SparseMatrix& AI = model.AI();
@@ -100,7 +100,7 @@ static void ProcessFreeColumns(const Control& control, const Model& model,
             num_free++;
         }
         active[j] = false;
-	interrupt = control.InterruptCheck() != 0;
+	interrupt = control.InterruptCheck();
 	if (interrupt) return;
     }
     control.Debug()
@@ -112,7 +112,7 @@ static void ProcessFreeColumns(const Control& control, const Model& model,
 // 2.0 in its row.
 static void ProcessSingletons(const Control& control, const Model& model,
                               const double* weights, std::vector<Int>* basis,
-                              Int* rownumber, int* active, bool& interrupt) {
+                              Int* rownumber, int* active, Int& interrupt) {
     const Int m = model.rows();
     const SparseMatrix& AI = model.AI();
     const SparseMatrix& AT = model.AIt();
@@ -140,7 +140,7 @@ static void ProcessSingletons(const Control& control, const Model& model,
             active[jsingleton] = false;
             num_singletons++;
         }
-	interrupt = control.InterruptCheck() != 0;
+	interrupt = control.InterruptCheck();
 	if (interrupt) return;
     }
     control.Debug()
@@ -153,7 +153,7 @@ static void ProcessSingletons(const Control& control, const Model& model,
 // decreasing order of their weight.
 static void ProcessRemaining(const Control& control, const Model& model,
                              const double* weights, std::vector<Int>* basis,
-                             Int* rownumber, int* active, bool& interrupt) {
+                             Int* rownumber, int* active, Int& interrupt) {
     const Int m = model.rows();
     const Int n = model.cols();
     const SparseMatrix& AI = model.AI();
@@ -191,7 +191,7 @@ static void ProcessRemaining(const Control& control, const Model& model,
         }
         if (num_failed >= 10*(m-(Int)basis->size()))
             break;
-	interrupt = control.InterruptCheck() != 0;
+	interrupt = control.InterruptCheck();
 	if (interrupt) return;
     }
     for (Int i = 0; i < m; i++) {
@@ -209,7 +209,7 @@ static void ProcessRemaining(const Control& control, const Model& model,
 }
 
 std::vector<Int> GuessBasis(const Control& control, const Model& model,
-                            const double* colweights, bool& interrupt) {
+                            const double* colweights, Int& interrupt) {
     const Int m = model.rows();
     const Int n = model.cols();
 

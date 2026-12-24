@@ -381,10 +381,10 @@ void Basis::ConstructBasisFromWeights(const double* colscale, Info* info) {
     info->dependent_cols = 0;
 
     if (control_.crash_basis()) {
-	bool interrupt = false;
+	Int interrupt = 0;
         CrashBasis(colscale, interrupt);
 	if (interrupt) {
-	  info->errflag = IPX_ERROR_time_interrupt;
+	  info->errflag = interrupt;
 	  return;
 	}
         // MinSingularValue is expensive and has no time check
@@ -396,7 +396,7 @@ void Basis::ConstructBasisFromWeights(const double* colscale, Info* info) {
         if (info->errflag)
             return;
 	if (interrupt) {
-	  info->errflag = IPX_ERROR_time_interrupt;
+	  info->errflag = interrupt;
 	  return;
 	}
         if (info->basis_repairs < 0) {
@@ -539,7 +539,7 @@ bool Basis::TightenLuPivotTol() {
     return true;
 }
 
-  void Basis::CrashBasis(const double* colweights, bool& interrupt) {
+  void Basis::CrashBasis(const double* colweights, Int& interrupt) {
     const Int m = model_.rows();
 
     // Make a guess for a basis. Then use LU factorization with a strict
@@ -607,7 +607,7 @@ static std::tuple<Int,Int,double> InverseSearch(const Basis& basis,
     return std::make_tuple(-1,-1,INFINITY); // failure
 }
 
-void Basis::Repair(Info* info, bool& interrupt) {
+void Basis::Repair(Info* info, Int& interrupt) {
     const Int m = model_.rows();
     const Int n = model_.cols();
     Vector work(m);
@@ -647,7 +647,7 @@ void Basis::Repair(Info* info, bool& interrupt) {
     }
 }
 
-void Basis::CrashFactorize(Int* num_dropped, bool& interrupt) {
+void Basis::CrashFactorize(Int* num_dropped, Int& interrupt) {
     const Int m = model_.rows();
     const SparseMatrix& AI = model_.AI();
     Timer timer;
@@ -674,7 +674,7 @@ void Basis::CrashFactorize(Int* num_dropped, bool& interrupt) {
     if (highs_time_limit < INFINITY) {
       basiclu_time_limit = highs_time_limit - control_.Elapsed();
       if (basiclu_time_limit <= 0) {
-	interrupt = true;
+	interrupt = IPX_ERROR_time_interrupt;
 	return;
       }
     }
@@ -682,7 +682,7 @@ void Basis::CrashFactorize(Int* num_dropped, bool& interrupt) {
     Int flag = lu_->Factorize(begin.data(), end.data(), AI.rowidx(),
                               AI.values(), true);
     if (flag == IPX_ERROR_time_interrupt) {
-      interrupt = true;
+      interrupt = IPX_ERROR_time_interrupt;
       return;
     }
     num_factorizations_++;
@@ -704,7 +704,7 @@ void Basis::CrashFactorize(Int* num_dropped, bool& interrupt) {
 }
 
 void Basis::CrashExchange(Int jb, Int jn, double tableau_entry, int sys,
-                          Int* num_dropped, bool& interrupt) {
+                          Int* num_dropped, Int& interrupt) {
     assert(IsBasic(jb));
     assert(IsNonbasic(jn));
     if (sys > 0)                // forward system needs to be solved

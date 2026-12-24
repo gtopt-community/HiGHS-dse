@@ -87,11 +87,14 @@ Int LpSolver::Solve() {
           info_.status_crossover != IPX_STATUS_optimal &&
           info_.status_crossover != IPX_STATUS_imprecise) {
         // Crossover did not give a basis: report the IPM as it stopped.
-        // Only a time limit is kept, as callers handle it when stopped.
+        // Only a time limit or an interrupt is kept, as callers handle them
+        // when stopped.
         control_.hLog("Crossover after no progress gave no basis\n");
-        info_.status_ipm = IPX_STATUS_no_progress;
-        if (info_.status_crossover != IPX_STATUS_time_limit)
-          info_.status_crossover = IPX_STATUS_not_run;
+        if (info_.status_crossover != IPX_STATUS_user_interrupt) {
+          info_.status_ipm = IPX_STATUS_no_progress;
+          if (info_.status_crossover != IPX_STATUS_time_limit)
+            info_.status_crossover = IPX_STATUS_not_run;
+        }
       }
     }
     RecordBasisStats();

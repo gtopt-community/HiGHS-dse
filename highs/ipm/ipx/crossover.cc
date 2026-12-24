@@ -215,7 +215,9 @@ void Crossover::PushPrimal(Basis* basis, Vector& x,
     // Set status flag.
     if (info->errflag == IPX_ERROR_user_interrupt) {
         info->errflag = 0;
-	info->status_ipm = IPX_STATUS_user_interrupt;
+        // The status of crossover may still be optimal from the dual pushes
+        info->status_ipm = IPX_STATUS_user_interrupt;
+        info->status_crossover = IPX_STATUS_user_interrupt;
     } else if (info->errflag == IPX_ERROR_time_interrupt) {
         info->errflag = 0;
         info->status_crossover = IPX_STATUS_time_limit;
@@ -344,6 +346,7 @@ void Crossover::PushDual(Basis* basis, Vector& y, Vector& z,
     if (info->errflag == IPX_ERROR_user_interrupt) {
         info->errflag = 0;
         info->status_ipm = IPX_STATUS_user_interrupt;
+        info->status_crossover = IPX_STATUS_user_interrupt;
     } else if (info->errflag == IPX_ERROR_time_interrupt) {
         info->errflag = 0;
         info->status_crossover = IPX_STATUS_time_limit;

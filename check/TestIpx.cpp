@@ -1,4 +1,5 @@
 #include "HCheckConfig.h"
+#include "HConfig.h"
 #include "Highs.h"
 #include "catch.hpp"
 #include "ipm/ipx/ipx_status.h"
@@ -366,5 +367,64 @@ TEST_CASE("test-ipx-infeasible-with-proof", "[highs_ipx]") {
                         ".mps") != HighsStatus::kError);
     REQUIRE(h.run() == HighsStatus::kOk);
     REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+  }
+}
+
+TEST_CASE("test-ipm-interrupt-in-crossover", "[highs_ipx]") {
+  // An interrupt at any check of the interior point solvers and of crossover
+  // is reported as an interrupt. In the primal pushes of crossover it was an
+  // error with IPX and an optimal solution without a vertex with HiPO.
+  struct Interrupt {
+    HighsInt at = kHighsIInf;
+    HighsInt calls = 0;
+  };
+  auto callback = [](int callback_type, const std::string&,
+                     const HighsCallbackOutput*, HighsCallbackInput* data_in,
+                     void* user_callback_data) {
+    if (callback_type != kCallbackIpmInterrupt) return;
+    Interrupt& interrupt = *static_cast<Interrupt*>(user_callback_data);
+    if (++interrupt.calls >= interrupt.at) data_in->user_interrupt = true;
+  };
+  struct Engine {
+    std::string solver;
+    std::string hipo_engine;
+  };
+  std::vector<Engine> engines = {{kIpxString, kHipoEngineV1}};
+#ifdef HIPO
+  engines.push_back({kHipoString, kHipoEngineV1});
+  engines.push_back({kHipoString, kHipoEngineAdaptive});
+#endif
+  for (const std::string model : {"afiro", "adlittle", "scrs8"}) {
+    for (const Engine& engine : engines) {
+      CAPTURE(model, engine.solver, engine.hipo_engine);
+      auto solve = [&](Highs& h, Interrupt& interrupt) {
+        h.setOptionValue("output_flag", dev_run);
+        h.setOptionValue("threads", 1);
+        h.setOptionValue("presolve", kHighsOffString);
+        h.setOptionValue("solver", engine.solver);
+        h.setOptionValue("hipo_engine", engine.hipo_engine);
+        REQUIRE(h.setCallback(callback, &interrupt) == HighsStatus::kOk);
+        REQUIRE(h.startCallback(kCallbackIpmInterrupt) == HighsStatus::kOk);
+        REQUIRE(h.readModel(std::string(HIGHS_DIR) + "/check/instances/" +
+                            model + ".mps") == HighsStatus::kOk);
+        return h.run();
+      };
+      Interrupt all;
+      {
+        Highs h;
+        REQUIRE(solve(h, all) == HighsStatus::kOk);
+        REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      }
+      const HighsInt step = std::max(HighsInt{1}, all.calls / 60);
+      for (HighsInt at = 1; at <= all.calls; at += step) {
+        Interrupt interrupt;
+        interrupt.at = at;
+        Highs h;
+        const HighsStatus status = solve(h, interrupt);
+        CAPTURE(at, all.calls);
+        REQUIRE(status != HighsStatus::kError);
+        REQUIRE(h.getModelStatus() == HighsModelStatus::kInterrupt);
+      }
+    }
   }
 }

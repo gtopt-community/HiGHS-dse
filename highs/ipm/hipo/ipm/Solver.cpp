@@ -576,8 +576,9 @@ void Solver::crossoverWithIpx() {
       setStatusFromIpxCrossover();
       return;
     }
-    // A time limit is not passed by running IPX again
-    if (info_.ipx_info.status_crossover == IPX_STATUS_time_limit ||
+    // A time limit or an interrupt is not passed by running IPX again
+    if (info_.ipx_info.status_ipm == IPX_STATUS_user_interrupt ||
+        info_.ipx_info.status_crossover == IPX_STATUS_time_limit ||
         info_.ipx_info.status_ipm == IPX_STATUS_time_limit) {
       setStatusFromIpxCrossover();
       return;
