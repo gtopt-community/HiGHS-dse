@@ -14,6 +14,7 @@
 #include "lp_data/HighsLp.h"
 #include "util/HighsRandom.h"
 
+class HighsDomain;
 class HighsMipSolver;
 class HighsMipWorker;
 class HighsLpRelaxation;
@@ -56,6 +57,28 @@ class HighsPrimalHeuristics {
   // relaxation is integral. Unlike RENS, never fixes the columns that the
   // relaxation has at an integral value, and has no sub-MIP
   void rootDiving(HighsMipWorker& worker);
+
+  // Improve the incumbent at the root node, before the cuts: 1-opt, then
+  // sub-MIPs in which the integer columns with the same value in the first LP
+  // relaxation and in the incumbent are fixed. All limits are deterministic
+  void rootImprovement(HighsMipWorker& worker,
+                       const std::vector<double>& relaxationsol);
+
+  // Solve the worker's LP relaxation with the integer columns fixed as in
+  // localdom, fix the remaining integer columns in one propagation sweep and
+  // solve the LP that is left with presolve and the interior point method. A
+  // column that this LP rounds by more than a threshold takes its incumbent
+  // value; each threshold is one trial. Returns whether the incumbent improved
+  bool roundAndComplete(HighsMipWorker& worker, HighsDomain& localdom,
+                        const int64_t max_lp_iterations);
+
+  // Solve the LP that is left when domain fixes all the integer columns, and
+  // return whether it is feasible
+  bool solveFixedLp(HighsMipWorker& worker, const HighsDomain& domain);
+
+  // Move single integer columns of the incumbent as far as its rows allow, in
+  // the direction that improves the objective
+  bool oneOpt(HighsMipWorker& worker);
 
   void feasibilityPump(HighsMipWorker& worker);
 

@@ -620,6 +620,7 @@ struct HighsOptionsStruct {
   bool mip_heuristic_run_zi_round;
   bool mip_heuristic_run_shifting;
   HighsInt mip_heuristic_root_diving;
+  HighsInt mip_heuristic_root_improvement;
   bool mip_find_analytic_centre;
   double mip_min_logging_interval;
   std::string mip_lp_solver;
@@ -833,6 +834,7 @@ struct HighsOptionsStruct {
         mip_heuristic_run_zi_round(false),
         mip_heuristic_run_shifting(false),
         mip_heuristic_root_diving(0),
+        mip_heuristic_root_improvement(0),
         mip_find_analytic_centre(false),
         mip_min_logging_interval(0.0),
         mip_lp_solver(""),
@@ -1664,6 +1666,14 @@ class HighsOptions : public HighsOptionsStruct {
         "integer columns are in equations, else off",
         advanced, &mip_heuristic_root_diving, kMipRootDivingMin,
         kMipRootDivingOff, kMipRootDivingMax);
+    records.push_back(record_int);
+
+    record_int = new OptionRecordInt(
+        "mip_heuristic_root_improvement",
+        "Maximal number of sub-MIPs that improve a feasible solution, such as "
+        "one given by the user, at the root node before the cuts: 0 => none, "
+        "and no 1-opt",
+        advanced, &mip_heuristic_root_improvement, 0, 0, kHighsIInf);
     records.push_back(record_int);
 
     record_bool = new OptionRecordBool("mip_heuristic_run_shifting",

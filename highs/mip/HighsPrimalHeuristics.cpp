@@ -1674,6 +1674,264 @@ void HighsPrimalHeuristics::rootDiving(HighsMipWorker& worker) {
                  static_cast<long long>(ipm_iterations));
 }
 
+bool HighsPrimalHeuristics::oneOpt(HighsMipWorker& worker) {
+  // 1-opt (Achterberg, Constraint integer programming, 2007, Section 9.3)
+  const HighsMipSolverData& mipdata = *mipsolver.mipdata_;
+  if (mipdata.incumbent.empty()) return false;
+  std::vector<double> solution = mipdata.incumbent;
+  const HighsLp& lp = *mipsolver.model_;
+  std::vector<double> activity(lp.num_row_);
+  for (HighsInt row = 0; row < lp.num_row_; ++row) {
+    HighsCDouble sum = 0.0;
+    for (HighsInt k = mipdata.ARstart_[row]; k < mipdata.ARstart_[row + 1]; ++k)
+      sum += mipdata.ARvalue_[k] * solution[mipdata.ARindex_[k]];
+    activity[row] = double(sum);
+  }
+
+  // The largest integral step that improves the objective: 0 if none
+  auto improvingStep = [&](const HighsInt col) {
+    const double direction = lp.col_cost_[col] > 0 ? -1.0 : 1.0;
+    double step = direction > 0 ? lp.col_upper_[col] - solution[col]
+                                : solution[col] - lp.col_lower_[col];
+    for (HighsInt k = lp.a_matrix_.start_[col];
+         k < lp.a_matrix_.start_[col + 1] && step > 0.5; ++k) {
+      const HighsInt row = lp.a_matrix_.index_[k];
+      const double change = direction * lp.a_matrix_.value_[k];
+      const double room = change > 0 ? lp.row_upper_[row] - activity[row]
+                                     : activity[row] - lp.row_lower_[row];
+      step = std::min(step, std::max(room, 0.0) / std::fabs(change));
+    }
+    // An unbounded step belongs to an unbounded relaxation
+    if (step >= kHighsInf) return 0.0;
+    return direction * std::floor(step + mipdata.epsilon);
+  };
+
+  std::vector<std::pair<double, HighsInt>> candidates;
+  for (const HighsInt col : mipdata.integer_cols) {
+    if (lp.col_cost_[col] == 0.0) continue;
+    const double step = improvingStep(col);
+    if (step != 0.0) candidates.emplace_back(lp.col_cost_[col] * step, col);
+  }
+  if (candidates.empty()) return false;
+  pdqsort(candidates.begin(), candidates.end());
+
+  HighsInt num_moved = 0;
+  for (const auto& candidate : candidates) {
+    const HighsInt col = candidate.second;
+    const double step = improvingStep(col);
+    if (step == 0.0) continue;
+    ++num_moved;
+    solution[col] = std::round(solution[col] + step);
+    for (HighsInt k = lp.a_matrix_.start_[col];
+         k < lp.a_matrix_.start_[col + 1]; ++k)
+      activity[lp.a_matrix_.index_[k]] += step * lp.a_matrix_.value_[k];
+  }
+  const double old_upper_bound = mipdata.upper_bound;
+  trySolution(solution, kSolutionSourceHeuristic, worker);
+  if (!mipsolver.submip)
+    highsLogUser(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+                 "1-opt: %d columns moved, objective improved by %g\n",
+                 int(num_moved), old_upper_bound - mipdata.upper_bound);
+  return mipdata.upper_bound < old_upper_bound;
+}
+
+bool HighsPrimalHeuristics::solveFixedLp(HighsMipWorker& worker,
+                                         const HighsDomain& domain) {
+  const HighsOptions& mip_options = *mipsolver.options_mip_;
+  HighsLp lp = *mipsolver.model_;
+  lp.integrality_.clear();
+  lp.offset_ = 0;
+  lp.col_lower_ = domain.col_lower_;
+  lp.col_upper_ = domain.col_upper_;
+  Highs highs;
+  highs.setOptionValue("output_flag", false);
+  highs.setOptionValue("threads", mip_options.threads);
+  highs.setOptionValue("solver", mip_options.mip_ipm_solver);
+  // Only a feasible point is needed: no basis, so no crossover
+  highs.setOptionValue("run_crossover", kHighsOffString);
+  highs.setOptionValue("small_matrix_value", mip_options.small_matrix_value);
+  highs.passModel(std::move(lp));
+  highs.optimizeLp();
+  const HighsInfo& info = highs.getInfo();
+  highsLogDev(mip_options.log_options, HighsLogType::kInfo,
+              "Fixed LP: status %s, objective %.4f, max primal infeasibility "
+              "%.2g, %d IPM iterations, %.1fs\n",
+              highs.modelStatusToString(highs.getModelStatus()).c_str(),
+              info.objective_function_value + mipsolver.model_->offset_,
+              info.max_primal_infeasibility, int(info.ipm_iteration_count),
+              highs.getRunTime());
+  if (info.primal_solution_status != kSolutionStatusFeasible) return false;
+  addIncumbent(highs.getSolution().col_value, info.objective_function_value,
+               kSolutionSourceHeuristic, worker);
+  return true;
+}
+
+bool HighsPrimalHeuristics::roundAndComplete(HighsMipWorker& worker,
+                                             HighsDomain& localdom,
+                                             const int64_t max_lp_iterations) {
+  HighsMipSolverData& mipdata = *mipsolver.mipdata_;
+  const double old_upper_bound = mipdata.upper_bound;
+  HighsLpRelaxation heurlp(worker.getLpRelaxation());
+  heurlp.setStopIfStalled();
+  heurlp.setMipWorker(worker);
+  heurlp.setProfiling(mipsolver.profiling_);
+  heurlp.setObjectiveLimit(worker.upper_limit);
+  heurlp.setAdjustSymmetricBranchingCol(false);
+  heurlp.setIterationLimit(
+      HighsInt(std::min(max_lp_iterations, int64_t{kHighsIInf})));
+  const int64_t start_iterations = heurlp.getNumLpIterations();
+  heurlp.flushDomain(localdom);
+  const HighsLpRelaxation::Status status = heurlp.resolveLp(&localdom);
+  const int64_t lp_iterations = heurlp.getNumLpIterations() - start_iterations;
+  worker.getHeurLpIterations() += lp_iterations;
+  highsLogDev(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+              "Neighbourhood LP: status %d, objective %.4f, %d fractional, "
+              "%lld iterations\n",
+              int(status), heurlp.getObjective() + mipsolver.model_->offset_,
+              int(heurlp.getFractionalIntegers().size()),
+              (long long)lp_iterations);
+  if (localdom.infeasible() || !heurlp.scaledOptimal(status)) return false;
+  const std::vector<double> lpsol = heurlp.getSolution().col_value;
+  // The first trial may replace the incumbent
+  const std::vector<double> incumbent = mipdata.incumbent;
+
+  std::vector<std::pair<double, HighsInt>> order;
+  for (const HighsInt col : mipdata.integer_cols)
+    if (!localdom.isFixed(col))
+      order.emplace_back(std::fabs(lpsol[col] - std::round(lpsol[col])), col);
+  pdqsort(order.begin(), order.end());
+
+  // Rows that tie a refuted column to the columns that may have caused it
+  constexpr HighsInt kMaxRepairRowLength = 100;
+  constexpr HighsInt kMaxRepair = 20;
+  const HighsSparseMatrix& matrix = mipsolver.model_->a_matrix_;
+  // The incumbent value wherever the LP solution is fractional comes first,
+  // since it is the most likely to be feasible. Then the largest threshold with
+  // a feasible LP: an infeasible one is found much sooner than an optimum
+  for (const double threshold : {0.0, 0.2, 0.1, 0.05, 0.02}) {
+    if (mipdata.checkLimits()) break;
+    // Columns that take their incumbent value before all the others. No column
+    // of this set can be refuted, since the incumbent is feasible, so each
+    // repair adds a column
+    std::vector<uint8_t> keep_incumbent(mipsolver.numCol(), 0);
+    bool complete = false;
+    bool feasible = false;
+    HighsInt repair = 0;
+    HighsInt num_refuted = 0;
+    for (; repair <= kMaxRepair && !complete; ++repair) {
+      HighsDomain domain = localdom;
+      auto fixColumn = [&](const HighsInt col, double value) {
+        if (domain.isFixed(col)) return true;
+        value = std::min(std::max(std::round(value), domain.col_lower_[col]),
+                         domain.col_upper_[col]);
+        domain.fixCol(col, value, HighsDomain::Reason::branching());
+        domain.propagate();
+        if (!domain.infeasible()) return true;
+        domain.backtrack();
+        domain.propagate();
+        return false;
+      };
+      for (const auto& entry : order)
+        if (keep_incumbent[entry.second])
+          fixColumn(entry.second, incumbent[entry.second]);
+      std::vector<HighsInt> refuted;
+      for (const auto& entry : order) {
+        if (domain.infeasible()) break;
+        const HighsInt col = entry.second;
+        const double value = entry.first <= threshold + mipdata.feastol
+                                 ? lpsol[col]
+                                 : incumbent[col];
+        // A refuted value leaves the other one of a binary column
+        if (!fixColumn(col, value) && !domain.infeasible() &&
+            !fixColumn(col, incumbent[col]) && !domain.infeasible() &&
+            !fixColumn(col, domain.col_lower_[col] + domain.col_upper_[col] -
+                                incumbent[col]))
+          refuted.push_back(col);
+        if (domain.infeasible()) refuted.push_back(col);
+      }
+      num_refuted += refuted.size();
+      if (refuted.empty()) {
+        complete = !domain.infeasible();
+        // Nothing to gain from the integer values of the incumbent
+        const bool changed =
+            complete &&
+            std::any_of(order.begin(), order.end(),
+                        [&](const std::pair<double, HighsInt>& e) {
+                          return std::fabs(domain.col_lower_[e.second] -
+                                           mipdata.incumbent[e.second]) >
+                                 mipdata.feastol;
+                        });
+        if (changed) feasible = solveFixedLp(worker, domain);
+        break;
+      }
+      for (const HighsInt col : refuted) {
+        keep_incumbent[col] = 1;
+        for (HighsInt el = matrix.start_[col]; el < matrix.start_[col + 1];
+             ++el) {
+          const HighsInt row = matrix.index_[el];
+          const HighsInt start = mipdata.ARstart_[row];
+          const HighsInt end = mipdata.ARstart_[row + 1];
+          if (end - start > kMaxRepairRowLength) continue;
+          for (HighsInt k = start; k < end; ++k)
+            keep_incumbent[mipdata.ARindex_[k]] = 1;
+        }
+      }
+    }
+    highsLogDev(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+                "Rounding threshold %.2f: %d columns, %d repairs, %d refuted, "
+                "%s\n",
+                threshold, int(order.size()), int(repair), int(num_refuted),
+                feasible   ? "feasible"
+                : complete ? "infeasible or unchanged"
+                           : "not complete");
+    if (feasible && threshold > 0) break;
+  }
+  return mipdata.upper_bound < old_upper_bound;
+}
+
+void HighsPrimalHeuristics::rootImprovement(
+    HighsMipWorker& worker, const std::vector<double>& relaxationsol) {
+  // RINS (Danna, Rothberg, Le Pape, Exploring relaxation induced neighborhoods
+  // to improve MIP solutions, 2005) without its dive: the first LP relaxation
+  // has no cuts and the sub-MIP is presolved, so the fixed columns are enough
+  HighsMipSolverData& mipdata = *mipsolver.mipdata_;
+  constexpr double kMinFixingRate = 0.3;
+  const int64_t max_lp_iterations =
+      std::max(int64_t{20000}, int64_t{mipsolver.numRow()});
+  oneOpt(worker);
+  for (HighsInt pass = 0;
+       pass < mipsolver.options_mip_->mip_heuristic_root_improvement; ++pass) {
+    if (worker.getGlobalDomain().infeasible() || mipdata.checkLimits()) return;
+    HighsDomain localdom = worker.getGlobalDomain();
+    HeuristicNeighbourhood neighbourhood(mipsolver, localdom);
+    for (const HighsInt col : mipdata.integer_cols) {
+      if (localdom.isFixed(col)) continue;
+      const double value = std::round(mipdata.incumbent[col]);
+      if (std::fabs(relaxationsol[col] - value) > mipdata.feastol) continue;
+      if (value < localdom.col_lower_[col] || value > localdom.col_upper_[col])
+        continue;
+      localdom.fixCol(col, value, HighsDomain::Reason::branching());
+      if (localdom.infeasible()) return;
+    }
+    localdom.propagate();
+    if (localdom.infeasible()) return;
+    const double fixing_rate = neighbourhood.getFixingRate();
+    const double old_upper_bound = mipdata.upper_bound;
+    const double start_time = mipsolver.timer_.read();
+    if (fixing_rate >= kMinFixingRate)
+      roundAndComplete(worker, localdom, max_lp_iterations);
+    // The time is only printed
+    highsLogUser(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+                 "Root improvement %d: %.1f%% of the integer columns fixed, "
+                 "objective improved by %g, %lld LP iterations, %.1fs\n",
+                 int(pass + 1), 100 * fixing_rate,
+                 old_upper_bound - mipdata.upper_bound,
+                 (long long)worker.getHeurLpIterations(),
+                 mipsolver.timer_.read() - start_time);
+    if (mipdata.upper_bound >= old_upper_bound) return;
+  }
+}
+
 void HighsPrimalHeuristics::feasibilityPump(HighsMipWorker& worker) {
   // LP relaxation instantiation
   HighsLpRelaxation lprelax(worker.getLpRelaxation());

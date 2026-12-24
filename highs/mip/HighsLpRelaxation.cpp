@@ -1341,7 +1341,13 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
     mipsolver.profiling_->setSubMip(profiling_submip);
     mipsolver.profiling_->solveCall("LP2", mipsolver.submip);
     const double simplex_start_time = mipsolver.timer_.read();
+    // Developer log of the first root LP from a basis, as for IPM above
+    const bool simplex_logging = valid_basis && !this->solved_first_lp &&
+                                 !mipsolver.submip &&
+                                 mipsolver.options_mip_->log_dev_level > 0;
+    if (simplex_logging) lpsolver.setOptionValue("output_flag", true);
     callstatus = lpsolver.optimizeLp();
+    if (simplex_logging) lpsolver.setOptionValue("output_flag", false);
     // The first root LP from a basis (a user basis, mip_root_user_basis):
     // say how it went, since a failure falls back to a solve from scratch
     if (valid_basis && !this->solved_first_lp && !mipsolver.submip &&

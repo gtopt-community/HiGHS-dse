@@ -2438,6 +2438,13 @@ restart:
     if (checkLimits()) return leaveRootNode();
   }
 
+  if (!mipsolver.submip && numRestarts == 0 && !incumbent.empty() &&
+      mipsolver.options_mip_->mip_heuristic_root_improvement > 0) {
+    heuristics.rootImprovement(worker, firstlpsol);
+    heuristics.flushStatistics(mipsolver, worker);
+    if (checkLimits()) return leaveRootNode();
+  }
+
   profiling->start(kMipClockEvaluateRootLp);
   status = evaluateRootLp(worker);
   profiling->stop(kMipClockEvaluateRootLp);
