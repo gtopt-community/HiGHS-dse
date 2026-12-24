@@ -2288,6 +2288,8 @@ void HighsMipSolverData::evaluateRootNode(HighsMipWorker& worker) {
   const bool compute_analytic_centre =
       mipsolver.options_mip_->mip_find_analytic_centre;
   HighsInt maxSepaRounds = mipsolver.submip ? 5 : kHighsIInf;
+  // Leave the limited LP iterations to the tree
+  if (mipsolver.max_lp_iterations_ > 0) maxSepaRounds = 0;
   if (numRestarts == 0)
     maxSepaRounds =
         std::min(HighsInt(2 * std::sqrt(maxTreeSizeLog2)), maxSepaRounds);
@@ -2994,6 +2996,16 @@ bool HighsMipSolverData::checkLimits(int64_t nodeOffset) const {
     if (mipsolver.modelstatus_ == HighsModelStatus::kNotset) {
       highsLogDev(options.log_options, HighsLogType::kInfo,
                   "Reached node limit\n");
+      mipsolver.modelstatus_ = HighsModelStatus::kSolutionLimit;
+    }
+    return true;
+  }
+
+  if (mipsolver.max_lp_iterations_ > 0 &&
+      total_lp_iterations >= mipsolver.max_lp_iterations_) {
+    if (mipsolver.modelstatus_ == HighsModelStatus::kNotset) {
+      highsLogDev(options.log_options, HighsLogType::kInfo,
+                  "Reached the LP iteration limit of the sub-MIP\n");
       mipsolver.modelstatus_ = HighsModelStatus::kSolutionLimit;
     }
     return true;

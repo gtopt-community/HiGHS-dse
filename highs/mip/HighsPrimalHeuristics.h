@@ -43,7 +43,9 @@ class HighsPrimalHeuristics {
   bool solveSubMip(HighsMipWorker& worker, const HighsLp& lp,
                    const HighsBasis& basis, double fixingRate,
                    std::vector<double> colLower, std::vector<double> colUpper,
-                   HighsInt maxleaves, HighsInt maxnodes, HighsInt stallnodes);
+                   HighsInt maxleaves, HighsInt maxnodes, HighsInt stallnodes,
+                   int64_t max_lp_iterations = 0,
+                   const std::vector<double>* start = nullptr);
 
   double determineTargetFixingRate(HighsMipWorker& worker);
 
@@ -65,10 +67,10 @@ class HighsPrimalHeuristics {
                        const std::vector<double>& relaxationsol);
 
   // Solve the worker's LP relaxation with the integer columns fixed as in
-  // localdom, fix the remaining integer columns in one propagation sweep and
-  // solve the LP that is left with presolve and the interior point method. A
-  // column that this LP rounds by more than a threshold takes its incumbent
-  // value; each threshold is one trial. Returns whether the incumbent improved
+  // localdom, fix the remaining integer columns in one propagation sweep, to
+  // the incumbent value where that LP is fractional, and solve the LP that is
+  // left with presolve and the interior point method. Returns whether the
+  // incumbent improved
   bool roundAndComplete(HighsMipWorker& worker, HighsDomain& localdom,
                         const int64_t max_lp_iterations);
 

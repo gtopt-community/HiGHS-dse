@@ -1670,9 +1670,11 @@ class HighsOptions : public HighsOptionsStruct {
 
     record_int = new OptionRecordInt(
         "mip_heuristic_root_improvement",
-        "Maximal number of sub-MIPs that improve a feasible solution, such as "
+        "Maximal number of passes that improve a feasible solution, such as "
         "one given by the user, at the root node before the cuts: 0 => none, "
-        "and no 1-opt",
+        "1 => 1-opt and one rounding of the neighbourhood of the first LP "
+        "relaxation, k > 1 => also up to k - 1 sub-MIPs with an LP iteration "
+        "limit",
         advanced, &mip_heuristic_root_improvement, 0, 0, kHighsIInf);
     records.push_back(record_int);
 

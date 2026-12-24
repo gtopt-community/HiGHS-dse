@@ -89,6 +89,9 @@ class HighsMipSolver {
   // sub-MIP stops, and stops its inner LPs, when the main MIP is
   // interrupted
   const HighsMipSolverData* parent_mipdata_ = nullptr;
+  // Limit on the LP iterations of a sub-MIP, checked between LPs: 0 => none.
+  // A sub-MIP with this limit solves no LPs for its own heuristics
+  int64_t max_lp_iterations_ = 0;
 
   std::unique_ptr<HighsMipSolverData> mipdata_;
 
