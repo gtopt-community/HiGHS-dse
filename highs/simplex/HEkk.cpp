@@ -2221,6 +2221,23 @@ void HEkk::computeDualObjectiveValue(const HighsInt phase) {
 }
 
 bool HEkk::rebuildRefactor(HighsInt rebuild_reason) {
+  // The factor of the LU backend may be of an earlier basis, whatever the
+  // reason for the rebuild has become since
+  if (simplex_nla_.luNeedsFactorization()) {
+    if (options_->log_dev_level &&
+        (rebuild_reason == kRebuildReasonPossiblyPhase1Feasible ||
+         rebuild_reason == kRebuildReasonPrimalInfeasibleInPrimalSimplex ||
+         rebuild_reason == kRebuildReasonPossiblyOptimal ||
+         rebuild_reason == kRebuildReasonPossiblyPrimalUnbounded ||
+         rebuild_reason == kRebuildReasonPossiblyDualUnbounded ||
+         rebuild_reason == kRebuildReasonNo))
+      highsLogDev(options_->log_options, HighsLogType::kInfo,
+                  "LU backend needs a factorization (\"%s\"), but the rebuild "
+                  "reason is \"%s\" and the solution error is %g\n",
+                  rebuildReason(simplex_nla_.luFactorizationReason()).c_str(),
+                  rebuildReason(rebuild_reason).c_str(), factorSolveError());
+    return true;
+  }
   // If no updates have been performed, then don't refactor!
   if (info_.update_count == 0) return false;
   // Otherwise, refactor by default

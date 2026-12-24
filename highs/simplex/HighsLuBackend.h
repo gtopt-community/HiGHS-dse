@@ -63,6 +63,8 @@ struct HighsLuConfig {
   HighsInt density_mode = 0;
   // gtlu_basis debug cross-check of the solves (gtlu_verify_solves)
   HighsInt verify = 0;
+  // For tests (HIGHS_GTLU_REFUSE_UPDATE): the update to refuse, from 1
+  HighsInt refuse_update = 0;
 };
 
 struct HighsLuDiagnostics {

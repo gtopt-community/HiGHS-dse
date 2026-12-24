@@ -1616,6 +1616,87 @@ TEST_CASE("LuBackend-ipx-gtlu-update-sparse-pattern", "[highs_lu_backend]") {
 }
 #endif
 
+#if defined(HIGHS_WITH_GTLU) && !defined(_WIN32)
+TEST_CASE("LuBackend-refused-update", "[highs_lu_backend]") {
+  // The backend refuses the k-th update, so that its factor is of the previous
+  // basis. The rebuild must factorize, even if its reason has become one that
+  // doesn't need to: adlittle ends phase 1 of the primal simplex with update
+  // 36. Count the rebuilds for which the reason was replaced, and
+  // those for which the check of the solution error would not have noticed
+  const char* name = "HIGHS_GTLU_REFUSE_UPDATE";
+  const std::string replaced =
+      "LU backend needs a factorization (\"Possibly singular basis\"), but";
+  const std::string error_is = "and the solution error is ";
+  HighsInt num_solve = 0, num_replaced = 0, num_not_noticed = 0;
+  for (const std::string model : {"afiro", "adlittle", "scrs8", "stair"}) {
+    const std::string model_file =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    HighsLp lp;
+    {
+      Highs h;
+      h.setOptionValue("output_flag", kDevRun);
+      REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+      lp = h.getLp();
+    }
+    for (const HighsInt strategy :
+         {kSimplexStrategyDualPlain, kSimplexStrategyDualMulti,
+          kSimplexStrategyPrimal}) {
+      Highs ref;
+      ref.setOptionValue("output_flag", kDevRun);
+      ref.setOptionValue("presolve", kHighsOffString);
+      ref.setOptionValue("simplex_strategy", strategy);
+      REQUIRE(ref.passModel(lp) == HighsStatus::kOk);
+      REQUIRE(ref.run() == HighsStatus::kOk);
+      REQUIRE(ref.getModelStatus() == HighsModelStatus::kOptimal);
+      const double objective = ref.getInfo().objective_function_value;
+      for (const std::string backend : {"gtlu", "gtlu_basis"}) {
+        for (HighsInt k = 1; k <= 40; k++) {
+          CAPTURE(model, strategy, backend, k);
+          std::string log;
+          Highs h;
+          h.setOptionValue("log_to_console", kDevRun);
+          h.setCallback([&log](int, const std::string& message,
+                               const HighsCallbackOutput*, HighsCallbackInput*,
+                               void*) { log += message; },
+                        nullptr);
+          h.startCallback(kCallbackLogging);
+          h.setOptionValue("log_dev_level", 1);
+          h.setOptionValue("presolve", kHighsOffString);
+          h.setOptionValue("simplex_strategy", strategy);
+          h.setOptionValue("simplex_lu_backend", backend);
+          REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+          setenv(name, std::to_string(k).c_str(), 1);
+          const HighsStatus status = h.run();
+          unsetenv(name);
+          REQUIRE(status == HighsStatus::kOk);
+          REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+          REQUIRE(std::fabs(h.getInfo().objective_function_value - objective) <=
+                  1e-6 * (1 + std::fabs(objective)));
+          num_solve++;
+          for (size_t at = log.find(replaced); at != std::string::npos;
+               at = log.find(replaced, at + 1)) {
+            num_replaced++;
+            const size_t error_at = log.find(error_is, at);
+            REQUIRE(error_at != std::string::npos);
+            const double error =
+                std::strtod(log.c_str() + error_at + error_is.size(), nullptr);
+            if (error <=
+                h.getOptions().rebuild_refactor_solution_error_tolerance)
+              num_not_noticed++;
+          }
+        }
+      }
+    }
+  }
+  if (kDevRun)
+    printf("%d solves, reason replaced in %d rebuilds, %d not noticed\n",
+           int(num_solve), int(num_replaced), int(num_not_noticed));
+  REQUIRE(num_solve > 0);
+  REQUIRE(num_replaced > 0);
+  Highs::resetThreadScheduler(true);
+}
+#endif
+
 #ifndef _WIN32
 TEST_CASE("LuBackend-mip-unavailable-error", "[highs_lu_backend]") {
   // The environment isn't checked when options are set. A MIP must not start

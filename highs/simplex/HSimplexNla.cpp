@@ -88,6 +88,9 @@ void HSimplexNla::setupLuBackend() {
   if (!lu_backend_ || lu_backend_->type() != config.backend) {
     if (lu_backend_) backend_changed_ = true;
     lu_backend_ = createHighsLuBackend(config, &options_->log_options);
+    lu_factorization_reason_ = kRebuildReasonNo;
+    lu_refuse_update_ = config.refuse_update;
+    lu_num_update_ = 0;
     highsLogUser(options_->log_options, HighsLogType::kInfo,
                  "LU backend: %s\n", describeHighsLuBackend(config).c_str());
     if (basic_index_ && lp_ && factor_.num_row == lp_->num_row_) {
@@ -164,6 +167,7 @@ void HSimplexNla::clear() {
   build_synthetic_tick_ = 0;
   lu_backend_.reset();
   backend_changed_ = false;
+  lu_factorization_reason_ = kRebuildReasonNo;
 }
 
 HighsInt HSimplexNla::invert() {
@@ -179,6 +183,7 @@ HighsInt HSimplexNla::invert() {
   HighsInt rank_deficiency;
   if (lu_backend_) {
     rank_deficiency = lu_backend_->build(factor_timer_clock_pointer);
+    lu_factorization_reason_ = kRebuildReasonNo;
     build_synthetic_tick_ = lu_backend_->buildSyntheticTick();
   } else {
     rank_deficiency = factor_.build(factor_timer_clock_pointer);
@@ -230,16 +235,26 @@ void HSimplexNla::update(HVector* aq, HVector* ep, HighsInt* iRow,
   reportPackValue("  pack: aq Bf ", aq);
   reportPackValue("  pack: ep Bf ", ep);
   if (lu_backend_) {
-    if (scale_ != NULL) {
+    // As with HFactor, hint may already have a reason to rebuild, that is lost
+    // only if the backend has another. A reason of the backend is also
+    // remembered, since hint may be changed before the rebuild
+    HighsInt reason = kRebuildReasonNo;
+    if (luNeedsFactorization() || ++lu_num_update_ == lu_refuse_update_) {
+      reason = kRebuildReasonPossiblySingularBasis;
+    } else if (scale_ != NULL) {
       // transformForUpdate made aq->array[*iRow] the pivot in the scaled
       // space of the factor; the entering column there is the scale
       // factor of the entering variable times the one the last entering
       // FTRAN solved.  (Rebuilding here instead refactored on every
       // iteration of an LP solved in its unscaled space.)
-      lu_backend_->updateScaled(aq, ep, iRow, hint, update_entering_scale_);
-      return;
+      lu_backend_->updateScaled(aq, ep, iRow, &reason, update_entering_scale_);
+    } else {
+      lu_backend_->update(aq, ep, iRow, &reason);
     }
-    lu_backend_->update(aq, ep, iRow, hint);
+    if (reason != kRebuildReasonNo) {
+      lu_factorization_reason_ = reason;
+      *hint = reason;
+    }
     return;
   }
   factor_.refactor_info_.clear();

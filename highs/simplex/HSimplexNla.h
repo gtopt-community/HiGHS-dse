@@ -68,6 +68,13 @@ class HSimplexNla {
   // The next setPointers() or setup() uses the LU backend of the options again
   void allowLuBackend(const bool allow = true) { native_lu_only_ = !allow; }
   bool nativeLuOnly() const { return native_lu_only_; }
+  // The LU backend refused an update, or asked for a new factorization, and
+  // there hasn't been one since. The factor may be of an earlier basis
+  bool luNeedsFactorization() const {
+    return lu_backend_ && lu_factorization_reason_ != kRebuildReasonNo;
+  }
+  // kRebuildReasonPossiblySingularBasis if the update was refused
+  HighsInt luFactorizationReason() const { return lu_factorization_reason_; }
   const HighsLuDiagnostics& luDiagnostics() const {
     return lu_backend_->diagnostics();
   }
@@ -204,6 +211,10 @@ class HSimplexNla {
   std::unique_ptr<HighsLuBackend> lu_backend_;
   bool backend_changed_ = false;
   bool native_lu_only_ = false;
+  HighsInt lu_factorization_reason_ = kRebuildReasonNo;
+  // For tests: refuse this update of the LU backend, counted from 1
+  HighsInt lu_refuse_update_ = 0;
+  HighsInt lu_num_update_ = 0;
 
   bool report_;
   double build_synthetic_tick_;

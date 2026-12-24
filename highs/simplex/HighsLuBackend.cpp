@@ -204,6 +204,17 @@ bool resolveHighsLuConfig(const HighsOptions& options,
     }
     config.verify = static_cast<HighsInt>(parsed);
   }
+  config.refuse_update = 0;
+  if (envValue("HIGHS_GTLU_REFUSE_UPDATE", env_str)) {
+    char* end = nullptr;
+    const long parsed = std::strtol(env_str.c_str(), &end, 10);
+    if (end == env_str.c_str() || *end != '\0' || parsed < 0 ||
+        parsed > kHighsIInf) {
+      error_message = "Invalid HIGHS_GTLU_REFUSE_UPDATE=\"" + env_str + "\"";
+      return false;
+    }
+    config.refuse_update = static_cast<HighsInt>(parsed);
+  }
   if (config.max_updates < 1) {
     error_message = "gtlu_max_updates must be >= 1";
     return false;
