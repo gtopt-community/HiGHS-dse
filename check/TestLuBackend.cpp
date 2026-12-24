@@ -1615,3 +1615,45 @@ TEST_CASE("LuBackend-ipx-gtlu-update-sparse-pattern", "[highs_lu_backend]") {
   }
 }
 #endif
+
+#ifndef _WIN32
+TEST_CASE("LuBackend-mip-unavailable-error", "[highs_lu_backend]") {
+  // The environment isn't checked when options are set. A MIP must not start
+  // with an LU backend that cannot be used: its nodes would be declared
+  // infeasible
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/flugpl.mps";
+  std::vector<std::string> backends = {"unknown"};
+#ifndef HIGHS_WITH_GTLU
+  backends.push_back("gtlu");
+  backends.push_back("gtlu_basis");
+#endif
+  for (const char* name :
+       {"HIGHS_SIMPLEX_LU_BACKEND", "HIGHS_CROSSOVER_LU_BACKEND"}) {
+    const char* value = std::getenv(name);
+    const bool was_set = value != nullptr;
+    const std::string before = was_set ? value : "";
+    for (const std::string& backend : backends) {
+      CAPTURE(name, backend);
+      Highs h;
+      h.setOptionValue("output_flag", kDevRun);
+      REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+      setenv(name, backend.c_str(), 1);
+      const HighsStatus status = h.run();
+      if (was_set) {
+        setenv(name, before.c_str(), 1);
+      } else {
+        unsetenv(name);
+      }
+      REQUIRE(status == HighsStatus::kError);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kSolveError);
+      REQUIRE(h.getInfo().primal_solution_status == kSolutionStatusNone);
+      // The same object solves it when the backend can be used
+      REQUIRE(h.run() == HighsStatus::kOk);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(std::fabs(h.getInfo().objective_function_value - 1201500) < 1);
+      h.resetThreadScheduler(true);
+    }
+  }
+}
+#endif

@@ -33,6 +33,7 @@
 #include "presolve/ICrashX.h"
 #include "simplex/HSimplex.h"
 #include "simplex/HSimplexDebug.h"
+#include "simplex/HighsLuBackend.h"
 #include "util/HighsMatrixPic.h"
 #include "util/HighsSort.h"
 #include "util/HighsUndoStack.h"
@@ -4908,6 +4909,20 @@ HighsStatus Highs::callSolveMip(HighsLp& lp, const std::string& message) {
 
   // Check that the model is column-wise
   assert(lp.a_matrix_.isColwise());
+
+  // The LPs of all nodes fail if the LU backend cannot be used, such as when
+  // the environment asks for gtlu and HiGHS is built without it. The search
+  // could declare those nodes infeasible, so don't start it
+  for (const bool for_crossover : {false, true}) {
+    HighsLuConfig config;
+    std::string error_message;
+    if (resolveHighsLuConfig(options_, for_crossover, config, error_message))
+      continue;
+    highsLogUser(options_.log_options, HighsLogType::kError,
+                 "MIP not solved: %s\n", error_message.c_str());
+    model_status_ = HighsModelStatus::kSolveError;
+    return HighsStatus::kError;
+  }
 
   HighsMipSolverObject solver_object(lp, solution_,
                                      saved_objective_and_solution_, info_,
