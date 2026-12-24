@@ -1272,6 +1272,17 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
       use_solver = kSimplexString;
     }
   }
+  // A sub-MIP with a limit on its LP iterations solves no LP beyond it
+  const HighsInt simplex_iteration_limit =
+      lpsolver.getOptions().simplex_iteration_limit;
+  if (mipsolver.max_lp_iterations_ > 0) {
+    const int64_t remaining =
+        std::max(int64_t{0}, mipsolver.max_lp_iterations_ -
+                                 mipsolver.mipdata_->limited_lp_iterations);
+    lpsolver.setOptionValue(
+        "simplex_iteration_limit",
+        HighsInt(std::min(remaining, int64_t{simplex_iteration_limit})));
+  }
   HighsStatus callstatus;
   // Now allowing the use of IPM at the root node
   lpsolver.setOptionValue("solver", use_solver);
@@ -1367,6 +1378,8 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
                 "simplex iterations\n",
                 int(info.ipm_iteration_count),
                 int(info.simplex_iteration_count));
+  if (mipsolver.max_lp_iterations_ > 0)
+    lpsolver.setOptionValue("simplex_iteration_limit", simplex_iteration_limit);
   // Revert the value of lpsolver.options_.solver
   lpsolver.setOptionValue("solver", solver);
   if (use_choose) {
@@ -1410,6 +1423,8 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
     mipsolver.mipdata_->total_ipm_crossover_iterations +=
         std::max(HighsInt{0}, info.ipm_iteration_count) +
         std::max(HighsInt{0}, info.crossover_iteration_count);
+
+  mipsolver.mipdata_->addLimitedLpIterations(std::max(HighsInt{0}, itercount));
 
   if (callstatus == HighsStatus::kError) {
     lpsolver.clearSolver();

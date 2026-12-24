@@ -621,6 +621,7 @@ struct HighsOptionsStruct {
   bool mip_heuristic_run_shifting;
   HighsInt mip_heuristic_root_diving;
   HighsInt mip_heuristic_root_improvement;
+  HighsInt mip_submip_max_lp_iterations;
   bool mip_find_analytic_centre;
   double mip_min_logging_interval;
   std::string mip_lp_solver;
@@ -835,6 +836,7 @@ struct HighsOptionsStruct {
         mip_heuristic_run_shifting(false),
         mip_heuristic_root_diving(0),
         mip_heuristic_root_improvement(0),
+        mip_submip_max_lp_iterations(0),
         mip_find_analytic_centre(false),
         mip_min_logging_interval(0.0),
         mip_lp_solver(""),
@@ -1676,6 +1678,13 @@ class HighsOptions : public HighsOptionsStruct {
         "relaxation, k > 1 => also up to k - 1 sub-MIPs with an LP iteration "
         "limit",
         advanced, &mip_heuristic_root_improvement, 0, 0, kHighsIInf);
+    records.push_back(record_int);
+
+    record_int = new OptionRecordInt(
+        "mip_submip_max_lp_iterations",
+        "Limit on the simplex, IPM and crossover iterations of each sub-MIP, "
+        "including the sub-MIPs that it solves: 0 => no limit",
+        advanced, &mip_submip_max_lp_iterations, 0, 0, kHighsIInf);
     records.push_back(record_int);
 
     record_bool = new OptionRecordBool("mip_heuristic_run_shifting",

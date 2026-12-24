@@ -139,6 +139,9 @@ struct HighsMipSolverData {
   int64_t total_repair_lp_feasible;
   int64_t total_repair_lp_iterations;
   int64_t total_lp_iterations;
+  // LP iterations of a sub-MIP that count for its limit: up to date after each
+  // LP, unlike total_lp_iterations. A sub-MIP has one worker, so no race
+  int64_t limited_lp_iterations = 0;
   // The IPM iterations and crossover pivots of the main LP relaxation, that
   // total_lp_iterations also has
   int64_t total_ipm_crossover_iterations;
@@ -200,6 +203,9 @@ struct HighsMipSolverData {
   double computeNewUpperLimit(double upper_bound, double mip_abs_gap,
                               double mip_rel_gap) const;
   bool moreHeuristicsAllowed() const;
+  void addLimitedLpIterations(const int64_t num_iterations) {
+    if (mipsolver.submip) limited_lp_iterations += num_iterations;
+  }
   void removeFixedIndices();
   void init();
   void basisTransfer();

@@ -14,6 +14,7 @@
 #include "io/HighsIO.h"
 #include "lp_data/HConst.h"
 #include "lp_data/HighsLpUtils.h"
+#include "lp_data/HighsModelUtils.h"
 #include "mip/HighsCutGeneration.h"
 #include "mip/HighsDomainChange.h"
 #include "mip/HighsLpRelaxation.h"
@@ -147,7 +148,19 @@ bool HighsPrimalHeuristics::solveSubMip(
         mipsolver.mipdata_->feastol * std::max(curr_abs_gap, 1000.0);
   }
 
-  if (max_lp_iterations > 0) {
+  // A sub-MIP of rootImprovement has its own limit
+  const bool tree_only = max_lp_iterations > 0;
+  if (!tree_only)
+    max_lp_iterations = mipsolver.options_mip_->mip_submip_max_lp_iterations;
+  if (mipsolver.max_lp_iterations_ > 0) {
+    const int64_t remaining = mipsolver.max_lp_iterations_ -
+                              mipsolver.mipdata_->limited_lp_iterations;
+    if (remaining <= 0) return false;
+    max_lp_iterations = max_lp_iterations > 0
+                            ? std::min(max_lp_iterations, remaining)
+                            : remaining;
+  }
+  if (tree_only) {
     // The LP iterations are for the root and the tree, not for heuristics that
     // solve further LPs from scratch
     submipoptions.mip_find_analytic_centre = false;
@@ -172,7 +185,7 @@ bool HighsPrimalHeuristics::solveSubMip(
   else
     submipoptions.presolve = kHighsOnString;
   submipoptions.mip_detect_symmetry = false;
-  submipoptions.mip_heuristic_effort = max_lp_iterations > 0 ? 0.0 : 0.8;
+  submipoptions.mip_heuristic_effort = tree_only ? 0.0 : 0.8;
   // setup solver and run it
 
   HighsSolution solution;
@@ -195,6 +208,7 @@ bool HighsPrimalHeuristics::solveSubMip(
   submipsolver.initialiseTerminator(mipsolver);
   submipsolver.parent_mipdata_ = mipsolver.mipdata_.get();
   submipsolver.max_lp_iterations_ = max_lp_iterations;
+  submipsolver.tree_only_ = tree_only;
   if (basis.valid) submipsolver.rootbasis = &basis;
   HighsPseudocostInitialization pscostinit(worker.getPseudocost(), 1);
   submipsolver.pscostinit = &pscostinit;
@@ -254,6 +268,17 @@ bool HighsPrimalHeuristics::solveSubMip(
         "nullptr\n");
     assert(submipsolver.mipdata_);
   }
+  mipsolver.mipdata_->addLimitedLpIterations(
+      submipsolver.mipdata_->limited_lp_iterations);
+  if (!mipsolver.submip)
+    highsLogDev(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+                "Sub-MIP: %.1f%% fixed, %s, %lld LP iterations, %lld nodes, "
+                "%.1fs\n",
+                100 * fixingRate,
+                utilModelStatusToString(submipsolver.modelstatus_).c_str(),
+                (long long)submipsolver.mipdata_->limited_lp_iterations,
+                (long long)submipsolver.node_count_,
+                submipsolver.timer_.read());
   if (submipsolver.termination_status_ != HighsModelStatus::kNotset) {
     worker.setHeurTerminationStatus(submipsolver.termination_status_);
     return false;
@@ -1139,7 +1164,7 @@ bool HighsPrimalHeuristics::linesearchRounding(
 void HighsPrimalHeuristics::randomizedRounding(
     HighsMipWorker& worker, const std::vector<double>& relaxationsol) {
   if (relaxationsol.size() != static_cast<size_t>(mipsolver.numCol())) return;
-  if (mipsolver.max_lp_iterations_ > 0) return;
+  if (mipsolver.tree_only_) return;
 
   HighsDomain localdom = worker.getGlobalDomain();
   HighsRandom& randgen =
