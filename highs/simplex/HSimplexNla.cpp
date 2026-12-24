@@ -164,7 +164,6 @@ void HSimplexNla::clear() {
   build_synthetic_tick_ = 0;
   lu_backend_.reset();
   backend_changed_ = false;
-  native_lu_only_ = false;
 }
 
 HighsInt HSimplexNla::invert() {

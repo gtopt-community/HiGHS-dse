@@ -181,7 +181,8 @@ class HEkk {
     return computeBasisCondition(this->lp_, false, false);
   }
 
-  void allowLuBackend() { simplex_nla_.allowLuBackend(); }
+  void allowLuBackend(const bool allow) { simplex_nla_.allowLuBackend(allow); }
+  bool nativeLuOnly() const { return simplex_nla_.nativeLuOnly(); }
   HighsStatus initialiseSimplexLpBasisAndFactor(
       const bool only_from_known_basis = false);
   void handleRankDeficiency();

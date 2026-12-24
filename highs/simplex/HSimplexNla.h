@@ -66,7 +66,8 @@ class HSimplexNla {
   void useNativeLu(const HighsSparseMatrix* factor_a_matrix,
                    const double factor_pivot_threshold);
   // The next setPointers() or setup() uses the LU backend of the options again
-  void allowLuBackend() { native_lu_only_ = false; }
+  void allowLuBackend(const bool allow = true) { native_lu_only_ = !allow; }
+  bool nativeLuOnly() const { return native_lu_only_; }
   const HighsLuDiagnostics& luDiagnostics() const {
     return lu_backend_->diagnostics();
   }

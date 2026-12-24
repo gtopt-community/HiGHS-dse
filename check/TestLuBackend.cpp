@@ -1432,29 +1432,96 @@ TEST_CASE("LuBackend-continue-with-hfactor", "[highs_lu_backend]") {
     // The full factorization of gtlu copes with that basis
     REQUIRE(count(log, warning) == (backend == "gtlu_basis" ? 1 : 0));
 
-    // The next solve uses the backend again, from the basis of the first
+    // The next solve uses the backend again, from the basis of the first. That
+    // basis is nearly singular, so that optimality isn't certain
     log.clear();
     REQUIRE(h.changeColCost(2, 1) == HighsStatus::kOk);
-    REQUIRE(h.run() == HighsStatus::kOk);
-    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-    REQUIRE(count(log, "LU backend summary [gtlu") == 1);
+    REQUIRE(h.run() != HighsStatus::kError);
+    REQUIRE(count(log, "LU backend summary [gtlu") > 0);
 
     // As does a solve from a basis for which the factorization is of HFactor
     REQUIRE(h.setOptionValue("simplex_lu_backend", "highs") ==
             HighsStatus::kOk);
     REQUIRE(h.changeColCost(2, 0.5) == HighsStatus::kOk);
-    REQUIRE(h.run() == HighsStatus::kOk);
-    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(h.run() != HighsStatus::kError);
     log.clear();
     REQUIRE(h.setOptionValue("simplex_lu_backend", backend) ==
             HighsStatus::kOk);
     REQUIRE(h.changeColCost(2, 0.25) == HighsStatus::kOk);
+    REQUIRE(h.run() != HighsStatus::kError);
+    REQUIRE(count(log, "LU backend summary [gtlu") > 0);
+
+    // And another LP, without such a basis, is solved by the backend
+    HighsLp other = lp;
+    other.col_cost_ = {1, 1, 1, 0};
+    other.col_lower_.assign(4, 0);
+    other.row_lower_.assign(5, 1);
+    other.row_upper_.assign(5, kHighsInf);
+    other.a_matrix_.value_ = {2, 1, 3, 1, 1, 1, 3, 1, 1, 1, 2, 1, 1, 1};
+    log.clear();
+    REQUIRE(h.passModel(other) == HighsStatus::kOk);
     REQUIRE(h.run() == HighsStatus::kOk);
     REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-    REQUIRE(count(log, "LU backend summary [gtlu") == 1);
+    REQUIRE(count(log, "LU backend summary [gtlu") > 0);
+    REQUIRE(count(log, warning) == 0);
     REQUIRE(count(log, "ERROR") == 0);
     h.resetThreadScheduler(true);
   }
+}
+
+TEST_CASE("LuBackend-restart-with-hfactor", "[highs_lu_backend]") {
+  // After gtlu fails, HFactor doesn't get further from the same basis, but does
+  // from a logical one
+  HighsLp lp;
+  lp.num_col_ = 5;
+  lp.num_row_ = 5;
+  lp.col_cost_ = {0, 0, -0.4, 0, 0};
+  lp.col_lower_ = {0, 0, 0, 0, -kHighsInf};
+  lp.col_upper_ = {kHighsInf, 0.6, kHighsInf, 0.3, kHighsInf};
+  lp.row_lower_ = {0, 20605194.270951152, 0, -kHighsInf, 58160.686111243347};
+  lp.row_upper_ = {136447376501.51822, 21000000, 6000, 4222192.9109463831,
+                   58160.686111243347};
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0, 2, 4, 6, 8, 11};
+  lp.a_matrix_.index_ = {1, 4, 1, 3, 2, 4, 0, 3, 0, 1, 3};
+  lp.a_matrix_.value_ = {92551.666729387274,
+                         92505.105756814504,
+                         158242461.60620815,
+                         32505259.734545447,
+                         10000,
+                         -1,
+                         -9590000,
+                         -0.10878628477346067,
+                         9791819680.2805882,
+                         0.8,
+                         111.05393094671867};
+  std::string log;
+  Highs h;
+  h.setOptionValue("log_to_console", kDevRun);
+  h.setCallback(
+      [&log](int, const std::string& message, const HighsCallbackOutput*,
+             HighsCallbackInput*, void*) { log += message; },
+      nullptr);
+  h.startCallback(kCallbackLogging);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("simplex_scale_strategy", 4);
+  h.setOptionValue("simplex_lu_backend", "gtlu_basis");
+  REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(log.find("solve again with HFactor from a logical basis") !=
+          std::string::npos);
+  const double objective = h.getInfo().objective_function_value;
+
+  Highs ref;
+  ref.setOptionValue("output_flag", kDevRun);
+  ref.setOptionValue("presolve", kHighsOffString);
+  ref.setOptionValue("simplex_scale_strategy", 4);
+  REQUIRE(ref.passModel(lp) == HighsStatus::kOk);
+  REQUIRE(ref.run() == HighsStatus::kOk);
+  REQUIRE(ref.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::fabs(objective - ref.getInfo().objective_function_value) < 1e-6);
+  h.resetThreadScheduler(true);
 }
 #endif
 

@@ -46,6 +46,10 @@ class HighsLpSolverObject {
   HipoCrossoverShortcut hipo_crossover_shortcut_;
   // Solve with IPX from that point, not with HiPO
   bool continue_from_hipo_ = false;
+  // Simplex uses HFactor, whatever simplex_lu_backend says
+  bool native_lu_only_ = false;
+  // Simplex continued with HFactor after the LU backend failed, and failed too
+  bool lu_backend_failed_ = false;
   void setProfiling(HighsProfiling* profiling) {
     assert(profiling);
     profiling_ = profiling;

@@ -222,6 +222,18 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
     call_status = solveCatchCall(options.log_options, "Simplex",
                                  solver_object.model_status_,
                                  [&] { return solveLpSimplex(solver_object); });
+    if (call_status == HighsStatus::kError &&
+        solver_object.lu_backend_failed_) {
+      highsLogUser(options.log_options, HighsLogType::kWarning,
+                   "Simplex failed after the LU backend did: solve again with "
+                   "HFactor from a logical basis\n");
+      solver_object.basis_.clear();
+      solver_object.native_lu_only_ = true;
+      call_status = solveCatchCall(
+          options.log_options, "Simplex", solver_object.model_status_,
+          [&] { return solveLpSimplex(solver_object); });
+      solver_object.native_lu_only_ = false;
+    }
     return_status = interpretCallStatus(options.log_options, call_status,
                                         return_status, "solveLpSimplex");
     if (return_status == HighsStatus::kError) return return_status;

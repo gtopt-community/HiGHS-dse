@@ -64,6 +64,8 @@ inline HighsStatus returnFromSolveLpSimplex(HighsLpSolverObject& solver_object,
   // Cannot expect any more with an error return, and safer to clear
   // HEkk than try to retain any data
   if (return_status == HighsStatus::kError) {
+    solver_object.lu_backend_failed_ =
+        ekk_instance.nativeLuOnly() && !solver_object.native_lu_only_;
     ekk_instance.clear();
     return return_status;
   }
@@ -149,7 +151,8 @@ inline HighsStatus solveLpSimplex(HighsLpSolverObject& solver_object) {
   // Initialise the simplex stats
   ekk_instance.initialiseSimplexStats();
   // A previous solve may have continued with HFactor
-  ekk_instance.allowLuBackend();
+  solver_object.lu_backend_failed_ = false;
+  ekk_instance.allowLuBackend(!solver_object.native_lu_only_);
 
   // Assumes that the LP has a positive number of rows, since
   // unconstrained LPs should be solved in solveLp
