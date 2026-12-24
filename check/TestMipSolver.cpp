@@ -4148,14 +4148,15 @@ TEST_CASE("mip-root-diving-auto", "[highs_test_mip_solver]") {
     HighsInt value;
     REQUIRE(h.getOptionValue(option, value) == HighsStatus::kOk);
     REQUIRE(value == 0);
-    for (const HighsInt valid : {-1, 0, 1, 2})
+    for (const HighsInt valid : {-1, 0, 1, 2, 3})
       REQUIRE(h.setOptionValue(option, valid) == HighsStatus::kOk);
-    for (const HighsInt invalid : {-2, 3})
+    for (const HighsInt invalid : {-2, 4})
       REQUIRE(h.setOptionValue(option, invalid) == HighsStatus::kError);
     REQUIRE(h.getOptionValue(option, value) == HighsStatus::kOk);
-    REQUIRE(value == 2);
+    REQUIRE(value == 3);
   }
-  // Auto gives the same solve as the value that it resolves to
+  // Auto, off at present, and equations give the same solve as the value that
+  // they resolve to
   struct Result {
     std::string line;
     int64_t nodes;
@@ -4192,12 +4193,13 @@ TEST_CASE("mip-root-diving-auto", "[highs_test_mip_solver]") {
   const Result off = solve(grid, 0);
   const Result automatic = solve(grid, -1);
   REQUIRE(off.line == "");
-  REQUIRE(automatic.line.find("Root diving: auto -> off (") == 0);
+  REQUIRE(automatic.line == "Root diving: auto -> off");
   REQUIRE(automatic.nodes == off.nodes);
   REQUIRE(automatic.iterations == off.iterations);
   REQUIRE(automatic.objective == off.objective);
   REQUIRE(solve(grid, 1).line == "Root diving: early -> early");
   REQUIRE(solve(grid, 2).line == "Root diving: late -> late");
+  REQUIRE(solve(grid, 3).line.find("Root diving: equations -> off (") == 0);
 
   // The same with an equation "build + not build = 1" for most of the arcs.
   // The new columns are continuous, so the share is that of the arcs
@@ -4221,10 +4223,11 @@ TEST_CASE("mip-root-diving-auto", "[highs_test_mip_solver]") {
       num_added++;
     }
     const bool expect_early = num_equation == num_needed;
-    const Result with_equations = solve(h.getLp(), -1);
-    REQUIRE(with_equations.line.find(expect_early
-                                         ? "Root diving: auto -> early ("
-                                         : "Root diving: auto -> off (") == 0);
+    const Result with_equations = solve(h.getLp(), 3);
+    REQUIRE(with_equations.line.find(
+                expect_early ? "Root diving: equations -> early ("
+                             : "Root diving: equations -> off (") == 0);
+    REQUIRE(solve(h.getLp(), -1).line == "Root diving: auto -> off");
     const Result resolved = solve(h.getLp(), expect_early ? 1 : 0);
     REQUIRE(with_equations.nodes == resolved.nodes);
     REQUIRE(with_equations.iterations == resolved.iterations);

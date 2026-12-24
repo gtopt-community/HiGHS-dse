@@ -2255,13 +2255,17 @@ void HighsMipSolverData::resolveRootDiving() {
   const HighsInt requested = mipsolver.options_mip_->mip_heuristic_root_diving;
   if (requested == kMipRootDivingOff) return;
   auto name = [](const HighsInt value) {
-    return value == kMipRootDivingAuto    ? "auto"
-           : value == kMipRootDivingEarly ? "early"
-           : value == kMipRootDivingLate  ? "late"
-                                          : "off";
+    return value == kMipRootDivingAuto        ? "auto"
+           : value == kMipRootDivingEarly     ? "early"
+           : value == kMipRootDivingLate      ? "late"
+           : value == kMipRootDivingEquations ? "equations"
+                                              : "off";
   };
   std::string reason;
   if (requested == kMipRootDivingAuto) {
+    // Off until a rule is known to help on models that it was not made from
+    root_diving = kMipRootDivingOff;
+  } else if (requested == kMipRootDivingEquations) {
     // Rounding an integer column of an equation makes others move, which
     // rounding heuristics rarely repair and the LPs of the dive do. The rule
     // must be deterministic, so it only uses the structure of the model

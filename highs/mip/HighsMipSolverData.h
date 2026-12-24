@@ -228,7 +228,7 @@ struct HighsMipSolverData {
                            HighsInt& ncuts, HighsLpRelaxation::Status& status);
   HighsLpRelaxation::Status evaluateRootLp(HighsMipWorker& worker);
 
-  // Set root_diving from the option and, for "auto", the structure of the
+  // Set root_diving from the option and, for "equations", the structure of the
   // model
   void resolveRootDiving();
   void evaluateRootNode(HighsMipWorker& worker);

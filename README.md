@@ -142,15 +142,16 @@ requested and the resolved value, and another one with the LPs and iterations of
 the dive. Its limit is the number of simplex iterations so far (without the
 iterations of an IPM and the pivots of its crossover), at least 10000.
 
-- -1: auto. 1 if at least 90 % of the integer columns are in an equality row,
-  as in unit commitment or network design with a degree or type equation per
-  build decision, otherwise off. Rounding one of them makes others move.
+- -1: auto. Off at present.
 - 1: before root separation. On network expansion MIPs of about 10^5 columns it
   found a solution within two minutes where the default had none after more than
   four. A dive that finds nothing changes the path of the solve, like another
   random seed does.
 - 2: after the other root heuristics, if none found a solution. Nothing changes
   in the other cases, but on large models this point may never be reached.
+- 3: 1 if at least 90 % of the integer columns are in an equality row, as in
+  unit commitment or network design with a degree or type equation per build
+  decision, otherwise off. Rounding one of them makes others move.
 
 Log: each run lists its options that differ from the defaults
 ("Non-default options: ..."), and the header of HiPO names its engine.

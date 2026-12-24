@@ -73,11 +73,13 @@ const HighsInt kDualSimplexStallLimitDefault = 1000;
 // (steepest edge with unit initial norms), or use Devex for the solve
 enum MipRootDiving : HighsInt {
   kMipRootDivingMin = -1,
-  kMipRootDivingAuto = kMipRootDivingMin,  // -1: chosen from the model
+  kMipRootDivingAuto = kMipRootDivingMin,  // -1: off at present
   kMipRootDivingOff,                       // 0
   kMipRootDivingEarly,                     // 1: before root separation
   kMipRootDivingLate,                      // 2: after the other root heuristics
-  kMipRootDivingMax = kMipRootDivingLate
+  // 3: early if nearly all integer columns are in equations, else off
+  kMipRootDivingEquations,
+  kMipRootDivingMax = kMipRootDivingEquations
 };
 
 enum DualSteepestEdgeInitialWeights {
