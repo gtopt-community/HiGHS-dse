@@ -1619,7 +1619,7 @@ TEST_CASE("test-ipx-crossover-start-max-optimal-iterations", "[highs_hipo]") {
   };
   const std::vector<Case> cases = {
       {kIpxString, "80bau3b.mps", 9.8722419241e+05, {0, 1}},
-      {kHipoString, "25fv47.mps", 5.5018458883e+03, {0}},
+      {kHipoString, "bandm.mps", -1.5862801845e+02, {0}},
   };
   for (const Case& c : cases) {
     // No limit: IPX iterates until the residuals after dropping are below
@@ -1697,5 +1697,25 @@ TEST_CASE("test-hipo-no-best-iterate", "[highs_hipo]") {
         REQUIRE(highs.getInfo().objective_function_value ==
                 Approx(1).epsilon(1e-6));
     }
+  }
+}
+
+TEST_CASE("test-hipo-double-swap", "[highs_hipo]") {
+  // Pivoting could swap the same column twice while only the last swap was
+  // recorded, so the solve used a wrong permutation, and HiPO failed with NaN
+  for (const std::string engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", kHipoString);
+    REQUIRE(highs.setOptionValue("hipo_engine", engine) == HighsStatus::kOk);
+    REQUIRE(highs.setOptionValue("hipo_system", kHipoAugmentedString) ==
+            HighsStatus::kOk);
+    REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                            "/check/instances/hipo-double-swap.mps") ==
+            HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(std::fabs(highs.getInfo().objective_function_value -
+                      1419.10341768) < 1e-4);
   }
 }
