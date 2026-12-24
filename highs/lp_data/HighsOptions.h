@@ -1263,7 +1263,8 @@ class HighsOptions : public HighsOptionsStruct {
     record_string = new OptionRecordString(
         kCrossoverLuBackendString,
         "Basis LU backend for IPM crossover: \"choose\" (follow "
-        "simplex_lu_backend), \"highs\", \"gtlu\" or \"gtlu_basis\"",
+        "simplex_lu_backend), \"highs\", \"gtlu\" or \"gtlu_basis\". It has no "
+        "effect on the crossover after HiPO, which uses the native LU",
         advanced, &crossover_lu_backend, kHighsChooseString);
     records.push_back(record_string);
 

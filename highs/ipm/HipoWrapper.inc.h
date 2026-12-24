@@ -7,6 +7,7 @@
 #include "ipm/IpxWrapper.h"
 #include "lp_data/HighsOptions.h"
 #include "lp_data/HighsSolution.h"
+#include "simplex/HighsLuBackend.h"
 
 static void reportHipoNoProgress(const HighsOptions& options,
                                  const hipo_engine::Info& hipo_info) {
@@ -143,6 +144,19 @@ static HighsStatus solveHipoWithEngine(
   if (solve_return_status == HighsStatus::kError) {
     model_status = HighsModelStatus::kSolveError;
     return HighsStatus::kError;
+  }
+
+  // Neither engine gives its IPX object an LU backend
+  if (hipo_info.ipx_info.status_crossover != IPX_STATUS_not_run) {
+    HighsLuConfig lu_config;
+    std::string lu_error;
+    if (resolveHighsLuConfig(options, /*for_crossover=*/true, lu_config,
+                             lu_error) &&
+        (lu_config.backend == HighsLuBackendType::kGtlu ||
+         lu_config.backend == HighsLuBackendType::kGtluBasis))
+      highsLogUser(options.log_options, HighsLogType::kInfo,
+                   "Crossover after HiPO used the native LU: "
+                   "crossover_lu_backend has no effect after HiPO\n");
   }
 
   // Report crossover status
