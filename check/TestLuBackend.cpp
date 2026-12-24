@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <numeric>
 #include <string>
@@ -1429,8 +1430,11 @@ TEST_CASE("LuBackend-continue-with-hfactor", "[highs_lu_backend]") {
     REQUIRE(h.passModel(lp) == HighsStatus::kOk);
     REQUIRE(h.run() == HighsStatus::kOk);
     REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-    // The full factorization of gtlu copes with that basis
-    REQUIRE(count(log, warning) == (backend == "gtlu_basis" ? 1 : 0));
+    // The full factorization of gtlu copes with that basis. The environment can
+    // replace the backend
+    const char* env = std::getenv("HIGHS_SIMPLEX_LU_BACKEND");
+    const std::string used = env && *env ? env : backend;
+    REQUIRE(count(log, warning) == (used == "gtlu_basis" ? 1 : 0));
 
     // The next solve uses the backend again, from the basis of the first. That
     // basis is nearly singular, so that optimality isn't certain
