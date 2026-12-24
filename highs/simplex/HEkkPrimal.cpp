@@ -924,10 +924,10 @@ void HEkkPrimal::iterate() {
       rebuild_reason == kRebuildReasonSyntheticClockSaysInvert ||
       rebuild_reason == kRebuildReasonUpdateLimitReached;
   if (!ok_rebuild_reason) {
-    printf("HEkkPrimal::rebuild Solve %d; Iter %d: rebuild_reason = %d\n",
-           (int)ekk_instance_.debug_solve_call_num_,
-           (int)ekk_instance_.iteration_count_, (int)rebuild_reason);
-    fflush(stdout);
+    highsLogDev(ekk_instance_.options_->log_options, HighsLogType::kWarning,
+                "HEkkPrimal::rebuild Solve %d; Iter %d: rebuild_reason = %d\n",
+                (int)ekk_instance_.debug_solve_call_num_,
+                (int)ekk_instance_.iteration_count_, (int)rebuild_reason);
   }
   assert(ok_rebuild_reason);
   assert(solve_phase == kSolvePhase1 || solve_phase == kSolvePhase2);
