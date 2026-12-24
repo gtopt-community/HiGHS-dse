@@ -139,6 +139,9 @@ struct HighsMipSolverData {
   int64_t total_repair_lp_feasible;
   int64_t total_repair_lp_iterations;
   int64_t total_lp_iterations;
+  // The IPM iterations and crossover pivots of the main LP relaxation, that
+  // total_lp_iterations also has
+  int64_t total_ipm_crossover_iterations;
   int64_t heuristic_lp_iterations;
   int64_t sepa_lp_iterations;
   int64_t sb_lp_iterations;

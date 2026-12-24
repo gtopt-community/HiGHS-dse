@@ -4232,6 +4232,60 @@ TEST_CASE("mip-root-diving-auto", "[highs_test_mip_solver]") {
   }
 }
 
+TEST_CASE("mip-root-diving-limit", "[highs_test_mip_solver]") {
+  // The dive may use as many simplex iterations as the root LP, at least
+  // 10000. The iterations of an IPM and the pivots of its crossover don't count
+  auto solve = [&](const std::string& lp_solver) {
+    Highs h;
+    h.setOptionValue("output_flag", true);
+    h.setOptionValue("log_to_console", dev_run);
+    h.setOptionValue("mip_heuristic_root_diving", 1);
+    h.setOptionValue("mip_max_nodes", 1);
+    REQUIRE(h.setOptionValue("mip_lp_solver", lp_solver) == HighsStatus::kOk);
+    std::string log;
+    h.setCallback(
+        [&](int, const std::string& message, const HighsCallbackOutput*,
+            HighsCallbackInput*, void*) { log += message; },
+        nullptr);
+    h.startCallback(kCallbackLogging);
+    REQUIRE(h.passModel(fixedChargeGridLp(8, 2, 1.15)) == HighsStatus::kOk);
+    h.run();
+    const size_t at = log.find("Root dive ended:");
+    REQUIRE(at != std::string::npos);
+    int num_lps = 0;
+    long long used = 0, limit = 0, simplex = -1, ipm = -1;
+    REQUIRE(std::sscanf(log.c_str() + at,
+                        "Root dive ended: %d LPs, %lld iterations of at most "
+                        "%lld (before it %lld simplex, %lld IPM",
+                        &num_lps, &used, &limit, &simplex, &ipm) == 5);
+    REQUIRE(num_lps > 0);
+    REQUIRE(limit == std::max(10000LL, simplex));
+    // The counts of the root LP
+    const size_t root = log.find("LP relaxation solved by " + lp_solver);
+    if (lp_solver == kSimplexString) {
+      REQUIRE(ipm == 0);
+      REQUIRE(simplex > 0);
+    } else {
+      REQUIRE(root != std::string::npos);
+      const size_t counts = log.find(" IPM / ", root);
+      REQUIRE(counts != std::string::npos);
+      const size_t begin = log.rfind(' ', counts - 1);
+      int num_ipm = 0, num_crossover = 0, num_simplex = 0;
+      REQUIRE(std::sscanf(log.c_str() + begin, "%d IPM / %d crossover / %d",
+                          &num_ipm, &num_crossover, &num_simplex) == 3);
+      REQUIRE(num_ipm > 0);
+      REQUIRE(ipm == num_ipm + num_crossover);
+      REQUIRE(simplex == num_simplex);
+    }
+    h.resetThreadScheduler(true);
+  };
+  solve(kSimplexString);
+  solve(kIpxString);
+#ifdef HIPO
+  solve(kHipoString);
+#endif
+}
+
 TEST_CASE("presolve-scaled-row-activity", "[highs_test_mip_solver]") {
   HighsLp lp;
   lp.num_col_ = 6;

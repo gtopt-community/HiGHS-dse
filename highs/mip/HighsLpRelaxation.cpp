@@ -1377,6 +1377,8 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
   }
   this->solved_first_lp = true;
   HighsInt itercount = -1;
+  // Whether itercount has the IPM iterations and crossover pivots
+  const bool counts_ipm = use_simplex ? use_choose : use_ipm;
   if (use_ipm && !use_simplex) {
     // An IPM solve (mip_lp_solver = ipx / hipo) must count too: the
     // root LP's count sets the simplex iteration limit of the cut rounds
@@ -1398,6 +1400,10 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
                    std::max(HighsInt{0}, info.crossover_iteration_count);
     numlpiters += itercount;
   }
+  if (counts_ipm && this == &mipsolver.mipdata_->getLp())
+    mipsolver.mipdata_->total_ipm_crossover_iterations +=
+        std::max(HighsInt{0}, info.ipm_iteration_count) +
+        std::max(HighsInt{0}, info.crossover_iteration_count);
 
   if (callstatus == HighsStatus::kError) {
     lpsolver.clearSolver();

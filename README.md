@@ -138,7 +138,9 @@ fractional columns up, closest first. It is meant for models with build
 decisions or fixed charges, where the relaxation uses small fractions of them,
 and both rounding to nearest and fixing the columns at zero (RENS) give
 infeasible problems. Not used in sub-MIPs. The log has a line with the
-requested and the resolved value.
+requested and the resolved value, and another one with the LPs and iterations of
+the dive. Its limit is the number of simplex iterations so far (without the
+iterations of an IPM and the pivots of its crossover), at least 10000.
 
 - -1: auto. 1 if at least 90 % of the integer columns are in an equality row,
   as in unit commitment or network design with a degree or type equation per

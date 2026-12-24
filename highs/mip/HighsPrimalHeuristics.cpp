@@ -1583,8 +1583,14 @@ void HighsPrimalHeuristics::rootDiving(HighsMipWorker& worker) {
   // small fractions of the decisions that it needs
   if (worker.getGlobalDomain().infeasible()) return;
   constexpr HighsInt kMaxBacktracks = 30;
+  // As many simplex iterations as so far. The iterations of an IPM and the
+  // pivots of its crossover are much cheaper, so they don't count
+  const int64_t ipm_iterations =
+      mipsolver.mipdata_->total_ipm_crossover_iterations;
+  const int64_t simplex_iterations =
+      mipsolver.mipdata_->total_lp_iterations - ipm_iterations;
   const int64_t max_lp_iterations =
-      std::max(int64_t{10000}, mipsolver.mipdata_->total_lp_iterations);
+      std::max(int64_t{10000}, simplex_iterations);
   const double feastol = mipsolver.mipdata_->feastol;
 
   HighsPseudocost pscost(worker.getPseudocost());
@@ -1609,9 +1615,11 @@ void HighsPrimalHeuristics::rootDiving(HighsMipWorker& worker) {
   const double old_upper_limit = worker.upper_limit;
   std::vector<std::pair<double, HighsInt>> candidates;
   HighsInt num_backtracks = 0;
+  HighsInt num_lps = 0;
   // Stop at any limit, user interrupt or termination of the MIP, also when
   // backtracking
   while (!heur.checkLimits()) {
+    ++num_lps;
     heur.evaluateNode();
     if (heur.currentNodePruned()) {
       // Pruned by a new solution, by infeasibility or by the objective
@@ -1655,6 +1663,15 @@ void HighsPrimalHeuristics::rootDiving(HighsMipWorker& worker) {
     heurlp.flushDomain(localdom);
   }
   worker.getHeurLpIterations() += heur.getLocalLpIterations();
+  if (!mipsolver.submip)
+    highsLogUser(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+                 "Root dive ended: %" HIGHSINT_FORMAT
+                 " LPs, %lld iterations of at most %lld (before it %lld "
+                 "simplex, %lld IPM and crossover iterations)\n",
+                 num_lps, static_cast<long long>(heur.getLocalLpIterations()),
+                 static_cast<long long>(max_lp_iterations),
+                 static_cast<long long>(simplex_iterations),
+                 static_cast<long long>(ipm_iterations));
 }
 
 void HighsPrimalHeuristics::feasibilityPump(HighsMipWorker& worker) {

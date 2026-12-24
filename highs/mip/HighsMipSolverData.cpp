@@ -59,6 +59,7 @@ HighsMipSolverData::HighsMipSolverData(HighsMipSolver& mipsolver)
       total_repair_lp_feasible(0),
       total_repair_lp_iterations(0),
       total_lp_iterations(0),
+      total_ipm_crossover_iterations(0),
       heuristic_lp_iterations(0),
       sepa_lp_iterations(0),
       sb_lp_iterations(0),
@@ -789,6 +790,7 @@ void HighsMipSolverData::init() {
   total_repair_lp_feasible = 0;
   total_repair_lp_iterations = 0;
   total_lp_iterations = 0;
+  total_ipm_crossover_iterations = 0;
   heuristic_lp_iterations = 0;
   sepa_lp_iterations = 0;
   sb_lp_iterations = 0;
