@@ -1657,8 +1657,9 @@ class HighsOptions : public HighsOptionsStruct {
 
     record_int = new OptionRecordInt(
         "mip_heuristic_root_diving",
-        "LP diving at the root node if there is no feasible solution: 0 => "
-        "off; 1 => before root separation; 2 => after the other root "
+        "LP diving at the root node if there is no feasible solution: -1 => "
+        "auto, chosen from the structure of the model; 0 => off; 1 => before "
+        "root separation; 2 => after the other root "
         "heuristics",
         advanced, &mip_heuristic_root_diving, kMipRootDivingMin,
         kMipRootDivingOff, kMipRootDivingMax);

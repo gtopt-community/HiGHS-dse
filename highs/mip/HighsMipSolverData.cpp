@@ -2220,7 +2220,31 @@ static void clockOff(HighsProfiling* profiling) {
   if (clock2_running) profiling->stop(kMipClockEvaluateRootNode2);
 }
 
+void HighsMipSolverData::resolveRootDiving() {
+  root_diving = kMipRootDivingOff;
+  if (mipsolver.submip) return;
+  const HighsInt requested = mipsolver.options_mip_->mip_heuristic_root_diving;
+  if (requested == kMipRootDivingOff) return;
+  auto name = [](const HighsInt value) {
+    return value == kMipRootDivingAuto    ? "auto"
+           : value == kMipRootDivingEarly ? "early"
+           : value == kMipRootDivingLate  ? "late"
+                                          : "off";
+  };
+  std::string reason;
+  if (requested == kMipRootDivingAuto) {
+    // Any rule must be deterministic and only use the structure of the model
+    reason = " (no rule for the structure of the model yet)";
+  } else {
+    root_diving = requested;
+  }
+  highsLogUser(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+               "Root diving: %s -> %s%s\n", name(requested), name(root_diving),
+               reason.c_str());
+}
+
 void HighsMipSolverData::evaluateRootNode(HighsMipWorker& worker) {
+  if (numRestarts == 0) resolveRootDiving();
   const bool compute_analytic_centre =
       mipsolver.options_mip_->mip_find_analytic_centre;
   HighsInt maxSepaRounds = mipsolver.submip ? 5 : kHighsIInf;
@@ -2361,9 +2385,7 @@ restart:
   if (mipsolver.options_mip_->mip_heuristic_run_shifting)
     heuristics.shifting(worker, firstlpsol);
   heuristics.flushStatistics(mipsolver, worker);
-  if (mipsolver.options_mip_->mip_heuristic_root_diving ==
-          kMipRootDivingEarly &&
-      !mipsolver.submip && upper_limit == kHighsInf) {
+  if (root_diving == kMipRootDivingEarly && upper_limit == kHighsInf) {
     heuristics.rootDiving(worker);
     heuristics.flushStatistics(mipsolver, worker);
     if (checkLimits()) return clockOff(profiling);
@@ -2692,9 +2714,7 @@ restart:
     profiling->stop(kMipClockRootFeasibilityPump);
     heuristics.flushStatistics(mipsolver, worker);
 
-    if (mipsolver.options_mip_->mip_heuristic_root_diving ==
-            kMipRootDivingLate &&
-        upper_limit == kHighsInf) {
+    if (root_diving == kMipRootDivingLate && upper_limit == kHighsInf) {
       if (checkLimits()) return clockOff(profiling);
       heuristics.rootDiving(worker);
       heuristics.flushStatistics(mipsolver, worker);

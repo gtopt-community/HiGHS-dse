@@ -72,10 +72,11 @@ const HighsInt kDualSimplexStallLimitDefault = 1000;
 // BTRAN per row, the v1.16.1 behaviour), start with unit weights
 // (steepest edge with unit initial norms), or use Devex for the solve
 enum MipRootDiving : HighsInt {
-  kMipRootDivingMin = 0,
-  kMipRootDivingOff = kMipRootDivingMin,
-  kMipRootDivingEarly,  // 1: before root separation
-  kMipRootDivingLate,   // 2: after the other root heuristics
+  kMipRootDivingMin = -1,
+  kMipRootDivingAuto = kMipRootDivingMin,  // -1: chosen from the model
+  kMipRootDivingOff,                       // 0
+  kMipRootDivingEarly,                     // 1: before root separation
+  kMipRootDivingLate,                      // 2: after the other root heuristics
   kMipRootDivingMax = kMipRootDivingLate
 };
 

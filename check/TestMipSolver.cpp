@@ -4090,3 +4090,62 @@ TEST_CASE("mip-root-diving", "[highs_test_mip_solver]") {
     REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
   }
 }
+
+TEST_CASE("mip-root-diving-auto", "[highs_test_mip_solver]") {
+  const std::string option = "mip_heuristic_root_diving";
+  {
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    HighsInt value;
+    REQUIRE(h.getOptionValue(option, value) == HighsStatus::kOk);
+    REQUIRE(value == 0);
+    for (const HighsInt valid : {-1, 0, 1, 2})
+      REQUIRE(h.setOptionValue(option, valid) == HighsStatus::kOk);
+    for (const HighsInt invalid : {-2, 3})
+      REQUIRE(h.setOptionValue(option, invalid) == HighsStatus::kError);
+    REQUIRE(h.getOptionValue(option, value) == HighsStatus::kOk);
+    REQUIRE(value == 2);
+  }
+  // Auto gives the same solve as the value that it resolves to: off
+  struct Result {
+    std::string line;
+    int64_t nodes;
+    HighsInt iterations;
+    double objective;
+  };
+  auto solve = [&](const HighsInt dive) {
+    Highs h;
+    h.setOptionValue("output_flag", true);
+    h.setOptionValue("log_to_console", dev_run);
+    h.setOptionValue(option, dive);
+    std::string log;
+    h.setCallback(
+        [&](int, const std::string& message, const HighsCallbackOutput*,
+            HighsCallbackInput*, void*) { log += message; },
+        nullptr);
+    h.startCallback(kCallbackLogging);
+    REQUIRE(h.passModel(fixedChargeGridLp(8, 2, 1.15)) == HighsStatus::kOk);
+    h.setOptionValue("mip_max_nodes", 1);
+    h.run();
+    Result result;
+    const size_t begin = log.find("Root diving:");
+    if (begin != std::string::npos) {
+      result.line = log.substr(begin, log.find('\n', begin) - begin);
+      // Only one line, also with sub-MIPs
+      REQUIRE(log.find("Root diving:", begin + 1) == std::string::npos);
+    }
+    result.nodes = h.getInfo().mip_node_count;
+    result.iterations = h.getInfo().simplex_iteration_count;
+    result.objective = h.getInfo().objective_function_value;
+    return result;
+  };
+  const Result off = solve(0);
+  const Result automatic = solve(-1);
+  REQUIRE(off.line == "");
+  REQUIRE(automatic.line.find("Root diving: auto -> off (") == 0);
+  REQUIRE(automatic.nodes == off.nodes);
+  REQUIRE(automatic.iterations == off.iterations);
+  REQUIRE(automatic.objective == off.objective);
+  REQUIRE(solve(1).line == "Root diving: early -> early");
+  REQUIRE(solve(2).line == "Root diving: late -> late");
+}

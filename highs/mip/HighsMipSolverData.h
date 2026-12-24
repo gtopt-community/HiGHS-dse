@@ -144,6 +144,8 @@ struct HighsMipSolverData {
   int64_t sb_lp_iterations;
   int64_t total_lp_iterations_before_run;
   int64_t heuristic_lp_iterations_before_run;
+  // Resolved value of mip_heuristic_root_diving; off in a sub-MIP
+  HighsInt root_diving = kMipRootDivingOff;
   int64_t sepa_lp_iterations_before_run;
   int64_t sb_lp_iterations_before_run;
   int64_t num_disp_lines;
@@ -223,6 +225,9 @@ struct HighsMipSolverData {
                            HighsInt& ncuts, HighsLpRelaxation::Status& status);
   HighsLpRelaxation::Status evaluateRootLp(HighsMipWorker& worker);
 
+  // Set root_diving from the option and, for "auto", the structure of the
+  // model
+  void resolveRootDiving();
   void evaluateRootNode(HighsMipWorker& worker);
 
   bool addIncumbent(const std::vector<double>& sol, double solobj,

@@ -124,8 +124,11 @@ relaxation at the root node while there is no feasible solution, rounding the
 fractional columns up, closest first. It is meant for models with build
 decisions or fixed charges, where the relaxation uses small fractions of them,
 and both rounding to nearest and fixing the columns at zero (RENS) give
-infeasible problems. Not used in sub-MIPs.
+infeasible problems. Not used in sub-MIPs. The log has a line with the
+requested and the resolved value.
 
+- -1: auto. The value is chosen from the structure of the model only. At present
+  it always resolves to off.
 - 1: before root separation. On network expansion MIPs of about 10^5 columns it
   found a solution within two minutes where the default had none after more than
   four. A dive that finds nothing changes the path of the solve, like another
