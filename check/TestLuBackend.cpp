@@ -14,6 +14,7 @@
 #include "ipm/GtluLuUpdate.h"
 #include "ipm/ipx/control.h"
 #include "lp_data/HighsLuCApi.h"
+#include "simplex/HEkkDualRow.h"
 #include "simplex/HighsGtluBackend.h"
 #include "simplex/HighsGtluBasisBackend.h"
 #include "simplex/HighsLuBackend.h"
@@ -2148,5 +2149,79 @@ TEST_CASE("LuBackend-small-solve-values-lp", "[highs_lu_backend]") {
     REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
     REQUIRE(std::fabs(h.getInfo().objective_function_value - 1985.207076) <
             1e-4);
+  }
+}
+
+TEST_CASE("DualRatio-large-dual", "[highs_lu_backend]") {
+  // The tolerance is lost in a dual near 1e9 or larger. The product
+  // theta * alpha is then below the dual for some values, but the column
+  // attains its own ratio
+  const double tolerance = 1e-7;
+  HighsInt num_product_fails = 0;
+  double dual = 8.4e9;
+  for (HighsInt k = 0; k < 1000; k++) {
+    dual = std::nextafter(dual, kHighsInf);
+    const double alpha = 2731.0 + 0.001 * k;
+    const double theta = (dual + tolerance) / alpha;
+    if (dual > theta * alpha) num_product_fails++;
+    REQUIRE(dualRatioAttained(dual, alpha, tolerance, theta));
+    // Not for a column with a larger ratio, or without a valid pivot
+    REQUIRE(!dualRatioAttained(1.001 * dual, alpha, tolerance, theta));
+    REQUIRE(!dualRatioAttained(dual, 0.999 * alpha, tolerance, theta));
+    REQUIRE(!dualRatioAttained(dual, 0, tolerance, theta));
+    REQUIRE(!dualRatioAttained(dual, -alpha, tolerance, theta));
+  }
+  REQUIRE(num_product_fails > 0);
+}
+
+TEST_CASE("DualRatio-large-dual-lp", "[highs_lu_backend]") {
+  // The only column of the dual ratio test has a dual of 8.4e9, and was
+  // rejected by the last bit of a product: solve error for an LP that has an
+  // optimal solution
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/dual-ratio-tie.mps";
+  for (const std::string& backend : simplexLuBackends()) {
+    CAPTURE(backend);
+    Highs h;
+    h.setOptionValue("output_flag", kDevRun);
+    h.setOptionValue("presolve", kHighsOffString);
+    h.setOptionValue("simplex_strategy", kSimplexStrategyPrimal);
+    h.setOptionValue("simplex_scale_strategy", 4);
+    REQUIRE(h.setOptionValue("simplex_lu_backend", backend) ==
+            HighsStatus::kOk);
+    REQUIRE(h.readModel(model_file) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(std::fabs(h.getInfo().objective_function_value + 8963637.015) <
+            0.1);
+  }
+}
+
+TEST_CASE("DualRatio-no-column", "[highs_lu_backend]") {
+  // Duals as large as in DualRatio-large-dual, but the infeasible row has no
+  // column with a pivot of the right sign: the LP must stay infeasible
+  HighsLp lp;
+  lp.num_col_ = 2;
+  lp.num_row_ = 2;
+  lp.col_cost_ = {8.4e9, 9.1e9};
+  lp.col_lower_ = {0, 0};
+  lp.col_upper_ = {kHighsInf, kHighsInf};
+  lp.row_lower_ = {1, 1};
+  lp.row_upper_ = {kHighsInf, kHighsInf};
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0, 2, 4};
+  lp.a_matrix_.index_ = {0, 1, 0, 1};
+  lp.a_matrix_.value_ = {2731, -2731, 1500, -1700};
+  for (const std::string& backend : simplexLuBackends()) {
+    CAPTURE(backend);
+    Highs h;
+    h.setOptionValue("output_flag", kDevRun);
+    h.setOptionValue("presolve", kHighsOffString);
+    h.setOptionValue("simplex_strategy", kSimplexStrategyDual);
+    REQUIRE(h.setOptionValue("simplex_lu_backend", backend) ==
+            HighsStatus::kOk);
+    REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+    h.run();
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
   }
 }

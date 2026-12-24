@@ -348,6 +348,32 @@ bool HEkkDualRow::chooseFinalWorkGroupQuad() {
     // Check for no change in this loop - to prevent infinite loop
     if ((workCount == prev_workCount) && (prev_selectTheta == selectTheta) &&
         (prev_remainTheta == remainTheta)) {
+      // selectTheta is (dual + Td) / value of some column. If dual is so large
+      // that Td is lost in rounding, then dual <= selectTheta * value can fail
+      // for that column by its last bit, so accept the columns that attain
+      // selectTheta
+      HighsInt num_tie = 0;
+      for (HighsInt i = workCount; i < fullCount; i++) {
+        const double dual =
+            workMove[workData[i].first] * workDual[workData[i].first];
+        if (!dualRatioAttained(dual, workData[i].second, Td, selectTheta))
+          continue;
+        swap(workData[workCount++], workData[i]);
+        num_tie++;
+      }
+      if (num_tie > 0) {
+        // The passes without a change have added empty groups, but the final
+        // choice requires groups that are not empty
+        while (workGroup.size() > 1 &&
+               workGroup.back() == workGroup[workGroup.size() - 2])
+          workGroup.pop_back();
+        workGroup.push_back(workCount);
+        highsLogDev(ekk_instance_.options_->log_options, HighsLogType::kInfo,
+                    "DualChuzC:     %" HIGHSINT_FORMAT
+                    " column(s) accepted by ratio %g\n",
+                    num_tie, selectTheta);
+        break;
+      }
       HighsInt num_var =
           ekk_instance_.lp_.num_col_ + ekk_instance_.lp_.num_row_;
       debugDualChuzcFailQuad0(*ekk_instance_.options_, workCount, workData,

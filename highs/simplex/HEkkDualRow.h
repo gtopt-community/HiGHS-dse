@@ -22,6 +22,16 @@ const double kInitialRemainTheta = 1e100;
 const double kMaxSelectTheta = 1e18;
 
 /**
+ * @brief Whether a column attains the relaxed ratio theta of the dual ratio
+ * test. It repeats the calculation that gives theta, so it holds for the
+ * column that defines theta, however large its dual is
+ */
+inline bool dualRatioAttained(const double dual, const double alpha,
+                              const double tolerance, const double theta) {
+  return alpha > 0 && (dual + tolerance) / alpha <= theta;
+}
+
+/**
  * @brief Dual simplex ratio test for HiGHS
  *
  * Performs the dual bound-flipping ratio test and some update
