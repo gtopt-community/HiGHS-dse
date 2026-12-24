@@ -220,9 +220,18 @@ bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
 
 bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
                               const string& name, const string& value) {
-  if (value == kHighsLuBackendString || value == kGtluLuBackendString ||
-      value == kGtluBasisLuBackendString)
+  if (value == kHighsLuBackendString) return true;
+  if (value == kGtluLuBackendString || value == kGtluBasisLuBackendString) {
+#ifdef HIGHS_WITH_GTLU
     return true;
+#else
+    highsLogUser(report_log_options, HighsLogType::kError,
+                 "Value \"%s\" for LU backend option \"%s\" is not available: "
+                 "HiGHS was built without HIGHS_WITH_GTLU\n",
+                 value.c_str(), name.c_str());
+    return false;
+#endif
+  }
   highsLogUser(report_log_options, HighsLogType::kError,
                "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
                name.c_str(),

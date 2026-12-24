@@ -2,9 +2,8 @@
 
 Branch: `feat/pluggable-lu-backend`
 Base: `gtopt-1.16.1-dse.3` (`e74aa38ac4f91d39de8b9902942fb28433d0f499`).
-External LU: `gtopt-lu` (`c97895317cd7ce7539a74eee7ef8b0af461d21e2`,
-branch `fix/basis-lu-wrong-bound`, after v0.2.0; MIT OR Apache-2.0,
-namespace `gtlu`).
+External LU: `gtopt-lu` (v0.4.0, `fb7e9ba1a6b67b76cd49b128f973e667fc54143b`;
+MIT OR Apache-2.0, namespace `gtlu`).
 
 Adds an interchangeable sparse basis LU layer for HiGHS 1.16.1 simplex
 (FTRAN / BTRAN / refactorization / basis updates) and IPX crossover, without
@@ -103,9 +102,11 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
 `HIGHS_WITH_GTLU` is `OFF` by default (standard build unchanged, C++11).
 When `ON`, `gtopt-lu` is built as a static PIC archive from `GTLU_SOURCE_DIR`
 if given, otherwise fetched with `FetchContent` pinned to commit
-`c97895317cd7ce7539a74eee7ef8b0af461d21e2` (after v0.2.0: the backends use
-`Numeric::solve_sparse`, the `BasisLu` `SolveHint` and
-`BasisLu::last_solve_ok`, which v0.2.0 lacks).
+`fb7e9ba1a6b67b76cd49b128f973e667fc54143b` (v0.4.0).
+
+In a build without it, `setOptionValue` returns an error for the values "gtlu"
+and "gtlu_basis". The installed `HConfig.h` defines `HIGHS_WITH_GTLU` if the
+library has them.
 
 ```bash
 CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build -G Ninja \

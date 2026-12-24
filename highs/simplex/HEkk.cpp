@@ -1926,14 +1926,13 @@ void HEkk::chooseSimplexStrategyThreads(const HighsOptions& options,
   // kSimplexStrategyChoose, then the strategy used will depend on
   // whether the current basis is primal feasible.
   simplex_strategy = options.simplex_strategy;
-  if ((options.simplex_lu_backend == kGtluLuBackendString ||
-       options.simplex_lu_backend == kGtluBasisLuBackendString) &&
+  if (simplex_nla_.usingExternalBackend() &&
       (simplex_strategy == kSimplexStrategyDualTasks ||
        simplex_strategy == kSimplexStrategyDualMulti)) {
     highsLogUser(options.log_options, HighsLogType::kInfo,
                  "Parallel simplex (SIP/PAMI) is not supported with "
-                 "simplex_lu_backend=\"%s\"; using serial dual simplex\n",
-                 options.simplex_lu_backend.c_str());
+                 "LU backend \"%s\"; using serial dual simplex\n",
+                 simplex_nla_.luBackendName());
     simplex_strategy = kSimplexStrategyDual;
   }
   if (simplex_strategy == kSimplexStrategyChoose) {

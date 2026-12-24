@@ -1380,9 +1380,19 @@ TEST_CASE("LuBackend-gtlu-unavailable-error", "[highs_lu_backend]") {
     Highs h;
     h.setOptionValue("output_flag", kDevRun);
     REQUIRE(h.passModel(makeDegenerateMaxLp()) == HighsStatus::kOk);
-    REQUIRE(h.setOptionValue("simplex_lu_backend", backend) ==
-            HighsStatus::kOk);
-    REQUIRE(h.run() == HighsStatus::kError);
+    for (const std::string option :
+         {"simplex_lu_backend", "crossover_lu_backend"}) {
+      std::string before, after;
+      REQUIRE(h.getOptionValue(option, before) == HighsStatus::kOk);
+      REQUIRE(h.setOptionValue(option, backend) == HighsStatus::kError);
+      REQUIRE(h.getOptionValue(option, after) == HighsStatus::kOk);
+      REQUIRE(after == before);
+    }
+    HighsOptions options = h.getOptions();
+    options.simplex_lu_backend = backend;
+    REQUIRE(h.passOptions(options) == HighsStatus::kError);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
     h.resetThreadScheduler(true);
   }
 }

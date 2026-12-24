@@ -174,10 +174,8 @@ if(HIGHS_WITH_GTLU)
     FetchContent_Declare(
       gtopt_lu
       GIT_REPOSITORY https://github.com/gtopt-community/gtopt-lu.git
-      # Pinned commit (fix/basis-lu-wrong-bound, after v0.2.0): the backends
-      # use Numeric::solve_sparse, BasisLu SolveHint and
-      # BasisLu::last_solve_ok, which v0.2.0 lacks.
-      GIT_TAG c97895317cd7ce7539a74eee7ef8b0af461d21e2
+      # Tag v0.4.0
+      GIT_TAG fb7e9ba1a6b67b76cd49b128f973e667fc54143b
     )
     FetchContent_MakeAvailable(gtopt_lu)
   endif()

@@ -122,6 +122,13 @@ change (upstream: status "Unknown"); it only reports the LP infeasible with a
 proof. With `dual_simplex_stall_use_primal` (default **on**) off the status is
 "Unknown"; the LPs of the MIP heuristics always stop there.
 
+Basis LU: a build with `-DHIGHS_WITH_GTLU=ON` also has the LU of
+[gtopt-lu](https://github.com/gtopt-community/gtopt-lu) (v0.4.0).
+`simplex_lu_backend` selects it: "highs" (default), "gtlu" or "gtlu_basis";
+crossover follows it unless `crossover_lu_backend` has another value. Without
+that build option the gtlu values are refused. Parallel simplex (SIP and PAMI)
+falls back to the serial dual simplex with gtlu.
+
 Root diving: `mip_heuristic_root_diving` (default **0**: off) dives in the LP
 relaxation at the root node while there is no feasible solution, rounding the
 fractional columns up, closest first. It is meant for models with build
