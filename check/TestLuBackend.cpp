@@ -1389,7 +1389,6 @@ TEST_CASE("LuBackend-gtlu-version", "[highs_lu_backend]") {
 }
 #endif
 
-#ifndef HIGHS_WITH_GTLU
 #ifdef HIGHS_WITH_GTLU
 TEST_CASE("LuBackend-continue-with-hfactor", "[highs_lu_backend]") {
   // The two first columns are nearly dependent, and gtlu finds a basis with
@@ -1430,14 +1429,15 @@ TEST_CASE("LuBackend-continue-with-hfactor", "[highs_lu_backend]") {
     REQUIRE(h.passModel(lp) == HighsStatus::kOk);
     REQUIRE(h.run() == HighsStatus::kOk);
     REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-    REQUIRE(count(log, warning) == 1);
+    // The full factorization of gtlu copes with that basis
+    REQUIRE(count(log, warning) == (backend == "gtlu_basis" ? 1 : 0));
 
     // The next solve uses the backend again, from the basis of the first
     log.clear();
     REQUIRE(h.changeColCost(2, 1) == HighsStatus::kOk);
     REQUIRE(h.run() == HighsStatus::kOk);
     REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-    REQUIRE(count(log, "LU backend: gtlu") == 1);
+    REQUIRE(count(log, "LU backend summary [gtlu") == 1);
 
     // As does a solve from a basis for which the factorization is of HFactor
     REQUIRE(h.setOptionValue("simplex_lu_backend", "highs") ==
@@ -1451,13 +1451,14 @@ TEST_CASE("LuBackend-continue-with-hfactor", "[highs_lu_backend]") {
     REQUIRE(h.changeColCost(2, 0.25) == HighsStatus::kOk);
     REQUIRE(h.run() == HighsStatus::kOk);
     REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-    REQUIRE(count(log, "LU backend: gtlu") == 1);
+    REQUIRE(count(log, "LU backend summary [gtlu") == 1);
     REQUIRE(count(log, "ERROR") == 0);
     h.resetThreadScheduler(true);
   }
 }
 #endif
 
+#ifndef HIGHS_WITH_GTLU
 TEST_CASE("LuBackend-gtlu-unavailable-error", "[highs_lu_backend]") {
   for (const char* backend : {"gtlu", "gtlu_basis"}) {
     Highs h;
