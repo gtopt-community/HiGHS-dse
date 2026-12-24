@@ -389,6 +389,8 @@ TEST_CASE("test-ipm-interrupt-in-crossover", "[highs_ipx]") {
     std::string solver;
     std::string hipo_engine;
   };
+  // Runs with one thread
+  Highs::resetGlobalScheduler(true);
   std::vector<Engine> engines = {{kIpxString, kHipoEngineV1}};
 #ifdef HIPO
   engines.push_back({kHipoString, kHipoEngineV1});

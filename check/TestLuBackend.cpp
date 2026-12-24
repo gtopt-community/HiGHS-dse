@@ -719,6 +719,21 @@ TEST_CASE("LuBackend-lp-equivalence", "[highs_lu_backend]") {
     }
   }
 
+#ifdef HIGHS_WITH_GTLU
+  // The debug checks do not take the data of HFactor for that of the backend
+  for (const std::string backend : {"gtlu", "gtlu_basis"}) {
+    Highs h;
+    h.setOptionValue("output_flag", kDevRun);
+    h.setOptionValue("presolve", kHighsOffString);
+    h.setOptionValue("simplex_lu_backend", backend);
+    h.setOptionValue("highs_debug_level", 2);
+    REQUIRE(h.passModel(deg_lp) == HighsStatus::kOk);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    h.resetThreadScheduler(true);
+  }
+#endif
+
   const HighsLp adv_lp = makeAdverseNetworkLp();
   compareBackendsOnLp(adv_lp, kHighsOffString, kSimplexStrategyDual, 1);
   compareBackendsOnLp(adv_lp, kHighsOnString, kSimplexStrategyPrimal, 2);

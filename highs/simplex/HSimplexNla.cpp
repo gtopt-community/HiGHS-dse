@@ -527,6 +527,8 @@ void HSimplexNla::reportPackValue(const std::string& message,
 HighsDebugStatus HSimplexNla::debugCheckData(const std::string& message) const {
   if (options_->highs_debug_level < kHighsDebugLevelCheap)
     return HighsDebugStatus::kOk;
+  // This checks the data of HFactor, which another backend does not set up
+  if (usingExternalBackend()) return HighsDebugStatus::kOk;
   std::string scale_status;
   if (scale_ == NULL) {
     scale_status = "NULL";
