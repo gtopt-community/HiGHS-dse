@@ -3255,6 +3255,7 @@ TEST_CASE("mip-simplex-scale-strategy-lp-work", "[highs_test_mip_solver]") {
     Highs h;
     h.setOptionValue("output_flag", dev_run);
     h.setOptionValue("threads", 1);
+    h.setOptionValue("mip_rel_gap", 0.0);
     if (strategy >= 0)
       REQUIRE(h.setOptionValue("simplex_scale_strategy", strategy) ==
               HighsStatus::kOk);
@@ -4154,14 +4155,15 @@ TEST_CASE("mip-root-diving-auto", "[highs_test_mip_solver]") {
     REQUIRE(h.getOptionValue(option, value) == HighsStatus::kOk);
     REQUIRE(value == 2);
   }
-  // Auto gives the same solve as the value that it resolves to: off
+  // Auto gives the same solve as the value that it resolves to
   struct Result {
     std::string line;
     int64_t nodes;
     HighsInt iterations;
     double objective;
   };
-  auto solve = [&](const HighsInt dive) {
+  const HighsLp grid = fixedChargeGridLp(8, 2, 1.15);
+  auto solve = [&](const HighsLp& lp, const HighsInt dive) {
     Highs h;
     h.setOptionValue("output_flag", true);
     h.setOptionValue("log_to_console", dev_run);
@@ -4172,7 +4174,7 @@ TEST_CASE("mip-root-diving-auto", "[highs_test_mip_solver]") {
             HighsCallbackInput*, void*) { log += message; },
         nullptr);
     h.startCallback(kCallbackLogging);
-    REQUIRE(h.passModel(fixedChargeGridLp(8, 2, 1.15)) == HighsStatus::kOk);
+    REQUIRE(h.passModel(lp) == HighsStatus::kOk);
     h.setOptionValue("mip_max_nodes", 1);
     h.run();
     Result result;
@@ -4187,15 +4189,47 @@ TEST_CASE("mip-root-diving-auto", "[highs_test_mip_solver]") {
     result.objective = h.getInfo().objective_function_value;
     return result;
   };
-  const Result off = solve(0);
-  const Result automatic = solve(-1);
+  const Result off = solve(grid, 0);
+  const Result automatic = solve(grid, -1);
   REQUIRE(off.line == "");
   REQUIRE(automatic.line.find("Root diving: auto -> off (") == 0);
   REQUIRE(automatic.nodes == off.nodes);
   REQUIRE(automatic.iterations == off.iterations);
   REQUIRE(automatic.objective == off.objective);
-  REQUIRE(solve(1).line == "Root diving: early -> early");
-  REQUIRE(solve(2).line == "Root diving: late -> late");
+  REQUIRE(solve(grid, 1).line == "Root diving: early -> early");
+  REQUIRE(solve(grid, 2).line == "Root diving: late -> late");
+
+  // The same with an equation "build + not build = 1" for most of the arcs.
+  // The new columns are continuous, so the share is that of the arcs
+  HighsInt num_integer = 0;
+  for (const HighsVarType type : grid.integrality_)
+    num_integer += type == HighsVarType::kInteger;
+  // The smallest number of arcs that is at least 90%
+  const HighsInt num_needed = (9 * num_integer + 9) / 10;
+  for (const HighsInt num_equation : {num_needed - 1, num_needed}) {
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    REQUIRE(h.passModel(grid) == HighsStatus::kOk);
+    HighsInt num_added = 0;
+    for (HighsInt col = 0; col < grid.num_col_ && num_added < num_equation;
+         col++) {
+      if (grid.integrality_[col] != HighsVarType::kInteger) continue;
+      const HighsInt index[] = {col, h.getNumCol()};
+      const double value[] = {1, 1};
+      h.addCol(0, 0, 1, 0, nullptr, nullptr);
+      h.addRow(1, 1, 2, index, value);
+      num_added++;
+    }
+    const bool expect_early = num_equation == num_needed;
+    const Result with_equations = solve(h.getLp(), -1);
+    REQUIRE(with_equations.line.find(expect_early
+                                         ? "Root diving: auto -> early ("
+                                         : "Root diving: auto -> off (") == 0);
+    const Result resolved = solve(h.getLp(), expect_early ? 1 : 0);
+    REQUIRE(with_equations.nodes == resolved.nodes);
+    REQUIRE(with_equations.iterations == resolved.iterations);
+    REQUIRE(with_equations.objective == resolved.objective);
+  }
 }
 
 TEST_CASE("presolve-scaled-row-activity", "[highs_test_mip_solver]") {

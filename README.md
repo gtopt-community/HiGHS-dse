@@ -137,8 +137,9 @@ and both rounding to nearest and fixing the columns at zero (RENS) give
 infeasible problems. Not used in sub-MIPs. The log has a line with the
 requested and the resolved value.
 
-- -1: auto. The value is chosen from the structure of the model only. At present
-  it always resolves to off.
+- -1: auto. 1 if at least 90 % of the integer columns are in an equality row,
+  as in unit commitment or network design with a degree or type equation per
+  build decision, otherwise off. Rounding one of them makes others move.
 - 1: before root separation. On network expansion MIPs of about 10^5 columns it
   found a solution within two minutes where the default had none after more than
   four. A dive that finds nothing changes the path of the solve, like another

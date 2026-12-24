@@ -2220,6 +2220,33 @@ static void clockOff(HighsProfiling* profiling) {
   if (clock2_running) profiling->stop(kMipClockEvaluateRootNode2);
 }
 
+// Share of the integer columns that are not fixed and have an entry in an
+// equality row; 0 if there are no such columns
+static double shareOfIntegersInEquations(const HighsLp& lp) {
+  std::vector<char> in_equation(lp.num_col_, 0);
+  const HighsSparseMatrix& matrix = lp.a_matrix_;
+  const bool colwise = matrix.isColwise();
+  const HighsInt num_vec = colwise ? lp.num_col_ : lp.num_row_;
+  for (HighsInt vec = 0; vec < num_vec; vec++) {
+    for (HighsInt el = matrix.start_[vec]; el < matrix.start_[vec + 1]; el++) {
+      const HighsInt col = colwise ? vec : matrix.index_[el];
+      const HighsInt row = colwise ? matrix.index_[el] : vec;
+      if (matrix.value_[el] != 0 && lp.row_lower_[row] == lp.row_upper_[row])
+        in_equation[col] = 1;
+    }
+  }
+  HighsInt num_integer = 0;
+  HighsInt num_in_equation = 0;
+  for (HighsInt col = 0; col < lp.num_col_; col++) {
+    if (lp.integrality_[col] != HighsVarType::kInteger ||
+        lp.col_lower_[col] == lp.col_upper_[col])
+      continue;
+    num_integer++;
+    num_in_equation += in_equation[col];
+  }
+  return num_integer ? static_cast<double>(num_in_equation) / num_integer : 0;
+}
+
 void HighsMipSolverData::resolveRootDiving() {
   root_diving = kMipRootDivingOff;
   if (mipsolver.submip) return;
@@ -2233,8 +2260,15 @@ void HighsMipSolverData::resolveRootDiving() {
   };
   std::string reason;
   if (requested == kMipRootDivingAuto) {
-    // Any rule must be deterministic and only use the structure of the model
-    reason = " (no rule for the structure of the model yet)";
+    // Rounding an integer column of an equation makes others move, which
+    // rounding heuristics rarely repair and the LPs of the dive do. The rule
+    // must be deterministic, so it only uses the structure of the model
+    const double kMinShareInEquations = 0.9;
+    const double share = shareOfIntegersInEquations(*mipsolver.orig_model_);
+    if (share >= kMinShareInEquations) root_diving = kMipRootDivingEarly;
+    reason = highsFormatToString(
+        " (%.1f%% of the integer columns are in equations, %g%% needed)",
+        100 * share, 100 * kMinShareInEquations);
   } else {
     root_diving = requested;
   }
