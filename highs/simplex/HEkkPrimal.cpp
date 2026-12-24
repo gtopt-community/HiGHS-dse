@@ -10,6 +10,8 @@
  */
 #include "simplex/HEkkPrimal.h"
 
+#include <algorithm>
+
 #include "../extern/pdqsort/pdqsort.h"
 #include "simplex/HEkkDual.h"
 #include "simplex/SimplexTimer.h"
@@ -1209,59 +1211,62 @@ void HEkkPrimal::phase1ChooseRow() {
     return;
   }
 
-  // Now sort the relaxed theta to find the final break point. TODO:
-  // Consider partial sort. Or heapify [O(n)] and then pop k points
-  // [kO(log(n))].
-
+  // Go through the relaxed theta in increasing order to find the final break
+  // point. Usually it is among the first few, so sort only as many as needed:
+  // the order, and so the result, is that of a full sort
   analysis->simplexTimerStart(Chuzr2Clock);
-  pdqsort(ph1SorterR.begin(), ph1SorterR.end());
-  double dMaxTheta = ph1SorterR[0].first;
+  const size_t num_break = ph1SorterR.size();
+  size_t num_sorted = 0;
+  size_t num_sort = 32;
+  double dMaxTheta = kHighsInf;
   double dGradient = fabs(theta_dual);
-  for (const auto& candidate : ph1SorterR) {
-    double dMyTheta = candidate.first;
-    HighsInt index = candidate.second;
+  for (size_t i = 0; i < num_break; i++) {
+    if (i == num_sorted) {
+      const auto begin = ph1SorterR.begin() + num_sorted;
+      if (num_sort < num_break - num_sorted) {
+        std::nth_element(begin, begin + num_sort, ph1SorterR.end());
+        num_sorted += num_sort;
+        num_sort *= 4;
+      } else {
+        num_sorted = num_break;
+      }
+      pdqsort(begin, ph1SorterR.begin() + num_sorted);
+      if (i == 0) dMaxTheta = ph1SorterR[0].first;
+    }
+    HighsInt index = ph1SorterR[i].second;
     HighsInt iRow = index >= 0 ? index : index + num_row;
     dGradient -= fabs(col_aq.array[iRow]);
     // Stop when the gradient start to decrease
-    if (dGradient <= 0) {
-      break;
-    }
-    dMaxTheta = dMyTheta;
+    if (dGradient <= 0) break;
+    dMaxTheta = ph1SorterR[i].first;
   }
 
   // Find out the biggest possible alpha for pivot
-  pdqsort(ph1SorterT.begin(), ph1SorterT.end());
   double dMaxAlpha = 0.0;
-  size_t iLast = ph1SorterT.size();
-  for (size_t i = 0; i < ph1SorterT.size(); i++) {
-    double dMyTheta = ph1SorterT[i].first;
-    HighsInt index = ph1SorterT[i].second;
+  for (const auto& candidate : ph1SorterT) {
+    // Ignore those for which the theta is too large
+    if (candidate.first > dMaxTheta) continue;
+    HighsInt index = candidate.second;
     HighsInt iRow = index >= 0 ? index : index + num_row;
-    double dAbsAlpha = fabs(col_aq.array[iRow]);
-    // Stop when the theta is too large
-    if (dMyTheta > dMaxTheta) {
-      iLast = i;
-      break;
-    }
-    // Update the maximal possible alpha
-    if (dMaxAlpha < dAbsAlpha) {
-      dMaxAlpha = dAbsAlpha;
-    }
+    dMaxAlpha = std::max(fabs(col_aq.array[iRow]), dMaxAlpha);
   }
 
-  // Finally choose a pivot with good enough alpha, working backwards
+  // Finally choose the pivot with the largest theta (and index, for ties)
+  // among those with good enough alpha
   row_out = kNoRowChosen;
   variable_out = -1;
   move_out = 0;
-  for (size_t i = iLast; i > 0; i--) {
-    HighsInt index = ph1SorterT[i - 1].second;
+  const std::pair<double, HighsInt>* chosen = nullptr;
+  for (const auto& candidate : ph1SorterT) {
+    if (candidate.first > dMaxTheta) continue;
+    if (chosen && candidate < *chosen) continue;
+    HighsInt index = candidate.second;
     HighsInt iRow = index >= 0 ? index : index + num_row;
-    double dAbsAlpha = fabs(col_aq.array[iRow]);
-    if (dAbsAlpha > dMaxAlpha * 0.1) {
-      row_out = iRow;
-      move_out = index >= 0 ? 1 : -1;
-      break;
-    }
+    if (fabs(col_aq.array[iRow]) > dMaxAlpha * 0.1) chosen = &candidate;
+  }
+  if (chosen) {
+    row_out = chosen->second >= 0 ? chosen->second : chosen->second + num_row;
+    move_out = chosen->second >= 0 ? 1 : -1;
   }
   analysis->simplexTimerStop(Chuzr2Clock);
 }
