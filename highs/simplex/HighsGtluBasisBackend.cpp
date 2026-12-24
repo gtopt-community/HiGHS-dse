@@ -13,11 +13,14 @@
 #ifdef HIGHS_WITH_GTLU
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <gtlu/basis_lu.hpp>
+#include <memory>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -115,11 +118,17 @@ struct HighsGtluBasisBackend::Impl {
   mutable gtlu::BasisLu basis_lu_;
   std::vector<HighsInt> basis_order_;
 
+  // Names this backend and its matrix, for saved factors: another value
+  // for each backend, set-up and change of rows or columns
+  static uint64_t newMatrixId() {
+    static std::atomic<uint64_t> last{0};
+    return ++last;
+  }
+  uint64_t matrix_id_ = newMatrixId();
+
   // An entering-column FTRAN (packFlag) since the last update: BasisLu
   // saved its spike, which the Forrest-Tomlin update consumes
   mutable bool last_in_valid_ = false;
-  // Scatter buffer of setInvert's column check (all zero between calls)
-  std::vector<double> col_check_;
 
   // Solves of HVectors longer than the basis (see solveHVector)
   mutable gtlu::SparseVec fit_;
@@ -191,6 +200,7 @@ struct HighsGtluBasisBackend::Impl {
     build_a_start_ = a_start_;
     build_a_value_ = a_value_;
     build_num_col_ = num_col_;
+    solve_scale_ = nullptr;  // an INVERT is made in the space of the matrix
     const HighsInt n = num_row_;
     std::vector<double> b(n, 0.0);
     for (HighsInt i = 0; i < n; i++) b[i] = 1.0 + static_cast<double>(i % 7);
@@ -246,22 +256,10 @@ struct HighsGtluBasisBackend::Impl {
 
   // max_i |(B x - b)_i| / (1 + max|b| + max|B||x|) for ftran,
   // the same with B^T for btran.  x, b dense of size n.
-  // With a solve scale the factor's matrix is either the scaled copy
-  // or the unscaled one: the smaller residual of the two readings.
+  // The matrix is read in the space of the factor (see forFactorColumn):
+  // a factor of the matrix in the other space is an error to report.
   double residual(const std::vector<double>& b, const std::vector<double>& x,
                   const bool transpose) const {
-    const double r0 = residualOnce(b, x, transpose);
-    if (solve_scale_ == nullptr || !(r0 > 1e-9)) return r0;
-    const HighsScale* sc = solve_scale_;
-    solve_scale_ = nullptr;
-    const double r1 = residualOnce(b, x, transpose);
-    solve_scale_ = sc;
-    return std::min(r0, r1);
-  }
-
-  double residualOnce(const std::vector<double>& b,
-                      const std::vector<double>& x,
-                      const bool transpose) const {
     const HighsInt n = num_row_;
     double bmax = 0.0, ax = 0.0, rmax = 0.0;
     for (HighsInt i = 0; i < n; i++) bmax = std::max(bmax, std::fabs(b[i]));
@@ -999,87 +997,37 @@ struct HighsGtluBasisBackend::Impl {
     return diag_.last_condest;
   }
 
-  // The saved INVERT is B_k itself: slot j holds the [A | I] column of
-  // the variable HEkk has basic in row j.  A Forrest-Tomlin update
-  // replaces slot p by the entering column and HEkk puts the entering
-  // variable in basicIndex_[p], so basic_index_ (never the order of the
-  // last build, which still lists the leaving variables) names B_k.
+  // The factor that getInvert() saves, with the updates since its INVERT
+  struct SavedFactor {
+    gtlu::BasisLu basis_lu;
+    std::vector<HighsInt> basis_order;
+    uint64_t matrix_id = 0;
+    HighsInt basis_matrix_num_el = 0;
+    HighsInt updates_since_build = 0;
+  };
+
+  // Saves the factor itself, as HFactor does. It must not be made again
+  // from the matrix: between solves HiGHS has the LP unscaled in place,
+  // but the factor that HEkk works with is of the scaled basis matrix.
+  // u_pivot_index is the basis of the factor: HEkk puts the entering
+  // variable of each update in basicIndex_, while basis_order_ is still
+  // the basis of the last INVERT.  matrix_id refuses the factor after a
+  // change of the LP or of the backend
   InvertibleRepresentation getInvert() const {
     InvertibleRepresentation inv;
     const HighsInt n = num_row_;
-    inv.u_start.assign(std::max(n, HighsInt{0}) + 1, 0);
-    inv.pf_start.push_back(0);
-    if (n <= 0 || basic_index_ == nullptr) return inv;
+    if (n <= 0 || basic_index_ == nullptr || rank_deficiency_ > 0 ||
+        !basis_lu_.factored())
+      return inv;  // an empty INVERT, which setInvert refuses
     inv.u_pivot_index.assign(basic_index_, basic_index_ + n);
-    inv.u_pivot_lookup.assign(num_col_ + num_row_, -1);
-    for (HighsInt j = 0; j < n; j++) {
-      const HighsInt var = basic_index_[j];
-      if (var < 0 || var >= num_col_ + num_row_) {
-        // Not a basis of this LP: an empty INVERT that setInvert refuses
-        inv.u_pivot_index.clear();
-        inv.u_index.clear();
-        inv.u_value.clear();
-        return inv;
-      }
-      inv.u_pivot_lookup[var] = j;
-      forBasisColumn(var, [&](const HighsInt r, const double v) {
-        inv.u_index.push_back(r);
-        inv.u_value.push_back(v);
-      });
-      inv.u_start[j + 1] = static_cast<HighsInt>(inv.u_index.size());
-    }
+    auto saved = std::make_shared<SavedFactor>();
+    saved->basis_lu = basis_lu_;
+    saved->basis_order = basis_order_;
+    saved->matrix_id = matrix_id_;
+    saved->basis_matrix_num_el = basis_matrix_num_el_;
+    saved->updates_since_build = updates_since_build_;
+    inv.backend_factor = std::move(saved);
     return inv;
-  }
-
-  // Is `invert` B for HEkk's restored basis (basic_index_) and the
-  // current matrix?  O(nnz(B)): the factorization dominates.
-  bool invertMatchesBasis(const InvertibleRepresentation& invert) {
-    const HighsInt n = num_row_;
-    if (static_cast<HighsInt>(invert.u_pivot_index.size()) != n ||
-        static_cast<HighsInt>(invert.u_start.size()) != n + 1 ||
-        invert.u_index.size() != invert.u_value.size() ||
-        invert.u_start[0] != 0 ||
-        static_cast<size_t>(invert.u_start[n]) != invert.u_index.size()) {
-      return false;
-    }
-    col_check_.assign(n, 0.0);
-    bool ok = true;
-    for (HighsInt j = 0; j < n && ok; j++) {
-      const HighsInt var = basic_index_[j];
-      if (invert.u_pivot_index[j] != var || var < 0 ||
-          var >= num_col_ + num_row_) {
-        ok = false;
-        break;
-      }
-      const HighsInt s0 = invert.u_start[j];
-      const HighsInt s1 = invert.u_start[j + 1];
-      if (s1 < s0) {
-        ok = false;
-        break;
-      }
-      for (HighsInt k = s0; k < s1; k++) {
-        const HighsInt r = invert.u_index[k];
-        if (r < 0 || r >= n || col_check_[r] != 0.0 ||
-            invert.u_value[k] == 0.0) {
-          ok = false;
-          break;
-        }
-        col_check_[r] = invert.u_value[k];
-      }
-      HighsInt count = 0;
-      if (ok) {
-        forBasisColumn(var, [&](const HighsInt r, const double v) {
-          count++;
-          if (r < 0 || r >= n || col_check_[r] != v) ok = false;
-        });
-        if (count != s1 - s0) ok = false;
-      }
-      for (HighsInt k = s0; k < s1; k++) {
-        const HighsInt r = invert.u_index[k];
-        if (r >= 0 && r < n) col_check_[r] = 0.0;
-      }
-    }
-    return ok;
   }
 
   // Restores the factor of HEkk's restored basis.  HEkk::getIterate has
@@ -1091,30 +1039,27 @@ struct HighsGtluBasisBackend::Impl {
     if (n <= 0) return true;
     last_in_valid_ = false;
     refactor_info_.clear();
-    if (basic_index_ == nullptr || num_basic_ < n || a_start_ == nullptr ||
-        !invertMatchesBasis(invert)) {
+    const SavedFactor* saved =
+        static_cast<const SavedFactor*>(invert.backend_factor.get());
+    if (saved == nullptr || basic_index_ == nullptr || num_basic_ < n ||
+        saved->matrix_id != matrix_id_ ||
+        static_cast<HighsInt>(invert.u_pivot_index.size()) != n ||
+        !std::equal(invert.u_pivot_index.begin(), invert.u_pivot_index.end(),
+                    basic_index_)) {
       basis_lu_ = gtlu::BasisLu(basis_opts_);
       force_repivot_ = true;
       return false;
     }
-    resetBasisColumns();
-    const auto t0 = Clock::now();
-    auto res = basis_lu_.factor(matrixView(), basicView());
-    diag_.factor_seconds += elapsedSeconds(t0);
-    diag_.num_factorizations++;
-    if (!res) {
-      // Singular B: HEkk's own INVERT repairs it and fixes nonbasicFlag_
-      basis_lu_ = gtlu::BasisLu(basis_opts_);
-      force_repivot_ = true;
-      return false;
-    }
-    basis_order_.assign(basic_index_, basic_index_ + n);
-    updates_since_build_ = 0;
-    verifyAfterFactor(2);
+    basis_lu_ = saved->basis_lu;
+    // Options set since, for the next INVERT
+    basis_lu_.set_options(basis_opts_);
+    basis_order_ = saved->basis_order;
+    basis_matrix_num_el_ = saved->basis_matrix_num_el;
+    updates_since_build_ = saved->updates_since_build;
+    build_kind_ = 2;
     row_with_no_pivot_.clear();
     var_with_no_pivot_.clear();
     rank_deficiency_ = 0;
-    force_repivot_ = false;
     updateFactorStats();
     refactor_info_.use = true;
     refactor_info_.build_synthetic_tick = build_synthetic_tick_;
@@ -1134,6 +1079,7 @@ void HighsGtluBasisBackend::setup(
     HighsInt* basic_index, const double pivot_threshold,
     const double pivot_tolerance, const HighsLogOptions* log_options,
     const bool, const HighsInt) {
+  impl_->matrix_id_ = Impl::newMatrixId();
   impl_->num_col_ = num_col;
   impl_->num_row_ = num_row;
   impl_->num_basic_ = num_basic;
@@ -1238,14 +1184,17 @@ void HighsGtluBasisBackend::setTimeLimit(const double time_limit) {
 }
 
 void HighsGtluBasisBackend::addCols(const HighsInt num_new_col) {
+  impl_->matrix_id_ = Impl::newMatrixId();
   impl_->num_col_ += num_new_col;
 }
 
 void HighsGtluBasisBackend::deleteNonbasicCols(const HighsInt num_deleted_col) {
+  impl_->matrix_id_ = Impl::newMatrixId();
   impl_->num_col_ -= num_deleted_col;
 }
 
 void HighsGtluBasisBackend::addRows(const HighsSparseMatrix* ar_matrix) {
+  impl_->matrix_id_ = Impl::newMatrixId();
   impl_->num_row_ = ar_matrix->num_row_;
   impl_->num_basic_ = impl_->num_row_;
   impl_->a_start_ = ar_matrix->start_.data();

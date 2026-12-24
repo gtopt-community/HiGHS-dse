@@ -61,6 +61,11 @@ struct InvertibleRepresentation {
   std::vector<double> pf_value;
   std::vector<HighsInt> pf_pivot_index;
   std::vector<double> pf_pivot_value;
+
+  // Factor of an LU backend other than HFactor, which only that backend
+  // can read (HighsLuBackend::getInvert): never changed once saved, so
+  // copies of this struct share it
+  std::shared_ptr<const void> backend_factor;
   void clear();
 };
 

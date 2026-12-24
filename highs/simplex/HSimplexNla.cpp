@@ -208,11 +208,18 @@ void HSimplexNla::ftran(HVector& rhs, const double expected_density,
   applyBasisMatrixColScale(rhs);
 }
 
+const HighsScale* HSimplexNla::solveScaleOfBackend() const {
+  // The LU backend has either the matrix of the LP, unscaled in place when
+  // scale_ is set, or a scaled copy of it, which is in the factor's space
+  return lu_backend_->getAvalue() == lp_->a_matrix_.value_.data() ? scale_
+                                                                  : nullptr;
+}
+
 void HSimplexNla::btranInScaledSpace(
     HVector& rhs, const double expected_density,
     HighsTimerClock* factor_timer_clock_pointer) const {
   if (lu_backend_) {
-    lu_backend_->setSolveScale(scale_);
+    lu_backend_->setSolveScale(solveScaleOfBackend());
     lu_backend_->btran(rhs, expected_density, factor_timer_clock_pointer);
   } else {
     factor_.btranCall(rhs, expected_density, factor_timer_clock_pointer);
@@ -223,7 +230,7 @@ void HSimplexNla::ftranInScaledSpace(
     HVector& rhs, const double expected_density,
     HighsTimerClock* factor_timer_clock_pointer) const {
   if (lu_backend_) {
-    lu_backend_->setSolveScale(scale_);
+    lu_backend_->setSolveScale(solveScaleOfBackend());
     lu_backend_->ftran(rhs, expected_density, factor_timer_clock_pointer);
   } else {
     factor_.ftranCall(rhs, expected_density, factor_timer_clock_pointer);

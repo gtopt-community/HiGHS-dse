@@ -2682,6 +2682,7 @@ void HFactor::setInvert(const InvertibleRepresentation& invert) {
 }
 
 void InvertibleRepresentation::clear() {
+  this->backend_factor.reset();
   this->l_pivot_index.clear();
   this->l_pivot_lookup.clear();
   this->l_start.clear();
