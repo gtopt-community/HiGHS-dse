@@ -911,6 +911,9 @@ void HEkkPrimal::iterate() {
   // rebuild_reason = kRebuildReasonSyntheticClockSaysInvert is
   // set in updateFactor() if it is considered to be more efficient to
   // reinvert.
+  //
+  // rebuild_reason = kRebuildReasonPossiblySingularBasis is set in
+  // updateFactor() if the LU update was refused
   update();
   // Force rebuild if there are no infeasibilities in phase 1
   if (!ekk_instance_.info_.num_primal_infeasibilities &&
@@ -922,6 +925,7 @@ void HEkkPrimal::iterate() {
       rebuild_reason == kRebuildReasonPossiblyPhase1Feasible ||
       rebuild_reason == kRebuildReasonPrimalInfeasibleInPrimalSimplex ||
       rebuild_reason == kRebuildReasonSyntheticClockSaysInvert ||
+      rebuild_reason == kRebuildReasonPossiblySingularBasis ||
       rebuild_reason == kRebuildReasonUpdateLimitReached;
   if (!ok_rebuild_reason) {
     highsLogDev(ekk_instance_.options_->log_options, HighsLogType::kWarning,
