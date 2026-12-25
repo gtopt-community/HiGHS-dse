@@ -63,6 +63,7 @@ struct Parameters : public ipx_parameters {
     no_progress_crossover_tol = 1e-3;
     crossover_start_max_optimal_iter = -1;
     crossover_start_max_residual_factor = 10.0;
+    accept_starting_point = 0;
   }
 
   Parameters(const ipx_parameters& p) : ipx_parameters(p) {}

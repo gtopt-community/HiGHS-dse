@@ -381,7 +381,8 @@ isFailure Solver::correctors() {
   return false;
 }
 
-isFailure Solver::prepareIpx(const double start_crossover_tol) {
+isFailure Solver::prepareIpx(const double start_crossover_tol,
+                             const bool accept_starting_point) {
   assert(!model_.qp());
 
   ipx::Parameters ipx_param;
@@ -410,6 +411,7 @@ isFailure Solver::prepareIpx(const double start_crossover_tol) {
       options_.crossover_start_max_optimal_iter;
   ipx_param.crossover_start_max_residual_factor =
       options_.crossover_start_max_residual_factor;
+  ipx_param.accept_starting_point = accept_starting_point;
   ipx_lps_.SetParameters(ipx_param);
 
   ipx_lps_.SetCallback(control_.callback());
@@ -505,10 +507,17 @@ bool Solver::useCrossoverShortcut() {
     reason = "HiPO did not stop optimal";
   else if (infeas_drop <= 0)
     reason = "the point is not feasible and optimal";
-  else if (infeas_drop < options_.crossover_tol)
-    reason = "IPX accepts the point without it";
   else if (infeas_drop > tol)
     reason = "the infeasibility after dropping is too large";
+  // Below start_crossover_tolerance IPX normally accepts the point itself, and
+  // the shortcut is used only if it does not: see crossoverWithIpx
+  if (!reason && infeas_drop < options_.crossover_tol) {
+    logger_.print(
+        "Crossover start: infeasibility after dropping %.2e is below "
+        "start_crossover_tolerance %.2e\n",
+        infeas_drop, options_.crossover_tol);
+    return true;
+  }
   logger_.print(
       "Crossover shortcut %s: infeasibility after dropping %.2e, "
       "start_crossover_tolerance %.2e, shortcut tolerance %.2e%s%s\n",
@@ -562,12 +571,28 @@ void Solver::crossoverWithIpx() {
   // Hipo status_1 is optimal. If ipx fails, leave current hipo status,
   // because optimal without crossover is better than failed status.
   if (useCrossoverShortcut()) {
-    // IPX accepts the point when its infeasibility after dropping is within
-    // the shortcut tolerance, so normally runs crossover at once
-    if (prepareIpx(options_.crossover_shortcut_tol)) return;
+    // HiPO has checked that the point is feasible, optimal and within the
+    // shortcut tolerance after dropping. The norms of IPX's own check are
+    // different, so it can refuse a point close to a tolerance: then its
+    // iterations start from a point that is already converged, make no progress
+    // and can take very long. So IPX has to accept the point
+    const bool above_crossover_tol = it_->infeas_drop >= options_.crossover_tol;
+    if (prepareIpx(above_crossover_tol ? options_.crossover_shortcut_tol : 0,
+                   true))
+      return;
     if (prepareIpxStartingPoint()) return;
     ipx_lps_.Solve();
     info_.ipx_info = ipx_lps_.GetInfo();
+    const bool ipx_refused = info_.ipx_info.starting_point_accepted != 0;
+    if (!above_crossover_tol) {
+      if (!ipx_refused) {
+        // IPX accepts the point by its own check: no shortcut
+        setStatusFromIpxCrossover();
+        return;
+      }
+      logger_.print(
+          "Crossover shortcut used: IPX refuses the point by its own check\n");
+    }
     const bool crossover_basis =
         info_.ipx_info.status_crossover == IPX_STATUS_optimal ||
         info_.ipx_info.status_crossover == IPX_STATUS_imprecise;

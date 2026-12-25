@@ -610,6 +610,8 @@ void LpSolver::RunMainIPM(IPM& ipm) {
     if (control_.run_crossover() != 0)
         ipm.max_optimal_iter(control_.crossover_start_max_optimal_iter(),
                              control_.crossover_start_max_residual_factor());
+    ipm.accept_start(control_.accept_starting_point() != 0 &&
+                     control_.run_crossover() != 0 && x_start_.size() != 0);
     ipm.Driver(&kkt, iterate_.get(), &info_);
     info_.time_ipm2 = timer.Elapsed();
 }

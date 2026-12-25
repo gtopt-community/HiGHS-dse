@@ -100,6 +100,8 @@ std::ostream& operator<<(std::ostream& os, const Info& info) {
     dump(os, "time_primal_push", fix2(info.time_primal_push));
     dump(os, "time_crossover_cleanup", fix2(info.time_crossover_cleanup));
 
+    dump(os, "starting_point_accepted", info.starting_point_accepted);
+
     return os;
 }
 

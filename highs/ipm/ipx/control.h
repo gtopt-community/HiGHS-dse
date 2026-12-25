@@ -94,6 +94,9 @@ public:
     double crossover_start_max_residual_factor() const {
         return parameters_.crossover_start_max_residual_factor;
     }
+    ipxint accept_starting_point() const {
+        return parameters_.accept_starting_point;
+    }
     ipxint switchiter() const { return parameters_.switchiter; }
     ipxint stop_at_switch() const { return parameters_.stop_at_switch; }
     ipxint update_heuristic() const { return parameters_.update_heuristic; }

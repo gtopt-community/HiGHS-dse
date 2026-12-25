@@ -43,6 +43,8 @@ public:
         max_optimal_iter_ = i;
         max_optimal_residual_factor_ = residual_factor;
     }
+    // gtopt fork: stop optimal at the starting iterate, whatever its residuals
+    void accept_start(bool accept) { accept_start_ = accept; }
     void PrintHeader();
 
 private:
@@ -91,6 +93,7 @@ private:
     Int maxiter_{-1};
     Int max_optimal_iter_{-1};
     double max_optimal_residual_factor_{10.0};
+    bool accept_start_{false};
 
     // indicators of centrality for centring steps
     double centring_ratio{0.0};

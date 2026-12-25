@@ -83,6 +83,10 @@ struct ipx_parameters {
     /* The limit above applies only when the relative residuals after
        dropping are at most this factor times start_crossover_tol. */
     double crossover_start_max_residual_factor;
+    /* When nonzero, the caller has checked the loaded starting point: the
+       main IPM makes no iteration from it, and crossover starts from it even
+       if the check of the IPM would refuse it (gtopt fork). */
+    ipxint accept_starting_point;
 };
 
 #ifdef __cplusplus

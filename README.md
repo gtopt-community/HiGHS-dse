@@ -86,6 +86,11 @@ reproducible), IPX continues from HiPO's final point as without the shortcut
 whether the shortcut was used, why not, and how the clean-up ended. On an LP
 with about 1M rows it took the solve from 3600 s without a solution to
 610 s.
+Below `start_crossover_tolerance` IPX normally accepts HiPO's point itself,
+but its check uses other norms than HiPO's, so it can refuse a point close to
+the tolerance and then iterate without progress. IPX now has to accept a point
+that HiPO has checked: the shortcut, with the same fall-back, also covers that
+case. A point that both accept is solved as before.
 
 Clean-up after an imprecise IPM crossover: since dse.6 the default of
 `ipm_cleanup_simplex_strategy` is **4** (primal simplex); -1 uses

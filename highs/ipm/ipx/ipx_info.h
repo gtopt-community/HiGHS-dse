@@ -109,6 +109,10 @@ struct ipx_info {
     double time_dual_push;          /* dual push phase of crossover */
     double time_primal_push;        /* primal push phase of crossover */
     double time_crossover_cleanup;  /* recompute + evaluate basic solution */
+
+    /* starting point that the check of the IPM refuses, accepted because of
+       parameter accept_starting_point? (gtopt fork, appended: additive) */
+    ipxint starting_point_accepted;
 };
 
 #ifdef __cplusplus

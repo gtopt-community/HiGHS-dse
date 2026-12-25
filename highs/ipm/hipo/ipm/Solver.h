@@ -186,8 +186,10 @@ class Solver {
   // ===================================================================================
   // Interface with IPX
   // ===================================================================================
-  // A positive start_crossover_tol replaces options_.crossover_tol
-  isFailure prepareIpx(const double start_crossover_tol = 0);
+  // A positive start_crossover_tol replaces options_.crossover_tol. With
+  // accept_starting_point IPX makes no iteration from the point it is given
+  isFailure prepareIpx(const double start_crossover_tol = 0,
+                       const bool accept_starting_point = false);
   // Whether crossover starts from HiPO's point without IPX iterations
   bool useCrossoverShortcut();
   void setStatusFromIpxCrossover();

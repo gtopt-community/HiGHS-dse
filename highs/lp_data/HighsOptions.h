@@ -1122,7 +1122,8 @@ class HighsOptions : public HighsOptionsStruct {
         "infeasibility after dropping to complementarity is above "
         "start_crossover_tolerance "
         "and at most this value, crossover starts from HiPO's point without "
-        "IPX iterations. 0 => off",
+        "IPX iterations; also when it is below start_crossover_tolerance but "
+        "IPX's own check refuses the point. 0 => off",
         advanced, &hipo_crossover_shortcut_tolerance, 0.0, 1e-6, kHighsInf);
     records.push_back(record_double);
 

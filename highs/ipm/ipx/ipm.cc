@@ -55,10 +55,27 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
     // only for the residuals after dropping to reach start_crossover_tol
     const Int max_optimal_iter = max_optimal_iter_;
     Int num_optimal_iter = 0;
+    const bool accept_start = accept_start_;
 
     while (true) {
         if (iterate->term_crit_reached()) {
             info->status_ipm = IPX_STATUS_optimal;
+            break;
+        }
+        // gtopt fork: the caller has checked the starting point, and its
+        // norms are not those of this check
+        if (accept_start) {
+            double pres, dres;
+            iterate->RelativeResidualsFromDropping(&pres, &dres);
+            std::stringstream h_logging_stream;
+            h_logging_stream
+                << " IPM accepts the checked starting point; residuals "
+                << "after dropping primal " << sci2(pres) << ", dual "
+                << sci2(dres) << ", start_crossover_tol "
+                << sci2(control_.start_crossover_tol()) << '\n';
+            control_.hLog(h_logging_stream);
+            info->status_ipm = IPX_STATUS_optimal;
+            info->starting_point_accepted = 1;
             break;
         }
         if (max_optimal_iter >= 0 && iterate->feasible() &&
