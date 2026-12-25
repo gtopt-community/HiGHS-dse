@@ -76,7 +76,8 @@ class HighsPrimalHeuristics {
 
   // Solve the LP that is left when domain fixes all the integer columns, and
   // return whether it is feasible
-  bool solveFixedLp(HighsMipWorker& worker, const HighsDomain& domain);
+  bool solveFixedLp(HighsMipWorker& worker, const HighsDomain& domain,
+                    const int solution_source);
 
   // Move single integer columns of the incumbent as far as its rows allow, in
   // the direction that improves the objective

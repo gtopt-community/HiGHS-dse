@@ -622,6 +622,7 @@ struct HighsOptionsStruct {
   HighsInt mip_heuristic_root_diving;
   HighsInt mip_heuristic_root_improvement;
   HighsInt mip_submip_max_lp_iterations;
+  HighsInt mip_ipm_min_lp_rows;
   bool mip_submip_parent_basis;
   bool mip_submip_stop_at_gap;
   std::string mip_repair_lp_solver;
@@ -840,6 +841,7 @@ struct HighsOptionsStruct {
         mip_heuristic_root_diving(0),
         mip_heuristic_root_improvement(0),
         mip_submip_max_lp_iterations(0),
+        mip_ipm_min_lp_rows(kHighsIInf),
         mip_submip_parent_basis(true),
         mip_submip_stop_at_gap(false),
         mip_repair_lp_solver(kSimplexString),
@@ -1691,6 +1693,14 @@ class HighsOptions : public HighsOptionsStruct {
         "Limit on the simplex, IPM and crossover iterations of each sub-MIP, "
         "including the sub-MIPs that it solves: 0 => no limit",
         advanced, &mip_submip_max_lp_iterations, 0, 0, kHighsIInf);
+    records.push_back(record_int);
+
+    record_int = new OptionRecordInt(
+        "mip_ipm_min_lp_rows",
+        "Number of rows from which the MIP solver uses IPM for LPs that have "
+        "no useful basis: the first LP of a sub-MIP and the LP with fixed "
+        "integers that repairs a solution",
+        advanced, &mip_ipm_min_lp_rows, 0, kHighsIInf, kHighsIInf);
     records.push_back(record_int);
 
     record_bool = new OptionRecordBool(

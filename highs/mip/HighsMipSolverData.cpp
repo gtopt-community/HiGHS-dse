@@ -11,8 +11,10 @@
 #include <sstream>
 
 #include "../extern/pdqsort/pdqsort.h"
+#include "lp_data/HighsLpSolverObject.h"
 #include "lp_data/HighsLpUtils.h"
 #include "lp_data/HighsModelUtils.h"
+#include "lp_data/HighsSolve.h"
 #include "mip/HighsPseudocost.h"
 #include "mip/HighsRedcostFixing.h"
 #include "mip/MipTimer.h"
@@ -1415,8 +1417,14 @@ try_again:
     // tolerances
     bool ipm_feasible = false;
     bool use_simplex = true;
-    const std::string& repair_solver =
-        mipsolver.options_mip_->mip_repair_lp_solver;
+    std::string repair_solver = mipsolver.options_mip_->mip_repair_lp_solver;
+    if (!useIpm(repair_solver) &&
+        mipsolver.orig_model_->num_row_ >=
+            mipsolver.options_mip_->mip_ipm_min_lp_rows)
+      repair_solver = useHipo(*mipsolver.options_mip_, kMipIpmSolverString,
+                              *mipsolver.orig_model_)
+                          ? kHipoString
+                          : kIpxString;
     if (useIpm(repair_solver)) {
       tmpSolver.setOptionValue("solver", repair_solver);
       for (const bool crossover : {false, true}) {

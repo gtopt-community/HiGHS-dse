@@ -13,8 +13,10 @@
 #include "../extern/pdqsort/pdqsort.h"
 #include "io/HighsIO.h"
 #include "lp_data/HConst.h"
+#include "lp_data/HighsLpSolverObject.h"
 #include "lp_data/HighsLpUtils.h"
 #include "lp_data/HighsModelUtils.h"
+#include "lp_data/HighsSolve.h"
 #include "mip/HighsCutGeneration.h"
 #include "mip/HighsDomainChange.h"
 #include "mip/HighsLpRelaxation.h"
@@ -131,6 +133,15 @@ bool HighsPrimalHeuristics::solveSubMip(
           highsBoolToString(submipoptions.output_flag).c_str());
   }
 
+  // Simplex from the basis of this MIP can be slow for a large LP after fixing
+  // many columns
+  const bool large_lp =
+      submip.num_row_ >= mipsolver.options_mip_->mip_ipm_min_lp_rows;
+  if (large_lp && !useIpm(submipoptions.mip_lp_solver))
+    submipoptions.mip_lp_solver =
+        useHipo(submipoptions, kMipIpmSolverString, submip) ? kHipoString
+                                                            : kIpxString;
+
   submipoptions.mip_max_nodes = maxnodes;
   submipoptions.mip_max_stall_nodes = stallnodes;
   submipoptions.mip_pscost_minreliable = 0;
@@ -221,7 +232,7 @@ bool HighsPrimalHeuristics::solveSubMip(
                        std::fabs(lower_bound + mipsolver.model_->offset_));
   }
   submipsolver.tree_only_ = tree_only;
-  if (basis.valid && submipoptions.mip_submip_parent_basis)
+  if (basis.valid && submipoptions.mip_submip_parent_basis && !large_lp)
     submipsolver.rootbasis = &basis;
   HighsPseudocostInitialization pscostinit(worker.getPseudocost(), 1);
   submipsolver.pscostinit = &pscostinit;
@@ -1065,6 +1076,12 @@ bool HighsPrimalHeuristics::tryRoundedPoint(HighsMipWorker& worker,
     }
   }
 
+  // All the integer columns are fixed, so a large LP needs no basis. Without a
+  // useful one, simplex can reach its limit, and then IPM starts from scratch
+  if (integerFeasible && numintcols != mipsolver.numCol() &&
+      mipsolver.numRow() >= mipsolver.options_mip_->mip_ipm_min_lp_rows)
+    return solveFixedLp(worker, localdom, solution_source);
+
   if (numintcols != mipsolver.numCol()) {
     // LP relaxation instantiation
     HighsLpRelaxation lprelax(mipsolver);
@@ -1801,7 +1818,8 @@ bool HighsPrimalHeuristics::oneOpt(HighsMipWorker& worker) {
 }
 
 bool HighsPrimalHeuristics::solveFixedLp(HighsMipWorker& worker,
-                                         const HighsDomain& domain) {
+                                         const HighsDomain& domain,
+                                         const int solution_source) {
   const HighsOptions& mip_options = *mipsolver.options_mip_;
   HighsLp lp = *mipsolver.model_;
   lp.integrality_.clear();
@@ -1811,11 +1829,18 @@ bool HighsPrimalHeuristics::solveFixedLp(HighsMipWorker& worker,
   Highs highs;
   highs.setOptionValue("output_flag", false);
   highs.setOptionValue("threads", mip_options.threads);
-  highs.setOptionValue("solver", mip_options.mip_ipm_solver);
+  highs.setProfiling(mipsolver.profiling_);
+  highs.setOptionValue("solver", useHipo(mip_options, kMipIpmSolverString, lp)
+                                     ? kHipoString
+                                     : kIpxString);
   // Only a feasible point is needed: no basis, so no crossover
   highs.setOptionValue("run_crossover", kHighsOffString);
   highs.setOptionValue("small_matrix_value", mip_options.small_matrix_value);
+  highs.setOptionValue(
+      "time_limit",
+      std::max(mip_options.time_limit - mipsolver.timer_.read(), 0.0));
   highs.passModel(std::move(lp));
+  mipsolver.mipdata_->forwardInterruptToInnerLp(highs, /*may_poll=*/true);
   highs.optimizeLp();
   const HighsInfo& info = highs.getInfo();
   highsLogDev(mip_options.log_options, HighsLogType::kInfo,
@@ -1827,7 +1852,7 @@ bool HighsPrimalHeuristics::solveFixedLp(HighsMipWorker& worker,
               highs.getRunTime());
   if (info.primal_solution_status != kSolutionStatusFeasible) return false;
   addIncumbent(highs.getSolution().col_value, info.objective_function_value,
-               kSolutionSourceHeuristic, worker);
+               solution_source, worker);
   return true;
 }
 
@@ -1922,7 +1947,8 @@ bool HighsPrimalHeuristics::roundAndComplete(HighsMipWorker& worker,
                                          mipdata.incumbent[e.second]) >
                                mipdata.feastol;
                       });
-      if (changed) feasible = solveFixedLp(worker, domain);
+      if (changed)
+        feasible = solveFixedLp(worker, domain, kSolutionSourceHeuristic);
       break;
     }
     for (const HighsInt col : refuted) {
