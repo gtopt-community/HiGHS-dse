@@ -4598,18 +4598,20 @@ TEST_CASE("mip-submip-first-lp", "[highs_test_mip_solver]") {
   // optimal objective
   for (const std::string model : {"egout", "bell5", "flugpl"}) {
     double objective = kHighsInf;
-    for (HighsInt k = 0; k < 4; k++) {
+    for (HighsInt k = 0; k < 5; k++) {
       CAPTURE(model, k);
       Highs highs;
       highs.setOptionValue("output_flag", dev_run);
       highs.setOptionValue("mip_rel_gap", 0.0);
       REQUIRE(highs.getOptions().mip_submip_parent_basis);
+      REQUIRE(!highs.getOptions().mip_submip_stop_at_gap);
       if (k > 0) {
         highs.setOptionValue("mip_submip_parent_basis", false);
         highs.setOptionValue("mip_repair_lp_solver", kIpxString);
       }
       if (k == 2) highs.setOptionValue("mip_lp_solver", kIpxString);
       if (k == 3) highs.setOptionValue("mip_submip_max_lp_iterations", 200);
+      if (k == 4) highs.setOptionValue("mip_submip_stop_at_gap", true);
       REQUIRE(highs.readModel(std::string(HIGHS_DIR) + "/check/instances/" +
                               model + ".mps") == HighsStatus::kOk);
       REQUIRE(highs.run() == HighsStatus::kOk);

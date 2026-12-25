@@ -210,6 +210,16 @@ bool HighsPrimalHeuristics::solveSubMip(
   submipsolver.initialiseTerminator(mipsolver);
   submipsolver.parent_mipdata_ = mipsolver.mipdata_.get();
   submipsolver.max_lp_iterations_ = max_lp_iterations;
+  if (!mipsolver.submip && submipoptions.mip_submip_stop_at_gap) {
+    // The sub-MIP has the objective of this MIP without the offset
+    const double lower_bound = mipsolver.mipdata_->lower_bound;
+    if (lower_bound > -kHighsInf)
+      submipsolver.submip_target_ =
+          lower_bound +
+          std::max(mipsolver.options_mip_->mip_abs_gap,
+                   mipsolver.options_mip_->mip_rel_gap *
+                       std::fabs(lower_bound + mipsolver.model_->offset_));
+  }
   submipsolver.tree_only_ = tree_only;
   if (basis.valid && submipoptions.mip_submip_parent_basis)
     submipsolver.rootbasis = &basis;

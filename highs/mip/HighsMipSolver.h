@@ -164,6 +164,8 @@ class HighsMipSolver {
   }
 
   mutable HighsTimer timer_;
+  // A sub-MIP stops when its objective is not above this value
+  double submip_target_ = -kHighsInf;
   HighsProfiling* profiling_ = nullptr;
 
   void cleanupSolve();

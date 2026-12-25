@@ -3032,6 +3032,13 @@ bool HighsMipSolverData::checkLimits(int64_t nodeOffset) const {
       return true;
     }
   }
+  // A sub-MIP ends when its solution is good enough for the MIP that started it
+  if (mipsolver.submip &&
+      mipsolver.solution_objective_ <= mipsolver.submip_target_) {
+    if (mipsolver.modelstatus_ == HighsModelStatus::kNotset)
+      mipsolver.modelstatus_ = HighsModelStatus::kObjectiveTarget;
+    return true;
+  }
   // Possible termination due to objective being at least as good as
   // the target value
   if (!mipsolver.submip && mipsolver.solution_objective_ < kHighsInf &&

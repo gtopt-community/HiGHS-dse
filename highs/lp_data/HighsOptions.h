@@ -623,6 +623,7 @@ struct HighsOptionsStruct {
   HighsInt mip_heuristic_root_improvement;
   HighsInt mip_submip_max_lp_iterations;
   bool mip_submip_parent_basis;
+  bool mip_submip_stop_at_gap;
   std::string mip_repair_lp_solver;
   bool mip_find_analytic_centre;
   double mip_min_logging_interval;
@@ -840,6 +841,7 @@ struct HighsOptionsStruct {
         mip_heuristic_root_improvement(0),
         mip_submip_max_lp_iterations(0),
         mip_submip_parent_basis(true),
+        mip_submip_stop_at_gap(false),
         mip_repair_lp_solver(kSimplexString),
         mip_find_analytic_centre(false),
         mip_min_logging_interval(0.0),
@@ -1696,6 +1698,13 @@ class HighsOptions : public HighsOptionsStruct {
         "Start the first LP of a sub-MIP with simplex from the basis of the "
         "MIP that it comes from: if false, solve it with mip_lp_solver",
         advanced, &mip_submip_parent_basis, true);
+    records.push_back(record_bool);
+
+    record_bool = new OptionRecordBool(
+        "mip_submip_stop_at_gap",
+        "Stop a sub-MIP of the main MIP when its solution is within the "
+        "optimality tolerances of the main MIP",
+        advanced, &mip_submip_stop_at_gap, false);
     records.push_back(record_bool);
 
     record_string = new OptionRecordString(
