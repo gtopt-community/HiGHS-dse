@@ -56,6 +56,9 @@ class HighsTaskExecutor {
 #endif
 
   std::atomic<int> referenceCount;
+  // stopClaimed: a thread has taken over stopping the workers.  hasStopped:
+  // the workers may leave; see stopWorkerThreads()
+  std::atomic<bool> stopClaimed{false};
   std::atomic<bool> hasStopped{false};
 
   cache_aligned::shared_ptr<HighsSplitDeque::WorkerBunk> workerBunk;
@@ -135,21 +138,33 @@ class HighsTaskExecutor {
   void stopWorkerThreads(bool blocking = false) {
     // Check if stop has been called already.
     auto& executorHandle = threadLocalExecutorHandle();
-    if (executorHandle.ptr == nullptr || hasStopped.exchange(true)) return;
+    if (executorHandle.ptr == nullptr || stopClaimed.exchange(true)) return;
+
+    // only block if called on main thread, otherwise deadlock may occur
+    const bool join = blocking && executorHandle.isMain;
+
+    // Detach while every worker is still alive, that is, before any of them can
+    // see hasStopped or the null task.  glibc's pthread_detach reads the thread
+    // descriptor after it has marked the thread as detached: a worker that
+    // ended in between has released its stack, descriptor included, and that
+    // read faults
+    if (!join) {
+      for (auto& workerThread : workerThreads) {
+        workerThread.detach();
+      }
+    }
+
+    // a worker that has not started yet leaves at once from here on
+    hasStopped = true;
 
     // now inject the null task as termination signal to every worker
     for (auto& workerDeque : workerDeques) {
       workerDeque->injectTaskAndNotify(nullptr);
     }
 
-    // only block if called on main thread, otherwise deadlock may occur
-    if (blocking && executorHandle.isMain) {
+    if (join) {
       for (auto& workerThread : workerThreads) {
         workerThread.join();
-      }
-    } else {
-      for (auto& workerThread : workerThreads) {
-        workerThread.detach();
       }
     }
   }
