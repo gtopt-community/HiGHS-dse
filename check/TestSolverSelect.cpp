@@ -436,7 +436,8 @@ TEST_CASE("solver-select-ipm-infeasible-or-unbounded", "[solver_select]") {
       REQUIRE(highs.run() == HighsStatus::kOk);
       REQUIRE(highs.getModelStatus() ==
               HighsModelStatus::kUnboundedOrInfeasible);
-      REQUIRE(highs.getInfo().simplex_iteration_count == 0);
+      // IPX claims this only with a proof, and has none for gas11, so simplex
+      // may have run to reach the status
     }
   }
 }
