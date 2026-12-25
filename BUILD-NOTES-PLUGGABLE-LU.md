@@ -114,9 +114,9 @@ CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build -G Ninja \
   -DHIGHS_WITH_GTLU=ON -DGTLU_SOURCE_DIR=/path/to/gtopt-lu
 cmake --build build -j8 --target highs highs-bin
 
-# Unit tests (FAST_BUILD=OFF)
+# Unit tests
 CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build-test -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DFAST_BUILD=OFF -DBUILD_TESTING=ON \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DALL_TESTS=ON \
   -DBUILD_SHARED_LIBS=OFF -DHIGHS_WITH_GTLU=ON \
   -DGTLU_SOURCE_DIR=/path/to/gtopt-lu
 cmake --build build-test -j8 --target unit_tests capi_unit_tests highs_extras
