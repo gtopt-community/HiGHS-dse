@@ -191,11 +191,12 @@ to the carried-over path (~0.057 s with Devex, identical objectives).
 CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DFAST_BUILD=ON
 cmake --build build -j8 --target highs          # lib in build/lib
-# unit tests need FAST_BUILD=OFF:
+# unit tests, with FAST_BUILD=ON as released:
 CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build-test \
-  -DCMAKE_BUILD_TYPE=Release -DFAST_BUILD=OFF -DBUILD_TESTING=ON
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DALL_TESTS=ON \
+  -DBUILD_SHARED_LIBS=OFF -DHIPO=ON -DBUILD_OPENBLAS=ON -DHIGHS_WITH_GTLU=ON
 cmake --build build-test -j8 --target unit_tests highs_extras
-./build-test/bin/unit_tests                      # 544/544
+./build-test/bin/unit_tests
 ```
 
 ## Validation (a private feasibility LP, cutresolve_exp.py --iters 15)
