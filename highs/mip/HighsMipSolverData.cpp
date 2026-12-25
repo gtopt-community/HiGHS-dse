@@ -1410,18 +1410,55 @@ try_again:
         use_presolve ? kHighsChooseString : kHighsOffString;
     tmpSolver.setOptionValue("presolve", presolve);
     tmpSolver.passModel(std::move(fixedModel));
-    // Until a good decision can be made on whether to use simplex,
-    // HiPO or IPX to solve an LP without a basis, use simplex
-    tmpSolver.setOptionValue("solver", kSimplexString);
-    tmpSolver.optimizeLp();
-    if (use_presolve &&
-        tmpSolver.getModelStatus() == HighsModelStatus::kSolveError) {
-      tmpSolver.setOptionValue("presolve", kHighsOffString);
+    // Only a feasible point is needed, not a basis, so IPM is used without
+    // crossover
+    bool ipm_feasible = false;
+    bool use_simplex = true;
+    const std::string& repair_solver =
+        mipsolver.options_mip_->mip_repair_lp_solver;
+    if (useIpm(repair_solver)) {
+      tmpSolver.setOptionValue("solver", repair_solver);
+      tmpSolver.setOptionValue("run_crossover", kHighsOffString);
       tmpSolver.optimizeLp();
+      this->total_repair_lp_iterations +=
+          std::max(HighsInt{0}, tmpSolver.getInfo().ipm_iteration_count);
+      if (tmpSolver.getSolution().value_valid) {
+        // The tolerances of the MIP decide, not the status of the IPM
+        std::vector<double> col_value = tmpSolver.getSolution().col_value;
+        std::vector<double> row_value;
+        calculateRowValuesQuad(*mipsolver.orig_model_, col_value, row_value);
+        MipViolation ipm_violation;
+        HighsCDouble ipm_objective = 0;
+        ipm_feasible = mipsolver.solutionFeasible(mipsolver.orig_model_,
+                                                  col_value, &row_value,
+                                                  ipm_violation, ipm_objective);
+      }
+      use_simplex = !ipm_feasible &&
+                    tmpSolver.getModelStatus() != HighsModelStatus::kInfeasible;
+      if (use_simplex) {
+        tmpSolver.setOptionValue("run_crossover", kHighsOnString);
+        tmpSolver.setOptionValue(
+            "time_limit", tmpSolver.getRunTime() +
+                              std::max(mipsolver.options_mip_->time_limit -
+                                           mipsolver.timer_.read(),
+                                       0.1));
+      }
     }
-    this->total_repair_lp_iterations +=
-        tmpSolver.getInfo().simplex_iteration_count;
-    if (tmpSolver.getInfo().primal_solution_status == kSolutionStatusFeasible) {
+    if (use_simplex) {
+      // Until a good decision can be made on whether to use simplex,
+      // HiPO or IPX to solve an LP without a basis, use simplex
+      tmpSolver.setOptionValue("solver", kSimplexString);
+      tmpSolver.optimizeLp();
+      if (use_presolve &&
+          tmpSolver.getModelStatus() == HighsModelStatus::kSolveError) {
+        tmpSolver.setOptionValue("presolve", kHighsOffString);
+        tmpSolver.optimizeLp();
+      }
+      this->total_repair_lp_iterations +=
+          std::max(HighsInt{0}, tmpSolver.getInfo().simplex_iteration_count);
+    }
+    if (ipm_feasible ||
+        tmpSolver.getInfo().primal_solution_status == kSolutionStatusFeasible) {
       this->total_repair_lp_feasible++;
       original_space_solution = tmpSolver.getSolution();
       calculateRowValuesQuad(*mipsolver.orig_model_,

@@ -117,7 +117,9 @@ bool HighsPrimalHeuristics::solveSubMip(
 
   // set limits
   submipoptions.mip_max_leaves = maxleaves;
-  submipoptions.output_flag = false;
+  // Developer log of the sub-MIPs of the main MIP
+  submipoptions.output_flag =
+      !mipsolver.submip && submipoptions.log_dev_level > 2;
 
   const bool allow_submip_log = true;
   if (allow_submip_log && lp.num_col_ == -54 && lp.num_row_ == -172) {
@@ -209,7 +211,8 @@ bool HighsPrimalHeuristics::solveSubMip(
   submipsolver.parent_mipdata_ = mipsolver.mipdata_.get();
   submipsolver.max_lp_iterations_ = max_lp_iterations;
   submipsolver.tree_only_ = tree_only;
-  if (basis.valid) submipsolver.rootbasis = &basis;
+  if (basis.valid && submipoptions.mip_submip_parent_basis)
+    submipsolver.rootbasis = &basis;
   HighsPseudocostInitialization pscostinit(worker.getPseudocost(), 1);
   submipsolver.pscostinit = &pscostinit;
   submipsolver.clqtableinit = &mipsolver.mipdata_->cliquetable;

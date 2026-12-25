@@ -622,6 +622,8 @@ struct HighsOptionsStruct {
   HighsInt mip_heuristic_root_diving;
   HighsInt mip_heuristic_root_improvement;
   HighsInt mip_submip_max_lp_iterations;
+  bool mip_submip_parent_basis;
+  std::string mip_repair_lp_solver;
   bool mip_find_analytic_centre;
   double mip_min_logging_interval;
   std::string mip_lp_solver;
@@ -837,6 +839,8 @@ struct HighsOptionsStruct {
         mip_heuristic_root_diving(0),
         mip_heuristic_root_improvement(0),
         mip_submip_max_lp_iterations(0),
+        mip_submip_parent_basis(true),
+        mip_repair_lp_solver(kSimplexString),
         mip_find_analytic_centre(false),
         mip_min_logging_interval(0.0),
         mip_lp_solver(""),
@@ -1686,6 +1690,21 @@ class HighsOptions : public HighsOptionsStruct {
         "including the sub-MIPs that it solves: 0 => no limit",
         advanced, &mip_submip_max_lp_iterations, 0, 0, kHighsIInf);
     records.push_back(record_int);
+
+    record_bool = new OptionRecordBool(
+        "mip_submip_parent_basis",
+        "Start the first LP of a sub-MIP with simplex from the basis of the "
+        "MIP that it comes from: if false, solve it with mip_lp_solver",
+        advanced, &mip_submip_parent_basis, true);
+    records.push_back(record_bool);
+
+    record_string = new OptionRecordString(
+        "mip_repair_lp_solver",
+        "Solver of the LP with fixed integers that repairs a solution outside "
+        "the tolerances: \"simplex\", or \"ipx\" / \"hipo\" without "
+        "crossover, and then simplex if the point is still infeasible",
+        advanced, &mip_repair_lp_solver, kSimplexString);
+    records.push_back(record_string);
 
     record_bool = new OptionRecordBool("mip_heuristic_run_shifting",
                                        "Use the Shifting heuristic", advanced,
