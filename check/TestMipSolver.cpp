@@ -4516,3 +4516,141 @@ TEST_CASE("issue-3629", "[highs_test_mip_solver]") {
   REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
   solve(highs, kHighsOnString, HighsModelStatus::kOptimal, 3);
 }
+
+TEST_CASE("mip-repair-lp-solver", "[highs_test_mip_solver]") {
+  // The LP with fixed integers that repairs a solution outside the
+  // tolerances, by simplex and by IPM without crossover
+  //
+  // min x + 2y + z, x + 5y >= 3, x + z >= 1, 0 <= x <= 2, y binary, z >= 0
+  HighsLp lp;
+  lp.num_col_ = 3;
+  lp.num_row_ = 2;
+  lp.col_cost_ = {1, 2, 1};
+  lp.col_lower_ = {0, 0, 0};
+  lp.col_upper_ = {2, 1, kHighsInf};
+  lp.integrality_ = {HighsVarType::kContinuous, HighsVarType::kInteger,
+                     HighsVarType::kContinuous};
+  lp.row_lower_ = {3, 1};
+  lp.row_upper_ = {kHighsInf, kHighsInf};
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0, 2, 4};
+  lp.a_matrix_.index_ = {0, 1, 0, 2};
+  lp.a_matrix_.value_ = {1, 5, 1, 1};
+  std::vector<std::string> solvers = {kSimplexString, kIpxString};
+#ifdef HIPO
+  solvers.push_back(kHipoString);
+#endif
+  for (const std::string& solver : solvers) {
+    // Without presolve of the repair LP the solver itself is used
+    for (const bool root_presolve_only : {false, true}) {
+      CAPTURE(solver, root_presolve_only);
+      Highs highs;
+      highs.setOptionValue("output_flag", dev_run);
+      REQUIRE(highs.setOptionValue("mip_repair_lp_solver", solver) ==
+              HighsStatus::kOk);
+      REQUIRE(highs.setOptionValue("mip_root_presolve_only",
+                                   root_presolve_only) == HighsStatus::kOk);
+      REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+      HighsCallback callback(&highs);
+      HighsSolution start;
+      HighsMipSolver mipsolver(callback, highs.getOptions(), highs.getLp(),
+                               start);
+      // Highs::run sets up the task scheduler; a bare HighsMipSolver needs it
+      highs::parallel::initialize_scheduler(1);
+      HighsTimer timer;
+      HighsProfiling profiling;
+      profiling.initialize(timer, false);
+      mipsolver.setProfiling(&profiling);
+      mipsolver.mipdata_ = std::unique_ptr<HighsMipSolverData>(
+          new HighsMipSolverData(mipsolver));
+      HighsMipSolverData& mipdata = *mipsolver.mipdata_;
+      mipdata.init();
+      mipdata.postSolveStack.initializeIndexMaps(lp.num_row_, lp.num_col_);
+      double reduced_objective;
+      double objective;
+      HighsSolution solution;
+      MipViolation violation;
+      const double tolerance = highs.getOptions().mip_feasibility_tolerance;
+      // x and the second row are infeasible, but not for y = 1
+      REQUIRE(mipdata.feasibleInOriginalSpace({-0.5, 1, 0}, reduced_objective,
+                                              solution, objective, violation));
+      REQUIRE(std::fabs(objective - 3) < 1e-5);
+      REQUIRE(solution.col_value[1] == 1);
+      REQUIRE(solution.col_value[0] >= -tolerance);
+      REQUIRE(solution.col_value[0] + solution.col_value[2] >= 1 - tolerance);
+      REQUIRE(mipdata.total_repair_lp == 1);
+      REQUIRE(mipdata.total_repair_lp_feasible == 1);
+      // No point is feasible for y = 0
+      REQUIRE(!mipdata.feasibleInOriginalSpace({2, 0, 0}, reduced_objective,
+                                               solution, objective, violation));
+      REQUIRE(mipdata.total_repair_lp == 2);
+      REQUIRE(mipdata.total_repair_lp_feasible == 1);
+    }
+  }
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  REQUIRE(highs.getOptions().mip_repair_lp_solver == kSimplexString);
+}
+
+TEST_CASE("mip-submip-first-lp", "[highs_test_mip_solver]") {
+  // Neither the solver of the first LP of the sub-MIPs, nor that of the
+  // repair LP, nor the limit on the LP iterations of the sub-MIPs changes the
+  // optimal objective
+  for (const std::string model : {"egout", "bell5", "flugpl"}) {
+    double objective = kHighsInf;
+    for (HighsInt k = 0; k < 4; k++) {
+      CAPTURE(model, k);
+      Highs highs;
+      highs.setOptionValue("output_flag", dev_run);
+      highs.setOptionValue("mip_rel_gap", 0.0);
+      REQUIRE(highs.getOptions().mip_submip_parent_basis);
+      if (k > 0) {
+        highs.setOptionValue("mip_submip_parent_basis", false);
+        highs.setOptionValue("mip_repair_lp_solver", kIpxString);
+      }
+      if (k == 2) highs.setOptionValue("mip_lp_solver", kIpxString);
+      if (k == 3) highs.setOptionValue("mip_submip_max_lp_iterations", 200);
+      REQUIRE(highs.readModel(std::string(HIGHS_DIR) + "/check/instances/" +
+                              model + ".mps") == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+      if (k == 0) objective = highs.getInfo().objective_function_value;
+      REQUIRE(std::fabs(highs.getInfo().objective_function_value - objective) <
+              1e-5 * std::max(1.0, std::fabs(objective)));
+    }
+  }
+}
+
+TEST_CASE("mip-root-improvement", "[highs_test_mip_solver]") {
+  // A MIP that starts from a poor solution has the same optimal objective
+  // with the improvement at the root, by rounding only and with sub-MIPs
+  for (const std::string model : {"egout", "bell5", "flugpl"}) {
+    const std::string model_file =
+        std::string(HIGHS_DIR) + "/check/instances/" + model + ".mps";
+    Highs first;
+    first.setOptionValue("output_flag", dev_run);
+    first.setOptionValue("mip_max_improving_sols", 1);
+    REQUIRE(first.readModel(model_file) == HighsStatus::kOk);
+    first.run();
+    REQUIRE(first.getInfo().primal_solution_status == kSolutionStatusFeasible);
+    const HighsSolution start = first.getSolution();
+    double objective = kHighsInf;
+    for (const HighsInt improvement : {0, 1, 3}) {
+      CAPTURE(model, improvement);
+      Highs highs;
+      highs.setOptionValue("output_flag", dev_run);
+      highs.setOptionValue("mip_rel_gap", 0.0);
+      REQUIRE(highs.getOptions().mip_heuristic_root_improvement == 0);
+      REQUIRE(highs.setOptionValue("mip_heuristic_root_improvement",
+                                   improvement) == HighsStatus::kOk);
+      REQUIRE(highs.readModel(model_file) == HighsStatus::kOk);
+      REQUIRE(highs.setSolution(start) == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+      if (improvement == 0)
+        objective = highs.getInfo().objective_function_value;
+      REQUIRE(std::fabs(highs.getInfo().objective_function_value - objective) <
+              1e-5 * std::max(1.0, std::fabs(objective)));
+    }
+  }
+}

@@ -1410,33 +1410,67 @@ try_again:
         use_presolve ? kHighsChooseString : kHighsOffString;
     tmpSolver.setOptionValue("presolve", presolve);
     tmpSolver.passModel(std::move(fixedModel));
-    // Only a feasible point is needed, not a basis, so IPM is used without
-    // crossover
+    // Only a feasible point is needed, not a basis, so IPM is first used
+    // without crossover, and with crossover if its point is outside the
+    // tolerances
     bool ipm_feasible = false;
     bool use_simplex = true;
     const std::string& repair_solver =
         mipsolver.options_mip_->mip_repair_lp_solver;
     if (useIpm(repair_solver)) {
       tmpSolver.setOptionValue("solver", repair_solver);
-      tmpSolver.setOptionValue("run_crossover", kHighsOffString);
-      tmpSolver.optimizeLp();
-      this->total_repair_lp_iterations +=
-          std::max(HighsInt{0}, tmpSolver.getInfo().ipm_iteration_count);
-      if (tmpSolver.getSolution().value_valid) {
-        // The tolerances of the MIP decide, not the status of the IPM
-        std::vector<double> col_value = tmpSolver.getSolution().col_value;
-        std::vector<double> row_value;
-        calculateRowValuesQuad(*mipsolver.orig_model_, col_value, row_value);
+      for (const bool crossover : {false, true}) {
+        const double remaining_time =
+            mipsolver.options_mip_->time_limit - mipsolver.timer_.read();
+        if (crossover && remaining_time <= 0) break;
+        tmpSolver.setOptionValue(
+            "time_limit",
+            tmpSolver.getRunTime() + std::max(remaining_time, 0.1));
+        tmpSolver.setOptionValue("run_crossover",
+                                 crossover ? kHighsOnString : kHighsOffString);
+        // The IPM tolerances are relative, but the MIP checks the absolute
+        // violations in the original model: ask for a more accurate point
+        tmpSolver.setOptionValue(
+            "primal_feasibility_tolerance",
+            std::max(1e-10, (crossover ? 1e-1 : 1e-3) *
+                                mip_primal_feasibility_tolerance));
+        tmpSolver.clearSolver();
+        tmpSolver.optimizeLp();
+        this->total_repair_lp_iterations +=
+            std::max(HighsInt{0}, tmpSolver.getInfo().ipm_iteration_count) +
+            std::max(HighsInt{0},
+                     tmpSolver.getInfo().crossover_iteration_count) +
+            std::max(HighsInt{0}, tmpSolver.getInfo().simplex_iteration_count);
         MipViolation ipm_violation;
-        HighsCDouble ipm_objective = 0;
-        ipm_feasible = mipsolver.solutionFeasible(mipsolver.orig_model_,
-                                                  col_value, &row_value,
-                                                  ipm_violation, ipm_objective);
+        ipm_violation.clear();
+        if (tmpSolver.getSolution().value_valid) {
+          // The tolerances of the MIP decide, not the status of the IPM
+          std::vector<double> col_value = tmpSolver.getSolution().col_value;
+          std::vector<double> row_value;
+          calculateRowValuesQuad(*mipsolver.orig_model_, col_value, row_value);
+          HighsCDouble ipm_objective = 0;
+          ipm_feasible = mipsolver.solutionFeasible(
+              mipsolver.orig_model_, col_value, &row_value, ipm_violation,
+              ipm_objective);
+        }
+        ipm_violation.copy(bound_violation_, row_violation_,
+                           integrality_violation_);
+        highsLogDev(
+            mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+            "Repair LP by %s with%s crossover: %s, %d iterations, "
+            "violations of bounds %.3g, rows %.3g: %s\n",
+            repair_solver.c_str(), crossover ? "" : "out",
+            tmpSolver.modelStatusToString(tmpSolver.getModelStatus()).c_str(),
+            int(tmpSolver.getInfo().ipm_iteration_count), bound_violation_,
+            row_violation_, ipm_feasible ? "feasible" : "not feasible");
+        use_simplex = !ipm_feasible && tmpSolver.getModelStatus() !=
+                                           HighsModelStatus::kInfeasible;
+        if (!use_simplex) break;
       }
-      use_simplex = !ipm_feasible &&
-                    tmpSolver.getModelStatus() != HighsModelStatus::kInfeasible;
       if (use_simplex) {
         tmpSolver.setOptionValue("run_crossover", kHighsOnString);
+        tmpSolver.setOptionValue("primal_feasibility_tolerance",
+                                 mip_primal_feasibility_tolerance);
         tmpSolver.setOptionValue(
             "time_limit", tmpSolver.getRunTime() +
                               std::max(mipsolver.options_mip_->time_limit -
