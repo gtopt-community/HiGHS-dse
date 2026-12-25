@@ -637,6 +637,33 @@ TEST_CASE("SchedulerDisposedAtThreadExit", "[parallel]") {
 }
 #endif
 
+TEST_CASE("ManyThreadsEndWithScheduler", "[parallel]") {
+  // Threads that own a scheduler and end without a reset, one after another.
+  // Their workers were told to leave before they were detached, so a worker
+  // could end inside pthread_detach, which then read an unmapped descriptor
+  // (seen with glibc 2.39)
+  const int num_owners = 4;
+  const int num_rounds = 500;
+  const HighsInt n = 64;
+  const long long expected_sum = (long long)n * (n - 1) / 2;
+  std::atomic<int> num_ok{0};
+  std::vector<std::thread> owners;
+  for (int i = 0; i < num_owners; ++i) {
+    owners.emplace_back([&, i]() {
+      for (int round = 0; round < num_rounds; ++round) {
+        std::thread thread([&]() {
+          highs::parallel::initialize_scheduler(2 + i % 2);
+          // Every other thread ends before its workers may have started
+          if (round % 2 || parallelSum(n) == expected_sum) num_ok++;
+        });
+        thread.join();
+      }
+    });
+  }
+  for (auto& owner : owners) owner.join();
+  REQUIRE(num_ok == num_owners * num_rounds);
+}
+
 TEST_CASE("issue-3637", "[parallel]") {
   const std::string model_file =
       std::string(HIGHS_DIR) + "/check/instances/flugpl.mps";
