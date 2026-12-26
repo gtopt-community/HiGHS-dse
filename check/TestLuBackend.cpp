@@ -2177,7 +2177,7 @@ TEST_CASE("DualRatio-large-dual", "[highs_lu_backend]") {
 TEST_CASE("DualRatio-large-dual-lp", "[highs_lu_backend]") {
   // The only column of the dual ratio test has a dual of 8.4e9, and was
   // rejected by the last bit of a product: solve error for an LP that has an
-  // optimal solution
+  // optimal solution (upstream issue 4019)
   const std::string model_file =
       std::string(HIGHS_DIR) + "/check/instances/dual-ratio-tie.mps";
   for (const std::string& backend : simplexLuBackends()) {

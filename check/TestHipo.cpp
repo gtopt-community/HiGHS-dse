@@ -1336,6 +1336,54 @@ TEST_CASE("test-hipo-large-solution-not-infeasible", "[highs_hipo]") {
   }
 }
 
+TEST_CASE("issue-4013", "[highs_hipo]") {
+  // Feasible LPs that HiPO found infeasible, since their solutions are much
+  // larger than their bounds
+  HighsLp lp;
+  lp.num_col_ = 4;
+  lp.num_row_ = 3;
+  lp.col_cost_ = {1, 1, 1, 1};
+  lp.col_lower_ = {0, 0, 0, 0};
+  lp.col_upper_ = {kHighsInf, kHighsInf, kHighsInf, kHighsInf};
+  lp.row_lower_ = {1, 0, 0};
+  lp.row_upper_ = {kHighsInf, kHighsInf, kHighsInf};
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0, 2, 4, 7};
+  lp.a_matrix_.index_ = {1, 3, 1, 3, 0, 1, 3};
+  lp.a_matrix_.value_ = {-3, 0.01, -2, 0.02, 0.03, 0.1, -9};
+  // x_0 >= 1, 0.01 x_k >= x_{k-1}
+  HighsLp chain;
+  chain.num_col_ = 5;
+  chain.num_row_ = 5;
+  chain.col_cost_.assign(5, 1);
+  chain.col_lower_.assign(5, 0);
+  chain.col_upper_.assign(5, kHighsInf);
+  chain.row_lower_ = {1, 0, 0, 0, 0};
+  chain.row_upper_.assign(5, kHighsInf);
+  chain.a_matrix_.format_ = MatrixFormat::kRowwise;
+  chain.a_matrix_.start_ = {0, 1, 3, 5, 7, 9};
+  chain.a_matrix_.index_ = {0, 0, 1, 1, 2, 2, 3, 3, 4};
+  chain.a_matrix_.value_ = {1, -1, 0.01, -1, 0.01, -1, 0.01, -1, 0.01};
+  for (const std::string& engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+      for (const bool use_chain : {false, true}) {
+        CAPTURE(engine, presolve, use_chain);
+        Highs highs;
+        highs.setOptionValue("output_flag", dev_run);
+        highs.setOptionValue("solver", kHipoString);
+        highs.setOptionValue("hipo_engine", engine);
+        highs.setOptionValue("presolve", presolve);
+        REQUIRE(highs.passModel(use_chain ? chain : lp) == HighsStatus::kOk);
+        REQUIRE(highs.run() == HighsStatus::kOk);
+        REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+        const double objective = use_chain ? 101010101 : 30100;
+        REQUIRE(std::fabs(highs.getObjectiveValue() - objective) <
+                1e-6 * objective);
+      }
+    }
+  }
+}
+
 TEST_CASE("test-hipo-cleanup-large-solution", "[highs_hipo]") {
   // The LP is feasible, with primal values that grow a thousandfold from one
   // row to the next. Primal simplex finds it infeasible: as the clean-up after

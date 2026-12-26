@@ -34,7 +34,8 @@ TEST_CASE("run-data-md", "[highs_run_data]") {
 
 TEST_CASE("run-data-fresh-highs", "[highs_run_data]") {
   // Construct Highs in memory whose bytes are all 1, so that an
-  // uninitialized run-data validity flag would typically read as true
+  // uninitialized run-data validity flag would typically read as true (upstream
+  // issue 3990)
   void* buffer = ::operator new(sizeof(Highs));
   std::memset(buffer, 1, sizeof(Highs));
   Highs* highs = new (buffer) Highs();

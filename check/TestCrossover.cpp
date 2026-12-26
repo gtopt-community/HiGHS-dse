@@ -258,6 +258,68 @@ TEST_CASE("issue-3710", "[highs_crossover]") {
   REQUIRE(h.getInfo().objective_function_value == 4);
 }
 
+TEST_CASE("issue-3982", "[highs_crossover]") {
+  // The iteration count of Highs::crossover started from -1, and the
+  // feasibility tolerances did not reach the crossover
+  const std::string filename =
+      std::string(HIGHS_DIR) + "/check/instances/25fv47.mps";
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  REQUIRE(h.readModel(filename) == HighsStatus::kOk);
+  auto interiorPoint = [&]() {
+    h.setOptionValue("solver", kIpxString);
+    h.setOptionValue("run_crossover", kHighsOffString);
+    h.setOptionValue("presolve", kHighsOffString);
+    REQUIRE(h.run() == HighsStatus::kOk);
+    return h.getSolution();
+  };
+  const HighsSolution interior = interiorPoint();
+  auto crossover = [&](const double tolerance) {
+    REQUIRE(h.setOptionValue("primal_feasibility_tolerance", tolerance) ==
+            HighsStatus::kOk);
+    REQUIRE(h.setOptionValue("dual_feasibility_tolerance", tolerance) ==
+            HighsStatus::kOk);
+    h.crossover(interior);
+    REQUIRE(h.getBasis().valid);
+    return std::make_pair(h.getSolution(), h.getInfo());
+  };
+  const auto tight = crossover(1e-7);
+  const auto loose = crossover(1e-2);
+  REQUIRE((loose.first.col_value != tight.first.col_value ||
+           loose.first.col_dual != tight.first.col_dual ||
+           loose.second.crossover_iteration_count !=
+               tight.second.crossover_iteration_count));
+
+  // Nothing to push: min x + y s.t. x + 2y >= 2 at its vertex (0, 1)
+  HighsLp lp;
+  lp.num_col_ = 2;
+  lp.num_row_ = 1;
+  lp.col_cost_ = {1, 1};
+  lp.col_lower_ = {0, 0};
+  lp.col_upper_ = {kHighsInf, kHighsInf};
+  lp.row_lower_ = {2};
+  lp.row_upper_ = {kHighsInf};
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0, 1, 2};
+  lp.a_matrix_.index_ = {0, 0};
+  lp.a_matrix_.value_ = {1, 2};
+  Highs small;
+  small.setOptionValue("output_flag", dev_run);
+  REQUIRE(small.passModel(lp) == HighsStatus::kOk);
+  HighsSolution vertex;
+  vertex.value_valid = true;
+  vertex.dual_valid = true;
+  vertex.col_value = {0, 1};
+  vertex.col_dual = {0.5, 0};
+  vertex.row_value = {2};
+  vertex.row_dual = {0.5};
+  REQUIRE(small.crossover(vertex) == HighsStatus::kOk);
+  const HighsInt num_iteration = small.getInfo().crossover_iteration_count;
+  REQUIRE(num_iteration >= 0);
+  REQUIRE(num_iteration <= 1);
+  h.resetThreadScheduler(true);
+}
+
 TEST_CASE("crossover-row-wise-matrix", "[highs_crossover]") {
   // Adding rows leaves the matrix row-wise, and Highs::crossover used it as if
   // it was column-wise

@@ -307,7 +307,7 @@ TEST_CASE("ipx-early-divergence-feasible", "[highs_ipx]") {
 
 // IPX claims infeasibility from the ratio of the objectives, that looks the
 // same for a feasible LP whose solution is much larger than the iterate. Only a
-// proof counts
+// proof counts (upstream issue 4014)
 TEST_CASE("test-ipx-large-solution-not-infeasible", "[highs_ipx]") {
   HighsLp lp;
   lp.num_col_ = 4;

@@ -581,7 +581,7 @@ TEST_CASE("highs-callback-mip-interrupt", "[highs_callback]") {
 }
 
 TEST_CASE("highs-callback-mip-interrupt-inner-lp", "[highs_callback]") {
-  // gtopt fork: the MIP interrupt is forwarded to the LPs that the MIP
+  // Upstream issue 4015: the MIP interrupt is forwarded to the LPs that the MIP
   // solves on inner Highs objects. The callback only interrupts when it
   // is polled from inside such an LP (message "MIP inner LP"), so
   // without forwarding the MIP runs to optimality. gesa2 with presolve

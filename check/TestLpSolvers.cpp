@@ -2,11 +2,13 @@
 #include <fstream>
 #include <new>
 #include <stdexcept>
+#include <thread>
 
 #include "HCheckConfig.h"
 #include "Highs.h"
 #include "catch.hpp"
 #include "lp_data/HighsSolve.h"
+#include "simplex/HApp.h"
 
 const bool dev_run = false;
 
@@ -1401,4 +1403,106 @@ TEST_CASE("issue-4016", "[highs_lp_solver]") {
                h.getModelStatus() == HighsModelStatus::kUnknown));
     h.resetThreadScheduler(true);
   }
+}
+
+TEST_CASE("issue-4017", "[highs_lp_solver]") {
+  // The initial dual steepest edge weights take one BTRAN per row, and the time
+  // limit was not checked meanwhile. Here it is reached just before the first
+  // weight, so none should be computed
+  //
+  // min sum x_k  s.t.  x_0 >= 1, x_k - x_{k-1} >= 1, x >= 0
+  const HighsInt num_row = 1000;
+  Highs h;
+  h.setOptionValue("log_to_console", dev_run);
+  h.setOptionValue("log_dev_level", kHighsLogDevLevelDetailed);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("solver", kSimplexString);
+  for (HighsInt k = 0; k < num_row; k++) {
+    h.addVar(0, kHighsInf);
+    h.changeColCost(k, 1);
+    const HighsInt index[2] = {k, k - 1};
+    const double value[2] = {1, -1};
+    // The last row makes the last column negative in the starting basis
+    h.addRow(k < num_row - 1 ? 1 : -2.0 * num_row, kHighsInf, k ? 2 : 1, index,
+             value);
+  }
+  HighsBasis basis;
+  basis.valid = true;
+  basis.col_status.assign(num_row, HighsBasisStatus::kBasic);
+  basis.row_status.assign(num_row, HighsBasisStatus::kLower);
+  REQUIRE(h.setBasis(basis) == HighsStatus::kOk);
+  const double time_limit = 1;
+  h.setOptionValue("time_limit", time_limit);
+  bool compute = false;
+  bool stop = false;
+  h.setCallback([&](int, const std::string& message, const HighsCallbackOutput*,
+                    HighsCallbackInput*, void*) {
+    if (message.find("so compute steepest edge weights") != std::string::npos) {
+      compute = true;
+      std::this_thread::sleep_for(std::chrono::duration<double>(time_limit));
+    }
+    if (message.find("Computed 0 of 1000 steepest edge weights before the time "
+                     "limit") != std::string::npos)
+      stop = true;
+  });
+  h.startCallback(kCallbackLogging);
+  h.run();
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kTimeLimit);
+  REQUIRE(compute);
+  REQUIRE(stop);
+  // Without the limit
+  h.stopCallback(kCallbackLogging);
+  h.setOptionValue("time_limit", kHighsInf);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+}
+
+TEST_CASE("issue-4018", "[highs_lp_solver]") {
+  // sum_j 5e-9 x_j - 1000 z >= 1,  0 <= x_j <= 1,  z >= 0
+  //
+  // All pivots in the only row are too small relative to it. They were removed
+  // one by one, with a new ratio test for each
+  const HighsInt num_small = 200;
+  HighsLp lp;
+  lp.num_col_ = num_small + 1;
+  lp.num_row_ = 1;
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.start_ = {0};
+  for (HighsInt j = 0; j <= num_small; j++) {
+    const bool small = j < num_small;
+    lp.col_cost_.push_back(small ? 1 + j : 0);
+    lp.col_lower_.push_back(0);
+    lp.col_upper_.push_back(small ? 1 : kHighsInf);
+    lp.a_matrix_.index_.push_back(0);
+    lp.a_matrix_.value_.push_back(small ? 5e-9 : -1000);
+    lp.a_matrix_.start_.push_back(j + 1);
+  }
+  lp.a_matrix_.num_col_ = lp.num_col_;
+  lp.a_matrix_.num_row_ = lp.num_row_;
+  lp.row_lower_ = {1};
+  lp.row_upper_ = {kHighsInf};
+
+  // The simplex solver on its own, for the number of ratio tests repeated
+  HighsOptions options;
+  options.output_flag = dev_run;
+  options.simplex_scale_strategy = kSimplexScaleStrategyOff;
+  HighsBasis basis;
+  HighsSolution solution;
+  HighsInfo info;
+  info.simplex_iteration_count = 0;
+  HighsCallback callback(nullptr);
+  HighsTimer timer;
+  HighsProfiling profiling;
+  highs::parallel::initialize_scheduler(1);
+  profiling.initialize(timer, false);
+  HEkk ekk;
+  ekk.setPointers(&callback, &options, &timer);
+  HighsLpSolverObject solver(lp, basis, solution, info, ekk, callback, options,
+                             timer);
+  solver.setProfiling(&profiling);
+  REQUIRE(solveLpSimplex(solver) == HighsStatus::kOk);
+  REQUIRE(solver.model_status_ == HighsModelStatus::kInfeasible);
+  REQUIRE(ekk.analysis_.num_remove_pivot_from_pack > 0);
+  REQUIRE(ekk.analysis_.num_remove_pivot_from_pack < 5);
+  Highs::resetThreadScheduler(true);
 }

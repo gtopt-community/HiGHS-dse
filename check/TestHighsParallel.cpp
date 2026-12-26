@@ -25,6 +25,13 @@
 #include <dirent.h>
 #endif
 
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__) && \
+    !defined(__SANITIZE_THREAD__)
+#define TEST_DETACH_ORDER
+#include <dlfcn.h>
+#include <pthread.h>
+#endif
+
 #include "Highs.h"
 #include "catch.hpp"
 #include "interfaces/highs_c_api.h"
@@ -634,6 +641,49 @@ TEST_CASE("SchedulerDisposedAtThreadExit", "[parallel]") {
          std::chrono::steady_clock::now() < deadline)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   REQUIRE(numProcessThreads() <= baseline);
+}
+#endif
+
+#ifdef TEST_DETACH_ORDER
+// Replaces pthread_detach in the whole process. While enabled, it gives the
+// thread time to end before it is detached, and counts the threads that did
+static std::atomic<bool> check_detach{false};
+static std::atomic<int> num_detached{0};
+static std::atomic<int> num_ended_before_detach{0};
+
+extern "C" int pthread_detach(pthread_t thread) noexcept {
+  using Detach = int (*)(pthread_t);
+  static const Detach detach =
+      reinterpret_cast<Detach>(dlsym(RTLD_NEXT, "pthread_detach"));
+  if (check_detach) {
+    num_detached++;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    // Also releases the thread if it has ended
+    if (pthread_tryjoin_np(thread, nullptr) == 0) {
+      num_ended_before_detach++;
+      return 0;
+    }
+  }
+  return detach(thread);
+}
+
+TEST_CASE("issue-3826", "[parallel]") {
+  // A worker thread that ends while it is being detached can crash
+  // pthread_detach, so no worker may be told to leave before
+  const int num_rounds = 20;
+  const int num_threads = 3;
+  check_detach = true;
+  for (int round = 0; round < num_rounds; round++) {
+    std::thread thread([&]() {
+      highs::parallel::initialize_scheduler(num_threads);
+      if (round % 2) parallelSum(64);
+    });
+    thread.join();
+  }
+  check_detach = false;
+  // If zero, the replacement is not used, and the test checks nothing
+  REQUIRE(num_detached == num_rounds * (num_threads - 1));
+  REQUIRE(num_ended_before_detach == 0);
 }
 #endif
 

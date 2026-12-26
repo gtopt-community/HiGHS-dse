@@ -2755,6 +2755,7 @@ static HighsInt onlyAggregatorRuleOff() {
 TEST_CASE("free-col-substitution-row-dual-sign", "[highs_test_presolve]") {
   // Without crossover the solution after postsolve is the final one, so the
   // dual of the row used for the substitution has to have the right sign
+  // (upstream issue 4023)
   auto solveInterior = [&](const HighsLp& lp) {
     Highs highs;
     highs.setOptionValue("output_flag", dev_run);
