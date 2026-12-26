@@ -1,6 +1,7 @@
 #include <cstring>
 #include <fstream>
 #include <new>
+#include <stdexcept>
 
 #include "HCheckConfig.h"
 #include "Highs.h"
@@ -1363,5 +1364,41 @@ TEST_CASE("dual-simplex-reject-rows-bailout", "[highs_lp_solver]") {
       REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
       REQUIRE(std::fabs(h.getInfo().objective_function_value) < 1e-6);
     }
+  }
+}
+
+TEST_CASE("issue-4016", "[highs_lp_solver]") {
+  // PAMI chose a row again that had been made taboo, without an iteration, so
+  // only a time limit ended the solve. dual_simplex_stall_limit hides this, so
+  // it is off. The skipped updates are counted with their log message
+  const std::string model =
+      std::string(HIGHS_DIR) + "/check/instances/klein1.mps";
+  for (const bool use_primal : {false, true}) {
+    HighsInt num_skip = 0;
+    Highs h;
+    h.setOptionValue("log_to_console", dev_run);
+    h.setOptionValue("log_dev_level", kHighsLogDevLevelVerbose);
+    h.setOptionValue("presolve", kHighsOffString);
+    h.setOptionValue("solver", kSimplexString);
+    h.setOptionValue("simplex_strategy", kSimplexStrategyDualMulti);
+    h.setOptionValue("dual_simplex_stall_limit", kHighsIInf);
+    h.setOptionValue("dual_simplex_stall_use_primal", use_primal);
+    h.setCallback([&](int, const std::string& message,
+                      const HighsCallbackOutput*, HighsCallbackInput*, void*) {
+      if (message.find("PAMI skipping majorUpdate") == std::string::npos)
+        return;
+      if (++num_skip > 1000) throw std::runtime_error("PAMI loops");
+    });
+    h.startCallback(kCallbackLogging);
+    REQUIRE(h.readModel(model) == HighsStatus::kOk);
+    REQUIRE_NOTHROW(h.run());
+    REQUIRE(num_skip < 100);
+    // Without a proof for any row, the status is unknown
+    if (use_primal)
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+    else
+      REQUIRE((h.getModelStatus() == HighsModelStatus::kInfeasible ||
+               h.getModelStatus() == HighsModelStatus::kUnknown));
+    h.resetThreadScheduler(true);
   }
 }

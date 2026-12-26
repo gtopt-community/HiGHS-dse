@@ -78,6 +78,9 @@ void HEkkDual::majorChooseRow() {
    */
   std::vector<HighsInt> choiceIndex(multi_num, 0);
   std::vector<double>& edge_weight = ekk_instance_.dual_edge_weight_;
+  // Zero the infeasibility of any taboo rows, as in chooseRow. Otherwise a row
+  // that has been rejected is chosen again for ever
+  ekk_instance_.applyTabooRowOut(dualRHS.work_infeasibility, 0);
   for (;;) {
     // 1. Multiple CHUZR
     HighsInt initialCount = 0;
@@ -89,6 +92,7 @@ void HEkkDual::majorChooseRow() {
     // dualRHS.chooseMultiGlobal(choiceIndex.data(), &initialCount, multi_num);
     if (initialCount == 0 && dualRHS.workCutoff == 0) {
       // OPTIMAL
+      ekk_instance_.unapplyTabooRowOut(dualRHS.work_infeasibility);
       return;
     }
 
@@ -147,6 +151,9 @@ void HEkkDual::majorChooseRow() {
       break;
     }
   }
+
+  // Recover the infeasibility of any taboo rows
+  ekk_instance_.unapplyTabooRowOut(dualRHS.work_infeasibility);
 
   // 6. Take other info associated with choices
   multi_chosen = 0;
