@@ -161,6 +161,8 @@ bool HighsPrimalHeuristics::solveSubMip(
         mipsolver.mipdata_->feastol * std::max(curr_abs_gap, 1000.0);
   }
 
+  const double submip_min_abs_gap = submipoptions.mip_abs_gap;
+
   // A sub-MIP of rootImprovement has its own limit
   const bool tree_only = max_lp_iterations > 0;
   if (!tree_only)
@@ -221,16 +223,13 @@ bool HighsPrimalHeuristics::solveSubMip(
   submipsolver.initialiseTerminator(mipsolver);
   submipsolver.parent_mipdata_ = mipsolver.mipdata_.get();
   submipsolver.max_lp_iterations_ = max_lp_iterations;
-  if (!mipsolver.submip && submipoptions.mip_submip_stop_at_gap) {
-    // The sub-MIP has the objective of this MIP without the offset
-    const double lower_bound = mipsolver.mipdata_->lower_bound;
-    if (lower_bound > -kHighsInf)
-      submipsolver.submip_target_ =
-          lower_bound +
-          std::max(mipsolver.options_mip_->mip_abs_gap,
-                   mipsolver.options_mip_->mip_rel_gap *
-                       std::fabs(lower_bound + mipsolver.model_->offset_));
-  }
+  submipsolver.submip_target_ =
+      mipsolver.submip
+          // The objective of a sub-MIP has no offset
+          ? mipsolver.submip_target_ - mipsolver.model_->offset_
+          : mipsolver.mipdata_->terminationObjective(submip_min_abs_gap);
+  submipsolver.stop_at_target_ =
+      submipoptions.mip_submip_stop_at_gap && !worker.submip_stop_rejected;
   submipsolver.tree_only_ = tree_only;
   if (basis.valid && submipoptions.mip_submip_parent_basis && !large_lp)
     submipsolver.rootbasis = &basis;
@@ -257,6 +256,8 @@ bool HighsPrimalHeuristics::solveSubMip(
   if (!mipsolver.submip) mipsolver.profiling_->start(kSubSolverSubMip);
   // Ensure that sub-solver call time data accumulate in the sub-MIP record
   mipsolver.profiling_->setSubMip(true);
+  const HighsMipSolver& main_mip = mipsolver.mainMip();
+  const double submip_start_time = main_mip.timer_.read();
   submipsolver.run();
   if (mipsolver.profiling_->sub_solver_)
     printf(
@@ -294,15 +295,20 @@ bool HighsPrimalHeuristics::solveSubMip(
   }
   mipsolver.mipdata_->addLimitedLpIterations(
       submipsolver.mipdata_->limited_lp_iterations);
-  if (!mipsolver.submip)
-    highsLogDev(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
-                "Sub-MIP: %.1f%% fixed, %s, %lld LP iterations, %lld nodes, "
-                "%.1fs\n",
-                100 * fixingRate,
-                utilModelStatusToString(submipsolver.modelstatus_).c_str(),
-                (long long)submipsolver.mipdata_->limited_lp_iterations,
-                (long long)submipsolver.node_count_,
-                submipsolver.timer_.read());
+  // Developer log of all levels, with the time of the main MIP
+  std::string target_time;
+  if (submipsolver.target_time_ >= 0)
+    target_time = highsFormatToString(", solution for the main MIP at %.1fs",
+                                      submipsolver.target_time_);
+  highsLogDev(main_mip.options_mip_->log_options, HighsLogType::kInfo,
+              "Sub-MIP level %d: %.1fs to %.1fs%s, %.1f%% fixed, %s, "
+              "%lld LP iterations (first LP %lld), %lld nodes\n",
+              int(submipsolver.submip_level), submip_start_time,
+              main_mip.timer_.read(), target_time.c_str(), 100 * fixingRate,
+              utilModelStatusToString(submipsolver.modelstatus_).c_str(),
+              (long long)submipsolver.mipdata_->limited_lp_iterations,
+              (long long)submipsolver.mipdata_->firstrootlpiters,
+              (long long)submipsolver.node_count_);
   if (submipsolver.termination_status_ != HighsModelStatus::kNotset) {
     worker.setHeurTerminationStatus(submipsolver.termination_status_);
     return false;
@@ -337,6 +343,12 @@ bool HighsPrimalHeuristics::solveSubMip(
   if (submipsolver.modelstatus_ != HighsModelStatus::kInfeasible &&
       !submipsolver.solution_.empty()) {
     trySolution(submipsolver.solution_, kSolutionSourceSubMip, worker);
+    // This MIP did not accept the solution that ended the sub-MIP: do not end
+    // further sub-MIPs early
+    if (submipsolver.stopped_at_target_ &&
+        worker.upper_bound >
+            submipsolver.submip_target_ + mipsolver.mipdata_->feastol)
+      worker.submip_stop_rejected = true;
   }
 
   if (worker.upper_limit < oldUpperLimit) {

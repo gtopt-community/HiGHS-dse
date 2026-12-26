@@ -1713,8 +1713,9 @@ class HighsOptions : public HighsOptionsStruct {
 
     record_bool = new OptionRecordBool(
         "mip_submip_stop_at_gap",
-        "Stop a sub-MIP of the main MIP when its solution is within the "
-        "optimality tolerances of the main MIP",
+        "Stop a sub-MIP when its solution can end the main MIP: it is within "
+        "the gap tolerances of the bound of the main MIP, or better than "
+        "objective_target",
         advanced, &mip_submip_stop_at_gap, false);
     records.push_back(record_bool);
 

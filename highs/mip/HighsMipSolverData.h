@@ -202,6 +202,11 @@ struct HighsMipSolverData {
 
   double computeNewUpperLimit(double upper_bound, double mip_abs_gap,
                               double mip_rel_gap) const;
+  // The largest objective, in the space of the presolved model without the
+  // offset, of a solution that ends this MIP with its current lower bound, by
+  // the gap tolerances if they allow more than min_abs_gap, or by the objective
+  // target. -kHighsInf if there is none
+  double terminationObjective(double min_abs_gap) const;
   bool moreHeuristicsAllowed() const;
   void addLimitedLpIterations(const int64_t num_iterations) {
     if (mipsolver.submip) limited_lp_iterations += num_iterations;

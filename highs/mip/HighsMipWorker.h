@@ -78,6 +78,8 @@ class HighsMipWorker {
   double upper_limit;
   double optimality_limit;
   bool early_termination;
+  // This MIP did not accept the solution that ended a sub-MIP early
+  bool submip_stop_rejected = false;
 
   std::vector<std::tuple<std::vector<double>, double, int>> solutions_;
 

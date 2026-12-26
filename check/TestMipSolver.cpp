@@ -4627,6 +4627,130 @@ TEST_CASE("mip-submip-first-lp", "[highs_test_mip_solver]") {
   }
 }
 
+TEST_CASE("mip-termination-objective", "[highs_test_mip_solver]") {
+  // min x, x binary, with an offset
+  const double inf = kHighsInf;
+  struct Case {
+    double offset, lower_bound, abs_gap, rel_gap, min_abs_gap, target, value;
+  };
+  const std::vector<Case> cases = {
+      // No bound, no tolerance, and a tolerance that a sub-MIP has anyway
+      {0, -inf, 1, 0.5, 0, -inf, -inf},
+      {0, 100, 0, 0, 1e-3, -inf, -inf},
+      {0, 100, 1e-6, 1e-6, 1e-3, -inf, -inf},
+      // Absolute gap, relative gap, and the larger of both
+      {5, 100, 10, 0, 1e-3, -inf, 110},
+      {0, 90, 0, 0.1, 1e-3, -inf, 100},
+      {0, 90, 20, 0.1, 1e-3, -inf, 110},
+      // The relative gap is that of the objective with the offset
+      {-10, 100, 0, 0.1, 1e-3, -inf, 110},
+      {0, -110, 0, 0.1, 1e-3, -inf, -100},
+      {-210, 100, 0, 0.1, 1e-3, -inf, 110},
+      // Any solution
+      {0, 100, 0, 1, 1e-3, -inf, inf},
+      {0, 100, 0, inf, 1e-3, -inf, inf},
+      // Objective target, with and without a gap tolerance
+      {5, 100, 0, 0, 1e-3, 120, 115},
+      {5, -inf, 0, 0, 1e-3, 120, 115},
+      {5, 100, 30, 0, 1e-3, 120, 130}};
+  highs::parallel::initialize_scheduler(1);
+  for (size_t k = 0; k < cases.size(); k++) {
+    CAPTURE(k);
+    const Case& c = cases[k];
+    HighsLp lp;
+    lp.num_col_ = 1;
+    lp.col_cost_ = {1};
+    lp.col_lower_ = {0};
+    lp.col_upper_ = {1};
+    lp.integrality_ = {HighsVarType::kInteger};
+    lp.offset_ = c.offset;
+    lp.a_matrix_.start_ = {0, 0};
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("mip_abs_gap", c.abs_gap);
+    highs.setOptionValue("mip_rel_gap", c.rel_gap);
+    highs.setOptionValue("objective_target", c.target);
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    HighsCallback callback(&highs);
+    HighsSolution start;
+    HighsMipSolver mipsolver(callback, highs.getOptions(), highs.getLp(),
+                             start);
+    mipsolver.mipdata_ =
+        std::unique_ptr<HighsMipSolverData>(new HighsMipSolverData(mipsolver));
+    HighsMipSolverData& mipdata = *mipsolver.mipdata_;
+    mipdata.lower_bound = c.lower_bound;
+    const double value = mipdata.terminationObjective(c.min_abs_gap);
+    CAPTURE(value, c.value);
+    if (std::fabs(c.value) == inf) {
+      REQUIRE(value == c.value);
+    } else {
+      REQUIRE(std::fabs(value - c.value) < 1e-9);
+      // The target itself is not enough
+      if (c.target > -inf && c.abs_gap == 0) REQUIRE(value < c.value);
+    }
+  }
+}
+
+TEST_CASE("mip-submip-stop-at-gap", "[highs_test_mip_solver]") {
+  // Sub-MIPs that stop when their solution can end the main MIP
+  for (const std::string model :
+       {"egout", "bell5", "flugpl", "rgn", "lseu", "gt2"}) {
+    for (const bool maximize : {false, true}) {
+      Highs highs;
+      highs.setOptionValue("output_flag", dev_run);
+      REQUIRE(highs.readModel(std::string(HIGHS_DIR) + "/check/instances/" +
+                              model + ".mps") == HighsStatus::kOk);
+      if (maximize) {
+        HighsLp lp = highs.getLp();
+        for (double& cost : lp.col_cost_) cost = -cost;
+        lp.offset_ = 1000 - lp.offset_;
+        lp.sense_ = ObjSense::kMaximize;
+        REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+      }
+      double objective = 0;
+      for (const double gap : {0.0, 0.01, 0.2}) {
+        int64_t nodes = 0;
+        HighsInt iterations = 0;
+        for (const bool stop : {false, true}) {
+          CAPTURE(model, maximize, gap, stop);
+          highs.clearSolver();
+          highs.setOptionValue("mip_rel_gap", gap);
+          highs.setOptionValue("mip_submip_stop_at_gap", stop);
+          REQUIRE(highs.run() == HighsStatus::kOk);
+          REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+          const HighsInfo& info = highs.getInfo();
+          const double value = info.objective_function_value;
+          if (gap == 0 && !stop) objective = value;
+          // The gap is valid
+          REQUIRE(std::fabs(value - objective) <=
+                  gap * std::fabs(value) +
+                      1e-5 * std::max(1.0, std::fabs(objective)));
+          if (gap > 0) continue;
+          // Nothing changes without a gap tolerance
+          if (stop) {
+            REQUIRE(info.mip_node_count == nodes);
+            REQUIRE(info.simplex_iteration_count == iterations);
+          }
+          nodes = info.mip_node_count;
+          iterations = info.simplex_iteration_count;
+        }
+      }
+      // The target can end a sub-MIP, too
+      const double sense = maximize ? -1 : 1;
+      const double target =
+          objective + sense * 0.05 * std::max(1.0, std::fabs(objective));
+      highs.clearSolver();
+      highs.setOptionValue("mip_rel_gap", 0.0);
+      highs.setOptionValue("objective_target", target);
+      highs.run();
+      REQUIRE((highs.getModelStatus() == HighsModelStatus::kObjectiveTarget ||
+               highs.getModelStatus() == HighsModelStatus::kOptimal));
+      REQUIRE(sense * highs.getInfo().objective_function_value <=
+              sense * target);
+    }
+  }
+}
+
 TEST_CASE("mip-root-improvement", "[highs_test_mip_solver]") {
   // A MIP that starts from a poor solution has the same optimal objective
   // with the improvement at the root, by rounding only and with sub-MIPs

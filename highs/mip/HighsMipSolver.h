@@ -164,8 +164,16 @@ class HighsMipSolver {
   }
 
   mutable HighsTimer timer_;
-  // A sub-MIP stops when its objective is not above this value
+  // A solution of a sub-MIP that is feasible, with an objective not above this
+  // value, can end the main MIP: the sub-MIP stops if stop_at_target_
   double submip_target_ = -kHighsInf;
+  bool stop_at_target_ = false;
+  mutable bool stopped_at_target_ = false;
+  // Time of the main MIP when the sub-MIP found such a solution, or negative
+  double target_time_ = -1;
+  bool solutionReachesTarget() const;
+  // The MIP that is not a sub-MIP
+  const HighsMipSolver& mainMip() const;
   HighsProfiling* profiling_ = nullptr;
 
   void cleanupSolve();

@@ -104,6 +104,19 @@ void HighsMipSolver::setUserRootBound(const double relaxation_objective) {
   user_root_bound_ = bound - 1e-9 * std::max(1.0, fabs(bound));
 }
 
+const HighsMipSolver& HighsMipSolver::mainMip() const {
+  const HighsMipSolver* mip = this;
+  while (mip->parent_mipdata_) mip = &mip->parent_mipdata_->mipsolver;
+  return *mip;
+}
+
+bool HighsMipSolver::solutionReachesTarget() const {
+  // The violations are those in the model of the MIP that started the sub-MIP
+  return submip && solution_objective_ <= submip_target_ &&
+         std::max({bound_violation_, row_violation_, integrality_violation_}) <=
+             options_mip_->mip_feasibility_tolerance;
+}
+
 bool HighsMipSolver::startSolvesMip() {
   if (submip || user_root_bound_ == -kHighsInf ||
       solution_objective_ == kHighsInf)

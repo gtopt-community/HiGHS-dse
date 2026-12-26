@@ -676,6 +676,44 @@ double HighsMipSolverData::computeNewUpperLimit(double ub, double mip_abs_gap,
   return new_upper_limit;
 }
 
+double HighsMipSolverData::terminationObjective(double min_abs_gap) const {
+  const HighsOptions& options = *mipsolver.options_mip_;
+  const double offset = mipsolver.model_->offset_;
+  double objective = -kHighsInf;
+  if (lower_bound > -kHighsInf) {
+    // The largest value with value - lower_bound <= mip_rel_gap * |value|,
+    // where the relative gap is that of the objective with the offset
+    const double dual_bound = lower_bound + offset;
+    const double rel_gap = options.mip_rel_gap;
+    if (dual_bound < 0)
+      objective = dual_bound / (1 + rel_gap) - offset;
+    else if (rel_gap < 1)
+      objective = dual_bound / (1 - rel_gap) - offset;
+    else
+      objective = kHighsInf;
+    objective = std::max(objective, lower_bound + options.mip_abs_gap);
+    if (objective < kHighsInf && objectiveFunction.isIntegral()) {
+      // The search ends only if lower_bound is above the optimality limit
+      const double scale = objectiveFunction.integralScale();
+      objective = std::floor(objective * scale + epsilon) / scale;
+      if (computeNewUpperLimit(objective, options.mip_abs_gap, rel_gap) >=
+          lower_bound)
+        objective -= 1 / scale;
+    }
+    // A sub-MIP has this gap anyway
+    if (objective - lower_bound <= min_abs_gap) objective = -kHighsInf;
+  }
+  if (options.objective_target > -kHighsInf)
+    // The objective has to be better than objective_target
+    objective = std::max(
+        objective,
+        std::nextafter(static_cast<HighsInt>(mipsolver.orig_model_->sense_) *
+                               options.objective_target -
+                           offset,
+                       -kHighsInf));
+  return objective;
+}
+
 bool HighsMipSolverData::moreHeuristicsAllowed() const {
   // in the beginning of the search and in sub-MIP heuristics we only allow
   // what is proportionally for the currently spent effort plus an initial
@@ -1569,6 +1607,8 @@ double HighsMipSolverData::transformNewIntegerFeasibleSolution(
       mipsolver.integrality_violation_ = integrality_violation_;
       mipsolver.solution_ = std::move(solution.col_value);
       mipsolver.solution_objective_ = original_space_objective_value;
+      if (mipsolver.target_time_ < 0 && mipsolver.solutionReachesTarget())
+        mipsolver.target_time_ = mipsolver.mainMip().timer_.read();
     } else {
       bool currentFeasible =
           mipsolver.solution_objective_ != kHighsInf &&
@@ -3040,9 +3080,9 @@ bool HighsMipSolverData::checkLimits(int64_t nodeOffset) const {
       return true;
     }
   }
-  // A sub-MIP ends when its solution is good enough for the MIP that started it
-  if (mipsolver.submip &&
-      mipsolver.solution_objective_ <= mipsolver.submip_target_) {
+  // A sub-MIP ends when its solution can end the main MIP
+  if (mipsolver.stop_at_target_ && mipsolver.solutionReachesTarget()) {
+    mipsolver.stopped_at_target_ = true;
     if (mipsolver.modelstatus_ == HighsModelStatus::kNotset)
       mipsolver.modelstatus_ = HighsModelStatus::kObjectiveTarget;
     return true;
