@@ -3,6 +3,10 @@
 #include "catch.hpp"
 #include "util/stringutil.h"
 
+#ifdef HIGHS_TEST_PRIVATE_OPENBLAS
+#include <dlfcn.h>
+#endif
+
 #if defined(HIGHS_SHARED_EXTRAS_LIBRARY) && defined(HIGHS_TEST_EXTRAS_DIR)
 TEST_CASE("HighsExternalDeps-reload", "[highs_external_deps]") {
   HighsExternalApi::unload();
@@ -158,3 +162,20 @@ TEST_CASE("HighsExternalDeps-openblasThreads", "[highs_external_deps]") {
     REQUIRE(HighsExtras::blas::openblas_set_num_threads(1) == -1);
   }
 }
+
+#ifdef HIGHS_TEST_PRIVATE_OPENBLAS
+TEST_CASE("issue-3983", "[highs_external_deps]") {
+  // The OpenBLAS built for HiPO has no LAPACK. As libopenblas.so.0 it took the
+  // place of the one of the system for the whole process. dlsym also searches
+  // the libraries that libhighs_extras needs, so this finds a shared OpenBLAS
+  // as well as symbols that libhighs_extras exports
+  void* extras = dlopen(HIGHS_TEST_PRIVATE_OPENBLAS, RTLD_NOW | RTLD_LOCAL);
+  REQUIRE(extras != nullptr);
+  for (const char* symbol :
+       {"cblas_dgemm", "openblas_set_num_threads", "dgemm_"}) {
+    CAPTURE(symbol);
+    REQUIRE(dlsym(extras, symbol) == nullptr);
+  }
+  dlclose(extras);
+}
+#endif
