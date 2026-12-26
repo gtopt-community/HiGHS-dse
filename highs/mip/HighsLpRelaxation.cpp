@@ -1283,6 +1283,19 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
         "simplex_iteration_limit",
         HighsInt(std::min(remaining, int64_t{simplex_iteration_limit})));
   }
+  // The first LP of a sub-MIP can be far from the basis that it starts from:
+  // limit simplex if IPM can solve the LP from scratch
+  const double basis_iteration_limit =
+      mipsolver.options_mip_->mip_submip_basis_iteration_factor *
+      std::max(HighsInt{1}, lpsolver.getNumRow());
+  const bool limit_basis_solve =
+      mipsolver.submip && valid_basis && !this->solved_first_lp &&
+      this == &mipsolver.mipdata_->getLp() &&
+      useIpm(mipsolver.options_mip_->mip_lp_solver) &&
+      basis_iteration_limit < lpsolver.getOptions().simplex_iteration_limit;
+  if (limit_basis_solve)
+    lpsolver.setOptionValue("simplex_iteration_limit",
+                            static_cast<HighsInt>(basis_iteration_limit));
   HighsStatus callstatus;
   // Now allowing the use of IPM at the root node
   lpsolver.setOptionValue("solver", use_solver);
@@ -1359,6 +1372,19 @@ HighsLpRelaxation::Status HighsLpRelaxation::run(bool resolve_on_error) {
     if (simplex_logging) lpsolver.setOptionValue("output_flag", true);
     callstatus = lpsolver.optimizeLp();
     if (simplex_logging) lpsolver.setOptionValue("output_flag", false);
+    if (limit_basis_solve) {
+      lpsolver.setOptionValue("simplex_iteration_limit",
+                              simplex_iteration_limit);
+      if (lpsolver.getModelStatus() == HighsModelStatus::kIterationLimit) {
+        numlpiters += std::max(HighsInt{0}, info.simplex_iteration_count);
+        lpsolver.setOptionValue("solver", solver);
+        lpsolver.clearSolver();
+        if (!mipsolver.options_mip_->mip_root_presolve_only)
+          lpsolver.setOptionValue("presolve", kHighsOnString);
+        // There is no basis now
+        return run(resolve_on_error);
+      }
+    }
     // The first root LP from a basis (a user basis, mip_root_user_basis):
     // say how it went, since a failure falls back to a solve from scratch
     if (valid_basis && !this->solved_first_lp && !mipsolver.submip &&

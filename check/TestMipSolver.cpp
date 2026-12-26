@@ -4598,17 +4598,25 @@ TEST_CASE("mip-submip-first-lp", "[highs_test_mip_solver]") {
   // optimal objective
   for (const std::string model : {"egout", "bell5", "flugpl"}) {
     double objective = kHighsInf;
-    for (HighsInt k = 0; k < 6; k++) {
+    for (HighsInt k = 0; k < 8; k++) {
       CAPTURE(model, k);
       Highs highs;
       highs.setOptionValue("output_flag", dev_run);
       highs.setOptionValue("mip_rel_gap", 0.0);
       REQUIRE(highs.getOptions().mip_submip_parent_basis);
       REQUIRE(!highs.getOptions().mip_submip_stop_at_gap);
+      REQUIRE(highs.getOptions().mip_submip_basis_iteration_factor ==
+              kHighsInf);
       REQUIRE(highs.getOptions().mip_ipm_min_lp_rows == kHighsIInf);
       if (k == 5) {
         // By size alone
         highs.setOptionValue("mip_ipm_min_lp_rows", 1);
+      } else if (k > 5) {
+        // Simplex from the parent basis with a limit, then IPM
+        highs.setOptionValue("mip_submip_basis_iteration_factor",
+                             k == 6 ? 0.0 : 0.05);
+        highs.setOptionValue("mip_lp_solver", kIpxString);
+        if (k == 7) highs.setOptionValue("mip_root_presolve_only", true);
       } else if (k > 0) {
         highs.setOptionValue("mip_submip_parent_basis", false);
         highs.setOptionValue("mip_repair_lp_solver", kIpxString);

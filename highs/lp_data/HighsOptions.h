@@ -625,6 +625,7 @@ struct HighsOptionsStruct {
   HighsInt mip_ipm_min_lp_rows;
   bool mip_submip_parent_basis;
   bool mip_submip_stop_at_gap;
+  double mip_submip_basis_iteration_factor;
   std::string mip_repair_lp_solver;
   bool mip_find_analytic_centre;
   double mip_min_logging_interval;
@@ -844,6 +845,7 @@ struct HighsOptionsStruct {
         mip_ipm_min_lp_rows(kHighsIInf),
         mip_submip_parent_basis(true),
         mip_submip_stop_at_gap(false),
+        mip_submip_basis_iteration_factor(kHighsInf),
         mip_repair_lp_solver(kSimplexString),
         mip_find_analytic_centre(false),
         mip_min_logging_interval(0.0),
@@ -1718,6 +1720,16 @@ class HighsOptions : public HighsOptionsStruct {
         "objective_target",
         advanced, &mip_submip_stop_at_gap, false);
     records.push_back(record_bool);
+
+    record_double = new OptionRecordDouble(
+        "mip_submip_basis_iteration_factor",
+        "Limit on the simplex iterations of the first LP of a sub-MIP from the "
+        "basis of the MIP that it comes from, as a multiple of the number of "
+        "rows: beyond it, the LP is solved from scratch if mip_lp_solver is "
+        "IPM",
+        advanced, &mip_submip_basis_iteration_factor, 0.0, kHighsInf,
+        kHighsInf);
+    records.push_back(record_double);
 
     record_string = new OptionRecordString(
         "mip_repair_lp_solver",
