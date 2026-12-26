@@ -78,9 +78,20 @@ static HighsBasisStatus computeRowStatus(double dual,
     return HighsBasisStatus::kUpper;
 }
 
+// Dual infeasibility of a column as in getVariableKktFailures: the sign of its
+// dual has to fit the bound that its value is closer to
+static double dualInfeasibility(double value, double lower, double upper,
+                                double dual) {
+  if (lower >= upper) return 0.0;
+  if (lower == -kHighsInf && upper == kHighsInf) return std::fabs(dual);
+  return value < 0.5 * (lower + upper) ? std::max(-dual, 0.0)
+                                       : std::max(dual, 0.0);
+}
+
 void HighsPostsolveStack::FreeColSubstitution::undo(
     const HighsOptions& options, const std::vector<Nonzero>& rowValues,
-    const std::vector<Nonzero>& colValues, HighsSolution& solution,
+    const std::vector<Nonzero>& colValues,
+    const std::vector<ColBounds>& colBounds, HighsSolution& solution,
     HighsBasis& basis) {
   // compute primal values
   double colCoef = 0;
@@ -111,11 +122,60 @@ void HighsPostsolveStack::FreeColSubstitution::undo(
 
   solution.col_dual[col] = 0;
 
-  // set basis status if necessary
-  if (!basis.valid) return;
+  if (!basis.valid) {
+    shiftRowDual(options, rowValues, colBounds, solution);
+    return;
+  }
+  // With a basis the duals stay as they are: the column is basic, so its dual
+  // has to be zero, and the simplex clean-up corrects a wrong sign if there is
+  // one
 
   basis.col_status[col] = HighsBasisStatus::kBasic;
   basis.row_status[row] = computeRowStatus(solution.row_dual[row], rowType);
+}
+
+void HighsPostsolveStack::FreeColSubstitution::shiftRowDual(
+    const HighsOptions& options, const std::vector<Nonzero>& rowValues,
+    const std::vector<ColBounds>& colBounds, HighsSolution& solution) const {
+  // An inequality is only used as an equation if presolve has shown that its
+  // dual has the right sign. The proof can use that a bound of a column that is
+  // only in this row is redundant, even if the bound is implied by the row and
+  // the bounds of its other columns without any margin (see
+  // HPresolve::isStrictlyImpliedForDual). That column stays in the reduced LP
+  // with its bound, so its reduced cost can use the bound, and then the row
+  // dual computed here has the wrong sign. Setting it to zero and moving it to
+  // the reduced costs gives another dual solution: the dual equations still
+  // hold, and since the row is tight, so does the sum of the complementarity
+  // products. The bound that the reduced LP used is replaced by the bounds that
+  // imply it.
+  if (rowType == RowType::kEq) return;
+  const double rowDual = solution.row_dual[row];
+  const double rowInfeasibility = rowType == RowType::kLeq ? rowDual : -rowDual;
+  if (rowInfeasibility <= options.dual_feasibility_tolerance) return;
+
+  assert(colBounds.size() == rowValues.size());
+  auto shifted = [&](const Nonzero& rowVal) {
+    return static_cast<double>(solution.col_dual[rowVal.index] +
+                               static_cast<HighsCDouble>(rowVal.value) *
+                                   rowDual);
+  };
+  double before = rowInfeasibility;
+  double after = 0.0;
+  for (size_t i = 0; i < rowValues.size(); i++) {
+    const HighsInt iCol = rowValues[i].index;
+    const double value = solution.col_value[iCol];
+    const double lower = colBounds[i].lower;
+    const double upper = colBounds[i].upper;
+    before = std::max(before, dualInfeasibility(value, lower, upper,
+                                                solution.col_dual[iCol]));
+    after = std::max(
+        after, dualInfeasibility(value, lower, upper, shifted(rowValues[i])));
+  }
+  if (after >= before) return;
+
+  for (const Nonzero& rowVal : rowValues)
+    solution.col_dual[rowVal.index] = shifted(rowVal);
+  solution.row_dual[row] = 0.0;
 }
 
 static HighsBasisStatus computeStatus(double dual, HighsBasisStatus& status,

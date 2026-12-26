@@ -152,9 +152,9 @@ void HPresolve::substituteFreeCol(HighsPostsolveStack& postsolve_stack,
   double rhs;
   dualImpliedFreeGetRhsAndRowType(row, rhs, rowType, relaxRowDualBounds);
 
-  postsolve_stack.freeColSubstitution(row, col, rhs, model->col_cost_[col],
-                                      rowType, getStoredRow(),
-                                      getColumnVector(col));
+  postsolve_stack.freeColSubstitution(
+      row, col, rhs, model->col_cost_[col], rowType, model->col_lower_,
+      model->col_upper_, getStoredRow(), getColumnVector(col));
 
   // todo, check integrality of coefficients and allow this
   substitute(row, col, rhs);

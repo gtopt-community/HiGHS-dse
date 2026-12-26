@@ -135,6 +135,12 @@ class HighsPostsolveStack {
               HighsSolution& solution) const;
   };
 
+  // bounds of a column when a reduction is made
+  struct ColBounds {
+    double lower;
+    double upper;
+  };
+
   struct FreeColSubstitution {
     double rhs;
     double colCost;
@@ -144,8 +150,15 @@ class HighsPostsolveStack {
 
     void undo(const HighsOptions& options,
               const std::vector<Nonzero>& rowValues,
-              const std::vector<Nonzero>& colValues, HighsSolution& solution,
+              const std::vector<Nonzero>& colValues,
+              const std::vector<ColBounds>& colBounds, HighsSolution& solution,
               HighsBasis& basis);
+
+    // without a basis: removes a wrong sign of the row dual if possible
+    void shiftRowDual(const HighsOptions& options,
+                      const std::vector<Nonzero>& rowValues,
+                      const std::vector<ColBounds>& colBounds,
+                      HighsSolution& solution) const;
   };
 
   struct DoubletonEquation {
@@ -349,6 +362,7 @@ class HighsPostsolveStack {
 
   std::vector<Nonzero> rowValues;
   std::vector<Nonzero> colValues;
+  std::vector<ColBounds> colBounds;
   HighsInt origNumCol = -1;
   HighsInt origNumRow = -1;
   HighsInt numAppendedRows = 0;
@@ -573,9 +587,12 @@ class HighsPostsolveStack {
     reductionAdded(ReductionType::kLinearTransform);
   }
 
+  // colLower and colUpper are the bounds of all columns of the current model
   template <typename RowStorageFormat, typename ColStorageFormat>
   void freeColSubstitution(HighsInt row, HighsInt col, double rhs,
                            double colCost, RowType rowType,
+                           const std::vector<double>& colLower,
+                           const std::vector<double>& colUpper,
                            const HighsMatrixSlice<RowStorageFormat>& rowVec,
                            const HighsMatrixSlice<ColStorageFormat>& colVec) {
     rowValues.clear();
@@ -586,6 +603,15 @@ class HighsPostsolveStack {
     for (const HighsSliceNonzero& colVal : colVec)
       colValues.emplace_back(origRowIndex[colVal.index()], colVal.value());
 
+    // only an inequality can get a row dual of the wrong sign in postsolve.
+    // pushed first, since its presence depends on the row type
+    if (rowType != RowType::kEq) {
+      colBounds.clear();
+      for (const HighsSliceNonzero& rowVal : rowVec)
+        colBounds.push_back(
+            {colLower[rowVal.index()], colUpper[rowVal.index()]});
+      reductionValues.push(colBounds);
+    }
     reductionValues.push(FreeColSubstitution{rhs, colCost, origRowIndex[row],
                                              origColIndex[col], rowType});
     reductionValues.push(rowValues);
@@ -1178,10 +1204,14 @@ class HighsPostsolveStack {
         }
         case ReductionType::kFreeColSubstitution: {
           FreeColSubstitution reduction;
+          std::vector<ColBounds> colBounds_;
           reductionValues_.pop(colValues_);
           reductionValues_.pop(rowValues_);
           reductionValues_.pop(reduction);
-          reduction.undo(options, rowValues_, colValues_, solution, basis);
+          if (reduction.rowType != RowType::kEq)
+            reductionValues_.pop(colBounds_);
+          reduction.undo(options, rowValues_, colValues_, colBounds_, solution,
+                         basis);
           break;
         }
         case ReductionType::kDoubletonEquation: {

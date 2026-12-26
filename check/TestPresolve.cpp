@@ -2691,3 +2691,204 @@ TEST_CASE("user-postsolve-cleanup-near-optimal-threshold",
             1e-3);
   }
 }
+
+// Largest dual infeasibility of the solution, as HiGHS measures it
+static double maxDualInfeasibility(const Highs& highs) {
+  const HighsLp& lp = highs.getLp();
+  const HighsSolution& solution = highs.getSolution();
+  const double sense = double(HighsInt(lp.sense_));
+  double max_infeasibility = 0;
+  auto check = [&](double lower, double upper, double value, double dual) {
+    dual *= sense;
+    if (lower >= upper) return;
+    double infeasibility;
+    if (lower <= -kHighsInf && upper >= kHighsInf)
+      infeasibility = std::fabs(dual);
+    else if (value < 0.5 * (lower + upper))
+      infeasibility = std::max(-dual, 0.0);
+    else
+      infeasibility = std::max(dual, 0.0);
+    max_infeasibility = std::max(max_infeasibility, infeasibility);
+  };
+  for (HighsInt iCol = 0; iCol < lp.num_col_; iCol++)
+    check(lp.col_lower_[iCol], lp.col_upper_[iCol], solution.col_value[iCol],
+          solution.col_dual[iCol]);
+  for (HighsInt iRow = 0; iRow < lp.num_row_; iRow++)
+    check(lp.row_lower_[iRow], lp.row_upper_[iRow], solution.row_value[iRow],
+          solution.row_dual[iRow]);
+  return max_infeasibility;
+}
+
+// min 3x - 0.5z + t, with
+//
+//   coef x - s        <= 0  (row 0)
+//        x     - z    >= 0
+//        x + z/4 + t  >= 2
+//
+// and all columns >= 0. Column s is only in row 0, which implies s >= 0 since
+// x >= 0. So presolve takes the dual of row 0 as nonpositive and uses the row
+// to substitute x, but s >= 0 stays in the reduced LP.
+static HighsLp weakRowDualLp(const double coef = 0.5) {
+  HighsLp lp;
+  lp.num_col_ = 4;
+  lp.num_row_ = 3;
+  lp.col_cost_ = {3, 0, -0.5, 1};
+  lp.col_lower_ = {0, 0, 0, 0};
+  lp.col_upper_ = {kHighsInf, 4, 3, 5};
+  lp.row_lower_ = {-kHighsInf, 0, 2};
+  lp.row_upper_ = {0, kHighsInf, kHighsInf};
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0, 2, 4, 7};
+  lp.a_matrix_.index_ = {0, 1, 0, 2, 0, 2, 3};
+  lp.a_matrix_.value_ = {coef, -1, 1, -1, 1, 0.25, 1};
+  return lp;
+}
+
+static HighsInt onlyAggregatorRuleOff() {
+  HighsInt rule_off = 0;
+  for (HighsInt rule = kPresolveRuleMin; rule <= kPresolveRuleLastAllowOff;
+       rule++)
+    if (rule != kPresolveRuleAggregator) rule_off += HighsInt{1} << rule;
+  return rule_off;
+}
+
+TEST_CASE("free-col-substitution-row-dual-sign", "[highs_test_presolve]") {
+  // Without crossover the solution after postsolve is the final one, so the
+  // dual of the row used for the substitution has to have the right sign
+  auto solveInterior = [&](const HighsLp& lp) {
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", kIpxString);
+    highs.setOptionValue("run_crossover", kHighsOffString);
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(maxDualInfeasibility(highs) < 1e-6);
+    return highs.getInfo().objective_function_value;
+  };
+  const HighsLp lp = weakRowDualLp();
+  REQUIRE(std::fabs(solveInterior(lp) - 2) < 1e-6);
+
+  HighsLp geq = lp;
+  geq.a_matrix_.value_[0] *= -1;
+  geq.a_matrix_.value_[1] *= -1;
+  geq.row_lower_[0] = 0;
+  geq.row_upper_[0] = kHighsInf;
+  REQUIRE(std::fabs(solveInterior(geq) - 2) < 1e-6);
+
+  HighsLp ranged = lp;
+  ranged.row_lower_[0] = -10;
+  REQUIRE(std::fabs(solveInterior(ranged) - 2) < 1e-6);
+
+  HighsLp maximize = lp;
+  maximize.sense_ = ObjSense::kMaximize;
+  for (double& cost : maximize.col_cost_) cost *= -1;
+  REQUIRE(std::fabs(solveInterior(maximize) + 2) < 1e-6);
+}
+
+TEST_CASE("free-col-substitution-row-dual-sign-choice",
+          "[highs_test_presolve]") {
+  // Give postsolve a point of the reduced LP: the dual is only moved if that
+  // makes the largest dual infeasibility smaller. x <= 3 is redundant
+  HighsLp lp = weakRowDualLp(2);
+  lp.col_upper_[0] = 3;
+  lp.col_names_ = {"x", "s", "z", "t"};
+  lp.row_names_ = {"lim", "low", "dem"};
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  highs.setOptionValue("presolve_rule_off", onlyAggregatorRuleOff());
+  for (const double s : {0.2, 3.8}) {
+    REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+    REQUIRE(highs.presolve() == HighsStatus::kOk);
+    const HighsLp& reduced = highs.getPresolvedLp();
+    HighsSolution solution;
+    solution.value_valid = true;
+    solution.dual_valid = true;
+    solution.col_value.assign(reduced.num_col_, 1);
+    solution.col_dual.assign(reduced.num_col_, 0);
+    solution.row_value.assign(reduced.num_row_, 0);
+    solution.row_dual.assign(reduced.num_row_, 0);
+    bool has_s = false;
+    for (HighsInt iCol = 0; iCol < reduced.num_col_; iCol++) {
+      REQUIRE(reduced.col_names_[iCol] != "x");
+      if (reduced.col_names_[iCol] != "s") continue;
+      has_s = true;
+      solution.col_value[iCol] = s;
+      solution.col_dual[iCol] = 1.5;
+    }
+    REQUIRE(has_s);
+    REQUIRE(highs.postsolve(solution) != HighsStatus::kError);
+    const HighsSolution& full = highs.getSolution();
+    REQUIRE(std::fabs(full.col_value[0] - s / 2) < 1e-12);
+    if (s < 1) {
+      // x is close to its lower bound, so it can have the dual
+      REQUIRE(full.row_dual[0] == 0);
+      REQUIRE(std::fabs(full.col_dual[0] - 3) < 1e-12);
+      REQUIRE(std::fabs(full.col_dual[1]) < 1e-12);
+    } else {
+      // x is close to its upper bound, where a dual of 3 is worse than 1.5
+      REQUIRE(std::fabs(full.row_dual[0] - 1.5) < 1e-12);
+      REQUIRE(full.col_dual[0] == 0);
+      REQUIRE(std::fabs(full.col_dual[1] - 1.5) < 1e-12);
+    }
+  }
+}
+
+TEST_CASE("free-col-substitution-row-dual-sign-random",
+          "[highs_test_presolve]") {
+  // The same structure for several units with common demand rows
+  unsigned seed = 1;
+  auto random = [&](double lo, double up) {
+    seed = seed * 1103515245u + 12345u;
+    return lo + (up - lo) * ((seed >> 16) & 0x7fff) / 32767.0;
+  };
+  for (HighsInt k = 0; k < 60; k++) {
+    const HighsInt num_unit = 1 + k % 4;
+    const HighsInt num_demand = 1 + k % 3;
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    // columns x, s, z of each unit, then a slack generator for each demand
+    std::vector<std::vector<HighsInt>> index(num_demand);
+    std::vector<std::vector<double>> value(num_demand);
+    for (HighsInt unit = 0; unit < num_unit; unit++) {
+      const double coef = random(0.05, 1.05);
+      const HighsInt x = 3 * unit;
+      highs.addCol(random(2, 5), 0, kHighsInf, 0, nullptr, nullptr);
+      highs.addCol(0, 0, 3 * coef + random(0, 5), 0, nullptr, nullptr);
+      highs.addCol(random(0, 1), 0, random(1, 4), 0, nullptr, nullptr);
+      const std::vector<HighsInt> lim = {x, x + 1};
+      const std::vector<double> lim_value = {coef, -1};
+      highs.addRow(-kHighsInf, 0, 2, lim.data(), lim_value.data());
+      const std::vector<HighsInt> xz = {x, x + 2};
+      const std::vector<double> low_value = {1, -0.5};
+      const std::vector<double> upp_value = {1, -4};
+      highs.addRow(0, kHighsInf, 2, xz.data(), low_value.data());
+      highs.addRow(-kHighsInf, 0, 2, xz.data(), upp_value.data());
+      for (HighsInt demand = 0; demand < num_demand; demand++) {
+        index[demand].insert(index[demand].end(), {x, x + 2});
+        value[demand].insert(value[demand].end(),
+                             {random(0.5, 1.5), random(0.1, 0.4)});
+      }
+    }
+    for (HighsInt demand = 0; demand < num_demand; demand++) {
+      highs.addCol(random(1, 3), 0, random(8, 16), 0, nullptr, nullptr);
+      index[demand].push_back(3 * num_unit + demand);
+      value[demand].push_back(1);
+      highs.addRow(random(5, 8), kHighsInf, HighsInt(index[demand].size()),
+                   index[demand].data(), value[demand].data());
+    }
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    const double objective = highs.getInfo().objective_function_value;
+
+    highs.clearSolver();
+    highs.setOptionValue("solver", kIpxString);
+    highs.setOptionValue("run_crossover", kHighsOffString);
+    INFO("LP " << k);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(maxDualInfeasibility(highs) < 1e-6);
+    REQUIRE(std::fabs(highs.getInfo().objective_function_value - objective) <
+            1e-6 * (1 + std::fabs(objective)));
+  }
+}
