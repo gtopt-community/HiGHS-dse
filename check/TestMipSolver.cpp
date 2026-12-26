@@ -4635,6 +4635,26 @@ TEST_CASE("mip-submip-first-lp", "[highs_test_mip_solver]") {
   }
 }
 
+TEST_CASE("issue-3173", "[highs_test_mip_solver]") {
+  // A column with bounds that differ by 3.4e-8 and a cost of -7.3e10: fixing it
+  // at a bound in presolve changes the objective by 6.3 %. The model and its
+  // optimal objective are from HiGHS PR #3174
+  Highs highs;
+  highs.setOptionValue("output_flag", dev_run);
+  REQUIRE(highs.readModel(std::string(HIGHS_DIR) +
+                          "/check/instances/3173-1.mps") == HighsStatus::kOk);
+  const double objective = -39829.5816585168;
+  for (const std::string& presolve : {kHighsOnString, kHighsOffString}) {
+    CAPTURE(presolve);
+    highs.clearSolver();
+    highs.setOptionValue("presolve", presolve);
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(std::fabs(highs.getInfo().objective_function_value - objective) <
+            1e-6 * std::fabs(objective));
+  }
+}
+
 TEST_CASE("mip-termination-objective", "[highs_test_mip_solver]") {
   // min x, x binary, with an offset
   const double inf = kHighsInf;
