@@ -73,6 +73,9 @@ class Solver {
   // Looks for proofs of infeasibility in the iterations in which it is
   // suspected
   InfeasibilityMonitor infeas_monitor_;
+
+  // See solutionBeforeRetry
+  HighsSolution solution_before_retry_;
   // The ipm stopped because the problem looks infeasible, without a proof
   bool unproven_infeasible_ = false;
 
@@ -138,6 +141,12 @@ class Solver {
                     std::vector<double>& xu, std::vector<double>& slack,
                     std::vector<double>& y, std::vector<double>& zl,
                     std::vector<double>& zu) const;
+
+  // HiPO's optimal solution if IPX then gave no basis and crossover was tried
+  // again from HiPO's point, otherwise not valid
+  const HighsSolution& solutionBeforeRetry() const {
+    return solution_before_retry_;
+  }
 
   Int getBasicSolution(std::vector<double>& x, std::vector<double>& slack,
                        std::vector<double>& y, std::vector<double>& z,

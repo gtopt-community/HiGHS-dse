@@ -158,6 +158,47 @@ static HighsStatus solveLpWithSelection(HighsLpSolverObject& solver_object,
   return status;
 }
 
+// HiPO stopped optimal, IPX gave no basis, and crossover was tried again from
+// HiPO's point. If that and the simplex clean-up did not end optimal, or with a
+// solution that fails the check of the optimality conditions, the result is
+// HiPO's solution without a basis, as it is without the second crossover.
+// Simplex can only have proved the LP infeasible if HiPO's solution violates
+// the feasibility tolerance. Returns whether HiPO's solution is used
+static bool keepHipoSolution(HighsLpSolverObject& solver_object) {
+  HighsSolution& hipo_solution =
+      solver_object.hipo_crossover_shortcut_.optimal_solution;
+  if (!hipo_solution.value_valid) return false;
+  HighsModelStatus status = solver_object.model_status_;
+  if (status == HighsModelStatus::kInterrupt) return false;
+  HighsOptions options = solver_object.options_;
+  options.output_flag = false;
+  if (status == HighsModelStatus::kOptimal) {
+    HighsInfo info = solver_object.highs_info_;
+    lpKktCheck(status, info, solver_object.lp_, solver_object.solution_,
+               solver_object.basis_, options, "");
+    if (status == HighsModelStatus::kOptimal) return false;
+  }
+  HighsModelStatus hipo_status = HighsModelStatus::kOptimal;
+  HighsInfo hipo_info = solver_object.highs_info_;
+  lpNoBasisKktCheck(hipo_status, hipo_info, solver_object.lp_, hipo_solution,
+                    options, "");
+  if (hipo_status != HighsModelStatus::kOptimal) return false;
+  if (status == HighsModelStatus::kInfeasible &&
+      hipo_info.num_primal_infeasibilities > 0)
+    return false;
+  highsLogUser(solver_object.options_.log_options, HighsLogType::kInfo,
+               "Crossover from HiPO's point and simplex end with model status "
+               "%s, so use HiPO's optimal solution, without a basis\n",
+               utilModelStatusToString(status).c_str());
+  solver_object.solution_ = std::move(hipo_solution);
+  hipo_solution.clear();
+  solver_object.basis_.clear();
+  solver_object.highs_info_.basis_validity = kBasisValidityInvalid;
+  solver_object.ekk_instance_.clearRayRecords();
+  solver_object.model_status_ = HighsModelStatus::kOptimal;
+  return true;
+}
+
 // The method below runs the simplex, IPX, HiPO or PDLP solver on the LP
 HighsStatus solveLp(HighsLpSolverObject& solver_object,
                     const std::string& message) {
@@ -417,7 +458,10 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
               return return_status;
             }
           }
-          if (return_status == HighsStatus::kError) return return_status;
+          if (return_status == HighsStatus::kError &&
+              !solver_object.hipo_crossover_shortcut_.optimal_solution
+                   .value_valid)
+            return return_status;
           // Primal simplex can wrongly find an LP with very large primal
           // values infeasible or unbounded, so dual simplex has to confirm it
           const HighsModelStatus cleanup_status = solver_object.model_status_;
@@ -439,6 +483,8 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
            // clang-format off
       }  // unwelcome_ipx_status
       // clang-format on
+      if (keepHipoSolution(solver_object)) return_status = HighsStatus::kOk;
+      if (return_status == HighsStatus::kError) return return_status;
     }
   } else {
     // Use Simplex

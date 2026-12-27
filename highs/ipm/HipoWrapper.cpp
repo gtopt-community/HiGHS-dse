@@ -17,6 +17,7 @@ namespace hipo_engine = hipo;
 // and that point
 static void getHipoCrossoverShortcut(const hipo_engine::Solver& hipo,
                                      HipoCrossoverShortcut& shortcut) {
+  shortcut.optimal_solution = hipo.solutionBeforeRetry();
   shortcut.used = hipo.getInfo().crossover_shortcut;
   if (shortcut.used)
     hipo.getHipoPoint(shortcut.x, shortcut.xl, shortcut.xu, shortcut.slack,

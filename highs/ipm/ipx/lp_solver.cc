@@ -96,6 +96,15 @@ Int LpSolver::Solve() {
             info_.status_crossover = IPX_STATUS_not_run;
         }
       }
+      if (info_.status_crossover == IPX_STATUS_failed) {
+        // gtopt fork: for example a singular basis. The IPM solution is still
+        // there, so this is no error of the whole solve: the IPM status
+        // becomes "imprecise", as the caller has to find a basis.
+        control_.hLog("Crossover failed, so there is no basis\n");
+        info_.errflag = 0;
+        info_.status_crossover = IPX_STATUS_not_run;
+        info_.status_ipm = IPX_STATUS_imprecise;
+      }
     }
     RecordBasisStats();
     if (info_.status_ipm == IPX_STATUS_primal_infeas ||
@@ -107,7 +116,8 @@ Int LpSolver::Solve() {
       // solved.
       info_.status = IPX_STATUS_solved;
     } else {
-      Int method_status = run_crossover ?
+      Int method_status =
+        run_crossover && info_.status_crossover != IPX_STATUS_not_run ?
 	info_.status_crossover : info_.status_ipm;
       if (method_status == IPX_STATUS_optimal ||
 	  method_status == IPX_STATUS_imprecise)

@@ -15,6 +15,7 @@
 
 #include <vector>
 
+#include "lp_data/HStruct.h"
 #include "util/HighsType.h"
 typedef HighsInt ipxint;
 
@@ -36,6 +37,9 @@ struct IpxSolution {
 struct HipoCrossoverShortcut {
   bool used = false;
   std::vector<double> x, xl, xu, slack, y, zl, zu;
+  // HiPO's optimal solution, without a basis, if IPX gave no basis and
+  // crossover was tried again: the result if there is no better one
+  HighsSolution optimal_solution;
   void clear() { *this = HipoCrossoverShortcut(); }
 };
 

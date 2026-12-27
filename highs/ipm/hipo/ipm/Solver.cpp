@@ -151,6 +151,7 @@ void Solver::reset() {
   centring_ = Centring{};
   guard_cols_.clear();
   infeas_monitor_ = InfeasibilityMonitor{};
+  solution_before_retry_.clear();
   unproven_infeasible_ = false;
   pinf_window_.clear();
   dinf_window_.clear();
@@ -616,6 +617,33 @@ void Solver::crossoverWithIpx() {
   if (prepareIpxStartingPoint()) return;
   ipx_lps_.Solve();
   info_.ipx_info = ipx_lps_.GetInfo();
+  // The IPX iterations can fail, for example with a singular basis for the
+  // preconditioner, or make no progress, and crossover can fail. Then there is
+  // no basis for the simplex clean-up. HiPO's point is optimal, so try
+  // crossover from it
+  const ipx::Info first_info = info_.ipx_info;
+  const bool no_basis = first_info.status_crossover == IPX_STATUS_not_run &&
+                        (first_info.status_ipm == IPX_STATUS_failed ||
+                         first_info.status_ipm == IPX_STATUS_imprecise ||
+                         first_info.status_ipm == IPX_STATUS_no_progress);
+  if (no_basis && options_.no_progress_crossover) {
+    logger_.print("IPX gave no basis, so run crossover from HiPO's point\n");
+    if (getStatus() == kStatusOptimal && model_.lpOrig()) {
+      Hoptions_.output_flag = logger_.debug(2);
+      getHipoNonVertexSolution(
+          Hoptions_, *model_.lpOrig(), model_.n_orig(), model_.m_orig(),
+          model_.rhsOrig(), model_.constraintsOrig(), *this,
+          HighsModelStatus::kOptimal, solution_before_retry_);
+    }
+    if (prepareIpx(options_.no_progress_crossover_tol, true)) return;
+    if (prepareIpxStartingPoint()) return;
+    ipx_lps_.Solve();
+    info_.ipx_info = ipx_lps_.GetInfo();
+    info_.ipx_info.iter += first_info.iter;
+    info_.ipx_info.updates_crossover += first_info.updates_crossover;
+    if (info_.ipx_info.status_ipm == IPX_STATUS_failed)
+      info_.ipx_info.status_ipm = first_info.status_ipm;
+  }
   setStatusFromIpxCrossover();
 }
 

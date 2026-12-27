@@ -925,6 +925,63 @@ static double numberAfter(const std::string& log, const std::string& key) {
                                  : std::atof(log.c_str() + at + key.size());
 }
 
+TEST_CASE("test-hipo-crossover-after-ipx-failure", "[highs_hipo]") {
+  // The last row is the sum of the first and the third, up to roundoff, so the
+  // IPX iterations fail with a singular basis. Crossover then starts from
+  // HiPO's point; before, there was a solution but no basis
+  HighsLp lp;
+  lp.num_col_ = 6;
+  lp.num_row_ = 4;
+  lp.col_cost_ = {0, 0, 0, 0.320159780133, 18.218073426, 0};
+  lp.col_lower_.assign(lp.num_col_, 0);
+  lp.col_upper_.assign(lp.num_col_, kHighsInf);
+  lp.row_lower_ = {3.508122277543698, -59.342242152452229, 146.4691107680365,
+                   149.97723310111846};
+  lp.row_upper_ = {3.508122277543698, -59.342242152452229, kHighsInf,
+                   149.97723310111846};
+  const double a = -0.057883355926990135;
+  const double b = 3.6704072799442611;
+  const double c = -0.061010652302240544;
+  const double d = 1.1575025627910973;
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0, 3, 4, 5, 9};
+  lp.a_matrix_.index_ = {0, 1, 2, 3, 5, 5, 0, 1, 2};
+  lp.a_matrix_.value_ = {a, b, c, -0.026812369676387515, d, d, a, b, c};
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+  h.setOptionValue("run_crossover", kHighsOnString);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().basis_validity == kBasisValidityValid);
+  REQUIRE(std::abs(h.getInfo().objective_function_value - 708.5908269) < 1e-5);
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-crossover-failure", "[highs_hipo]") {
+  // Crossover fails on this badly scaled LP, both after the IPX iterations and
+  // from HiPO's point. That ended the whole solve with "Solve error". HiPO
+  // solves the LP, so the result is its solution whatever crossover and the
+  // simplex clean-up do: here simplex finds the LP infeasible
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/crossover-failure.lp";
+  REQUIRE(h.readModel(model_file) != HighsStatus::kError);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+  h.setOptionValue("run_crossover", kHighsOnString);
+  REQUIRE(h.run() != HighsStatus::kError);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().primal_solution_status == kSolutionStatusFeasible);
+  REQUIRE(std::abs(h.getInfo().objective_function_value - 2411.14) < 0.1);
+  h.resetThreadScheduler(true);
+}
+
 TEST_CASE("test-hipo-crossover-start-refused-by-ipx", "[highs_hipo]") {
   // HiPO and IPX measure the infeasibility after dropping in different norms.
   // With start_crossover_tolerance between the two values HiPO takes the point
