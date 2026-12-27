@@ -8,8 +8,10 @@
 #ifndef HIGHS_PRIMAL_HEURISTICS_H_
 #define HIGHS_PRIMAL_HEURISTICS_H_
 
+#include <set>
 #include <vector>
 
+#include "lp_data/HConst.h"
 #include "lp_data/HStruct.h"
 #include "lp_data/HighsLp.h"
 #include "util/HighsRandom.h"
@@ -31,11 +33,46 @@ class HighsPrimalHeuristics {
 
   HighsRandom randgen;
 
+  // State of groupSearch, for one presolved model
+  struct GroupSearch {
+    // Groups of integer columns: the columns of group g are
+    // cols[start[g]], ..., cols[start[g + 1] - 1]
+    std::vector<HighsInt> start, cols;
+    // Number of sub-MIPs, for this incumbent, in which a group was free
+    std::vector<HighsInt> tried;
+    // Per rule: the score of each group, the sub-MIPs and their reward
+    static constexpr HighsInt kNumRule = 2;
+    std::vector<double> score[kNumRule];
+    HighsInt num_submip[kNumRule] = {};
+    double reward[kNumRule] = {};
+    // Hashes of the sets of groups already solved for this incumbent
+    std::set<uint64_t> done;
+    // Number of free integer columns in the next sub-MIP
+    double size = 0;
+    // Objective of the incumbent of the scores
+    double scored_objective = kHighsInf;
+    int64_t lp_iterations = 0;
+  };
+  GroupSearch group_search;
+
   bool subMipShouldRetry(HighsMipWorker& worker, const HighsSearch& heur,
                          double fixingrate, double& maxfixingrate,
                          HighsInt& targetdepth);
 
+  // Groups of integer columns connected by rows with few nonzeros
+  void setupGroups();
+
+  // Reduced costs of the LP with the integer columns fixed to the incumbent,
+  // and the scores of the groups. Returns false if that LP is not solved
+  bool scoreGroups(HighsMipWorker& worker);
+
  public:
+  // How a sub-MIP of groupSearch ended
+  struct SubMipResult {
+    HighsModelStatus status = HighsModelStatus::kNotset;
+    int64_t lp_iterations = 0;
+  };
+
   HighsPrimalHeuristics(HighsMipSolver& mipsolver);
 
   void setupIntCols();
@@ -45,7 +82,8 @@ class HighsPrimalHeuristics {
                    std::vector<double> colLower, std::vector<double> colUpper,
                    HighsInt maxleaves, HighsInt maxnodes, HighsInt stallnodes,
                    int64_t max_lp_iterations = 0,
-                   const std::vector<double>* start = nullptr);
+                   const std::vector<double>* start = nullptr,
+                   SubMipResult* group_result = nullptr);
 
   double determineTargetFixingRate(HighsMipWorker& worker);
 
@@ -75,9 +113,18 @@ class HighsPrimalHeuristics {
                         const int64_t max_lp_iterations);
 
   // Solve the LP that is left when domain fixes all the integer columns, and
-  // return whether it is feasible
+  // return whether it is feasible. The reduced costs, if asked for, are those
+  // of an optimal solution, or empty
   bool solveFixedLp(HighsMipWorker& worker, const HighsDomain& domain,
-                    const int solution_source);
+                    const int solution_source,
+                    std::vector<double>* reduced_costs = nullptr);
+
+  // Large neighbourhood search around an incumbent with a small gap. The
+  // integer columns connected by short rows form groups, and whole groups are
+  // freed. The reduced costs of the LP with the integer columns fixed choose
+  // the groups. The size adapts to the last sub-MIP, and the choice between
+  // the scores to their gains. All limits are deterministic
+  void groupSearch(HighsMipWorker& worker);
 
   // Move single integer columns of the incumbent as far as its rows allow, in
   // the direction that improves the objective

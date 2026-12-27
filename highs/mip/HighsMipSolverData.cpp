@@ -2593,6 +2593,12 @@ restart:
     if (checkLimits()) return leaveRootNode();
   }
 
+  if (!mipsolver.submip &&
+      mipsolver.options_mip_->mip_heuristic_group_search_effort > 0) {
+    heuristics.groupSearch(worker);
+    if (checkLimits()) return leaveRootNode();
+  }
+
   profiling->start(kMipClockEvaluateRootLp);
   status = evaluateRootLp(worker);
   profiling->stop(kMipClockEvaluateRootLp);

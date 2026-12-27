@@ -156,6 +156,18 @@ with a wrong objective value. The factor restored between strong-branching
 trials was of the unscaled matrix. The default backend, "highs", is not
 affected.
 
+Group search: `mip_heuristic_group_search_effort` (default **0**: off) solves
+sub-MIPs that improve the incumbent once the gap is at most 5 %. Integer columns
+that short rows link form groups. The reduced costs of the LP with the integer
+columns fixed at the incumbent choose the groups that are free in a sub-MIP; the
+other integer columns stay fixed. The value is the LP iterations allowed, as a
+multiple of those of the rest of the solve; the limit never uses time, so two
+solves are the same.
+It is for large models that start from a solution and end at a time limit. On 40
+public MIPs with a limit of 300 s (value 0.2, 14 of them used it, two seeds) the
+final solutions were better as often as worse, and the solves took 19 to 30 %
+longer.
+
 Root diving: `mip_heuristic_root_diving` (default **0**: off) dives in the LP
 relaxation at the root node while there is no feasible solution, rounding the
 fractional columns up, closest first. It is meant for models with build
