@@ -71,26 +71,39 @@ Known limit of `v1`: on a few small LPs with badly scaled coefficients (5 of
 4000 random ones) a NaN in the direction ends the solve with an error;
 `adaptive` solves them.
 
-Crossover shortcut (`adaptive` engine, since dse.5): when HiPO stops
-optimal but its infeasibility after dropping to complementarity is above
-`start_crossover_tolerance`, IPX used to iterate (with its serial basis
-preconditioner) until its own test passed before crossover. Option
-`hipo_crossover_shortcut_tolerance` (default **1e-6**, 0 = off) lets
-crossover start from HiPO's point at once when that infeasibility is at most
-this value. If crossover gives no basis, IPX iterates as before; if the
+Crossover shortcut (`adaptive` engine; since dse.5, off by default since
+dse.10): when HiPO stops optimal but its infeasibility after dropping to
+complementarity is above `start_crossover_tolerance`, IPX iterates (with its
+serial basis preconditioner) until its own test passes, or until it makes no
+progress, and crossover starts from there. With option
+`hipo_crossover_shortcut_tolerance` (default **0** = off; 1e-6 in dse.5 to
+dse.9) crossover starts from HiPO's point at once when that infeasibility is at
+most this value; also when HiPO's infeasibility is below
+`start_crossover_tolerance` but IPX, whose check uses other norms, refuses the
+point. This saves the IPX iterations, which are few but slow on large LPs. The
+risk is the starting basis: those iterations also improve it, and without them
+the crossover basis can have large primal infeasibilities. On one LP with about
+1M rows the simplex clean-up then took 69,905 iterations instead of 426, and on
+others the shortcut saved a third of the time; the infeasibility after dropping
+does not tell these cases apart.
+With the shortcut on, IPX iterates as before if crossover gives no basis; if the
 simplex clean-up after it does not end optimal, or uses more than
 `hipo_crossover_shortcut_cleanup_max_work` (default **100**) times the work
 to factorize the crossover basis (counted in synthetic ticks, so
-reproducible), IPX continues from HiPO's final point as without the shortcut
-(since dse.8; before, HiPO ran again from its first iteration). The log says
-whether the shortcut was used, why not, and how the clean-up ended. On an LP
-with about 1M rows it took the solve from 3600 s without a solution to
-610 s.
-Below `start_crossover_tolerance` IPX normally accepts HiPO's point itself,
-but its check uses other norms than HiPO's, so it can refuse a point close to
-the tolerance and then iterate without progress. IPX now has to accept a point
-that HiPO has checked: the shortcut, with the same fall-back, also covers that
-case. A point that both accept is solved as before.
+reproducible), IPX continues from HiPO's final point. The log says whether the
+shortcut was used, why not, and how the clean-up ended.
+
+No basis from IPX after HiPO stopped optimal (since dse.10, `adaptive` engine):
+the IPX iterations can fail, for example with a singular preconditioner basis, or
+make no progress, and then the simplex clean-up started without a basis. Now
+crossover is tried from HiPO's point (`ipm_no_progress_crossover`, on by
+default). If that crossover and the simplex clean-up do not end optimal, the
+result is HiPO's optimal solution without a basis, as before, unless simplex
+finds the LP infeasible and HiPO's solution violates the feasibility tolerance.
+
+A failed crossover (since dse.10, IPX and both HiPO engines), for example with a
+singular basis, ended the whole solve with "Solve error". The solution of the
+interior point method is kept, and simplex finds the basis.
 
 Clean-up after an imprecise IPM crossover: since dse.6 the default of
 `ipm_cleanup_simplex_strategy` is **4** (primal simplex); -1 uses
