@@ -321,6 +321,7 @@ TEST_CASE("issue-3982", "[highs_crossover]") {
 }
 
 TEST_CASE("crossover-row-wise-matrix", "[highs_crossover]") {
+  // Issue #4025
   // Adding rows leaves the matrix row-wise, and Highs::crossover used it as if
   // it was column-wise
   //
