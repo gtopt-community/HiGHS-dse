@@ -621,7 +621,6 @@ struct HighsOptionsStruct {
   bool mip_heuristic_run_shifting;
   HighsInt mip_heuristic_root_diving;
   HighsInt mip_heuristic_root_improvement;
-  double mip_heuristic_group_search_effort;
   HighsInt mip_submip_max_lp_iterations;
   HighsInt mip_ipm_min_lp_rows;
   bool mip_submip_parent_basis;
@@ -842,7 +841,6 @@ struct HighsOptionsStruct {
         mip_heuristic_run_shifting(false),
         mip_heuristic_root_diving(0),
         mip_heuristic_root_improvement(0),
-        mip_heuristic_group_search_effort(0),
         mip_submip_max_lp_iterations(0),
         mip_ipm_min_lp_rows(kHighsIInf),
         mip_submip_parent_basis(true),
@@ -1692,16 +1690,6 @@ class HighsOptions : public HighsOptionsStruct {
         "limit",
         advanced, &mip_heuristic_root_improvement, 0, 0, kHighsIInf);
     records.push_back(record_int);
-
-    record_double = new OptionRecordDouble(
-        "mip_heuristic_group_search_effort",
-        "Effort for sub-MIPs that improve the incumbent when the gap is small: "
-        "the integer columns are free in the groups, linked by short rows, "
-        "that the reduced costs of the LP with fixed integer columns choose, "
-        "and fixed elsewhere. LP iterations as a multiple of those of the rest "
-        "of the solve: 0 => off",
-        advanced, &mip_heuristic_group_search_effort, 0.0, 0.0, 10.0);
-    records.push_back(record_double);
 
     record_int = new OptionRecordInt(
         "mip_submip_max_lp_iterations",

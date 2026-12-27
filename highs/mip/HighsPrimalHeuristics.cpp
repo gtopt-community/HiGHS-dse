@@ -69,8 +69,6 @@ bool HighsPrimalHeuristics::subMipShouldRetry(HighsMipWorker& worker,
 }
 
 void HighsPrimalHeuristics::setupIntCols() {
-  // New presolved model
-  group_search = GroupSearch();
   intcols = mipsolver.mipdata_->integer_cols;
 
   pdqsort(intcols.begin(), intcols.end(), [&](HighsInt c1, HighsInt c2) {
@@ -109,7 +107,7 @@ bool HighsPrimalHeuristics::solveSubMip(
     double fixingRate, std::vector<double> colLower,
     std::vector<double> colUpper, HighsInt maxleaves, HighsInt maxnodes,
     HighsInt stallnodes, int64_t max_lp_iterations,
-    const std::vector<double>* start, SubMipResult* group_result) {
+    const std::vector<double>* start) {
   HighsOptions submipoptions = *mipsolver.options_mip_;
   HighsLp submip = lp;
 
@@ -165,10 +163,9 @@ bool HighsPrimalHeuristics::solveSubMip(
 
   const double submip_min_abs_gap = submipoptions.mip_abs_gap;
 
-  // A sub-MIP of rootImprovement or groupSearch has its own limit
-  const bool own_limit = max_lp_iterations > 0;
-  const bool tree_only = own_limit && !group_result;
-  if (!own_limit)
+  // A sub-MIP of rootImprovement has its own limit
+  const bool tree_only = max_lp_iterations > 0;
+  if (!tree_only)
     max_lp_iterations = mipsolver.options_mip_->mip_submip_max_lp_iterations;
   if (mipsolver.max_lp_iterations_ > 0) {
     const int64_t remaining = mipsolver.max_lp_iterations_ -
@@ -196,16 +193,6 @@ bool HighsPrimalHeuristics::solveSubMip(
     submipoptions.output_flag = submipoptions.log_dev_level > 1;
     submipoptions.log_dev_level = 0;
   }
-  if (group_result) {
-    // Gains below this are not worth the work
-    submipoptions.mip_abs_gap =
-        std::max(submipoptions.mip_abs_gap,
-                 0.01 * (worker.upper_limit - mipsolver.mipdata_->lower_bound));
-    submipoptions.mip_root_max_separation_rounds = 2;
-    submipoptions.mip_heuristic_root_improvement = 0;
-    submipoptions.mip_find_analytic_centre = false;
-  }
-  submipoptions.mip_heuristic_group_search_effort = 0;
 
   // check if only root presolve is allowed
   if (submipoptions.mip_root_presolve_only)
@@ -213,10 +200,7 @@ bool HighsPrimalHeuristics::solveSubMip(
   else
     submipoptions.presolve = kHighsOnString;
   submipoptions.mip_detect_symmetry = false;
-  // The default for a sub-MIP of groupSearch, solved as a MIP of its own
-  submipoptions.mip_heuristic_effort = tree_only      ? 0.0
-                                       : group_result ? 0.05
-                                                      : 0.8;
+  submipoptions.mip_heuristic_effort = tree_only ? 0.0 : 0.8;
   // setup solver and run it
 
   HighsSolution solution;
@@ -311,10 +295,6 @@ bool HighsPrimalHeuristics::solveSubMip(
   }
   mipsolver.mipdata_->addLimitedLpIterations(
       submipsolver.mipdata_->limited_lp_iterations);
-  if (group_result) {
-    group_result->status = submipsolver.modelstatus_;
-    group_result->lp_iterations = submipsolver.mipdata_->limited_lp_iterations;
-  }
   // Developer log of all levels, with the time of the main MIP
   std::string target_time;
   if (submipsolver.target_time_ >= 0)
@@ -1851,8 +1831,7 @@ bool HighsPrimalHeuristics::oneOpt(HighsMipWorker& worker) {
 
 bool HighsPrimalHeuristics::solveFixedLp(HighsMipWorker& worker,
                                          const HighsDomain& domain,
-                                         const int solution_source,
-                                         std::vector<double>* reduced_costs) {
+                                         const int solution_source) {
   const HighsOptions& mip_options = *mipsolver.options_mip_;
   HighsLp lp = *mipsolver.model_;
   lp.integrality_.clear();
@@ -1863,12 +1842,10 @@ bool HighsPrimalHeuristics::solveFixedLp(HighsMipWorker& worker,
   highs.setOptionValue("output_flag", false);
   highs.setOptionValue("threads", mip_options.threads);
   highs.setProfiling(mipsolver.profiling_);
-  // Simplex for the reduced costs of a small LP
-  if (!reduced_costs || lp.num_row_ >= mip_options.mip_ipm_min_lp_rows)
-    highs.setOptionValue("solver", useHipo(mip_options, kMipIpmSolverString, lp)
-                                       ? kHipoString
-                                       : kIpxString);
-  // No basis is needed, so no crossover
+  highs.setOptionValue("solver", useHipo(mip_options, kMipIpmSolverString, lp)
+                                     ? kHipoString
+                                     : kIpxString);
+  // Only a feasible point is needed: no basis, so no crossover
   highs.setOptionValue("run_crossover", kHighsOffString);
   highs.setOptionValue("small_matrix_value", mip_options.small_matrix_value);
   highs.setOptionValue(
@@ -1885,16 +1862,6 @@ bool HighsPrimalHeuristics::solveFixedLp(HighsMipWorker& worker,
               info.objective_function_value + mipsolver.model_->offset_,
               info.max_primal_infeasibility, int(info.ipm_iteration_count),
               highs.getRunTime());
-  if (reduced_costs) {
-    worker.getHeurLpIterations() +=
-        std::max(HighsInt{0}, info.simplex_iteration_count) +
-        std::max(HighsInt{0}, info.ipm_iteration_count);
-    if (highs.getModelStatus() == HighsModelStatus::kOptimal &&
-        highs.getSolution().dual_valid)
-      *reduced_costs = highs.getSolution().col_dual;
-    else
-      reduced_costs->clear();
-  }
   if (info.primal_solution_status != kSolutionStatusFeasible) return false;
   addIncumbent(highs.getSolution().col_value, info.objective_function_value,
                solution_source, worker);
@@ -2066,274 +2033,6 @@ void HighsPrimalHeuristics::rootImprovement(
                  100 * fixing_rate, old_upper_bound - mipdata.upper_bound,
                  mipsolver.timer_.read() - start_time);
     if (pass > 0 && mipdata.upper_bound >= old_upper_bound) return;
-  }
-}
-
-// Share of the integer columns that is free in the first sub-MIP of
-// groupSearch, and the smallest share
-constexpr double kGroupSearchStartShare = 0.045;
-constexpr double kGroupSearchMinShare = 0.0045;
-// but at least this number, or half of the integer columns
-constexpr double kGroupSearchMinCols = 100;
-
-void HighsPrimalHeuristics::setupGroups() {
-  const HighsMipSolverData& mipdata = *mipsolver.mipdata_;
-  const std::vector<HighsInt>& integer_cols = mipdata.integer_cols;
-  const HighsInt num_int = integer_cols.size();
-  group_search = GroupSearch();
-  group_search.size =
-      std::min(std::max(kGroupSearchStartShare * num_int, kGroupSearchMinCols),
-               0.5 * num_int);
-  const HighsInt max_group_size =
-      std::max(HighsInt{1}, HighsInt(0.5 * group_search.size));
-
-  // Connected components (disjoint sets) with a limit on the row length.
-  // Components that are too large are split again with a smaller limit
-  std::vector<HighsInt> parent(mipsolver.numCol(), -1);
-  std::vector<HighsInt> open = integer_cols;
-  auto find = [&](HighsInt col) {
-    while (parent[col] != col) {
-      parent[col] = parent[parent[col]];
-      col = parent[col];
-    }
-    return col;
-  };
-  std::vector<HighsInt> count(mipsolver.numCol(), 0);
-  std::vector<std::pair<HighsInt, HighsInt>> assigned;
-  for (const HighsInt max_row_length : {8, 4, 2, 1}) {
-    if (open.empty()) break;
-    std::fill(parent.begin(), parent.end(), -1);
-    for (const HighsInt col : open) parent[col] = col;
-    for (HighsInt row = 0; row < mipsolver.numRow(); ++row) {
-      const HighsInt start = mipdata.ARstart_[row];
-      const HighsInt end = mipdata.ARstart_[row + 1];
-      if (end - start > max_row_length) continue;
-      HighsInt first = -1;
-      for (HighsInt k = start; k < end; ++k) {
-        const HighsInt col = mipdata.ARindex_[k];
-        if (parent[col] < 0) continue;
-        if (first < 0)
-          first = find(col);
-        else
-          parent[find(col)] = first;
-      }
-    }
-    for (const HighsInt col : open) ++count[find(col)];
-    std::vector<HighsInt> still_open;
-    for (const HighsInt col : open) {
-      const HighsInt root = find(col);
-      if (count[root] <= max_group_size)
-        assigned.emplace_back(root, col);
-      else
-        still_open.push_back(col);
-    }
-    for (const HighsInt col : open) count[col] = 0;
-    // A root is in one component per limit, and its columns leave together
-    open = std::move(still_open);
-  }
-  pdqsort(assigned.begin(), assigned.end());
-  for (size_t i = 0; i < assigned.size(); ++i) {
-    if (i == 0 || assigned[i].first != assigned[i - 1].first)
-      group_search.start.push_back(HighsInt(i));
-    group_search.cols.push_back(assigned[i].second);
-  }
-  group_search.tried.assign(group_search.start.size(), 0);
-  group_search.start.push_back(HighsInt(assigned.size()));
-}
-
-bool HighsPrimalHeuristics::scoreGroups(HighsMipWorker& worker) {
-  const HighsMipSolverData& mipdata = *mipsolver.mipdata_;
-  const std::vector<double> incumbent = mipdata.incumbent;
-  HighsDomain domain = worker.getGlobalDomain();
-  for (const HighsInt col : mipdata.integer_cols) {
-    if (domain.isFixed(col)) continue;
-    const double value = std::round(incumbent[col]);
-    if (value < domain.col_lower_[col] || value > domain.col_upper_[col])
-      return false;
-    domain.fixCol(col, value, HighsDomain::Reason::branching());
-    if (domain.infeasible()) return false;
-  }
-  std::vector<double> reduced_costs;
-  // The domain is not propagated: that would move the reduced costs of the
-  // integer columns to the bounds of other columns
-  solveFixedLp(worker, domain, kSolutionSourceHeuristic, &reduced_costs);
-  if (reduced_costs.empty()) return false;
-
-  const HighsDomain& global = worker.getGlobalDomain();
-  const std::vector<double>& lpsol = mipdata.firstlpsol;
-  const HighsInt num_group = group_search.tried.size();
-  for (std::vector<double>& score : group_search.score)
-    score.assign(num_group, 0.0);
-  for (HighsInt g = 0; g < num_group; ++g) {
-    double best = -kHighsInf;
-    double sum = 0.0;
-    for (HighsInt k = group_search.start[g]; k < group_search.start[g + 1];
-         ++k) {
-      const HighsInt col = group_search.cols[k];
-      if (global.isFixed(col)) continue;
-      const double value = std::round(incumbent[col]);
-      const double reduced_cost = reduced_costs[col];
-      // Decrease of the objective per unit of a possible change
-      if (value < global.col_upper_[col]) best = std::max(best, -reduced_cost);
-      if (value > global.col_lower_[col]) best = std::max(best, reduced_cost);
-      // Decrease for the change to the LP value
-      sum -= reduced_cost * (lpsol[col] - value);
-    }
-    group_search.score[0][g] = best;
-    group_search.score[1][g] = sum;
-  }
-  std::fill(group_search.tried.begin(), group_search.tried.end(), 0);
-  group_search.done.clear();
-  group_search.scored_objective = mipdata.upper_bound;
-  return true;
-}
-
-void HighsPrimalHeuristics::groupSearch(HighsMipWorker& worker) {
-  // Adaptive large neighbourhood search (Hendel, Adaptive large neighborhood
-  // search for mixed integer programming, 2022) over groups of columns
-  HighsMipSolverData& mipdata = *mipsolver.mipdata_;
-  const double effort =
-      mipsolver.options_mip_->mip_heuristic_group_search_effort;
-  if (effort <= 0 || mipsolver.submip || mipdata.parallelLockActive() ||
-      mipdata.incumbent.empty())
-    return;
-  constexpr double kMaxRelGap = 0.05;
-  constexpr int64_t kMaxSubMipLpIterations = 100000;
-  constexpr HighsInt kMinIntegerCols = 20;
-  // The LPs of a sub-MIP that the interior point method solves have few
-  // iterations, but each sub-MIP has work that depends on the size
-  const int64_t submip_work = mipsolver.numRow() / 50;
-  GroupSearch& s = group_search;
-
-  auto remaining = [&]() {
-    const double other_iterations = double(
-        std::max(int64_t{0}, mipdata.total_lp_iterations - s.lp_iterations));
-    return int64_t(effort *
-                   (other_iterations + 2.0 * mipsolver.numRow() + 10000)) -
-           s.lp_iterations;
-  };
-
-  while (remaining() > submip_work) {
-    if (worker.getGlobalDomain().infeasible() || mipdata.checkLimits()) return;
-    const double gap = mipdata.upper_bound - mipdata.lower_bound;
-    if (gap <= mipdata.feastol ||
-        gap > kMaxRelGap *
-                  std::fabs(mipdata.upper_bound + mipsolver.model_->offset_))
-      return;
-    if (s.start.empty()) setupGroups();
-    const HighsInt num_int = s.cols.size();
-    if (num_int < kMinIntegerCols ||
-        mipdata.firstlpsol.size() != size_t(mipsolver.numCol()))
-      return;
-    if (mipdata.upper_bound != s.scored_objective) {
-      const int64_t start_iterations = worker.getHeurLpIterations();
-      const bool ok = scoreGroups(worker);
-      s.lp_iterations +=
-          worker.getHeurLpIterations() - start_iterations + submip_work;
-      flushStatistics(*const_cast<HighsMipSolver*>(&mipsolver), worker);
-      if (!ok) return;
-      continue;
-    }
-
-    // The rule with the largest upper confidence bound on its reward
-    HighsInt rule = 0;
-    HighsInt num_submip = 0;
-    for (const HighsInt n : s.num_submip) num_submip += n;
-    double best_bound = -1;
-    for (HighsInt r = 0; r < GroupSearch::kNumRule; ++r) {
-      const double bound =
-          s.num_submip[r] == 0
-              ? kHighsInf
-              : s.reward[r] / s.num_submip[r] +
-                    std::sqrt(0.5 * std::log(num_submip + 1.0) /
-                              s.num_submip[r]);
-      if (bound > best_bound) {
-        best_bound = bound;
-        rule = r;
-      }
-    }
-
-    // Groups that were free less often for this incumbent first
-    const HighsInt num_group = s.tried.size();
-    std::vector<HighsInt> order(num_group);
-    std::iota(order.begin(), order.end(), 0);
-    std::vector<uint8_t> is_free(num_group);
-    HighsInt num_free = 0;
-    bool is_new = false;
-    constexpr HighsInt kMaxTrial = 50;
-    for (HighsInt trial = 0; trial < kMaxTrial && !is_new; ++trial) {
-      pdqsort(order.begin(), order.end(), [&](HighsInt a, HighsInt b) {
-        return std::make_tuple(s.tried[a], -s.score[rule][a], a) <
-               std::make_tuple(s.tried[b], -s.score[rule][b], b);
-      });
-      std::fill(is_free.begin(), is_free.end(), 0);
-      num_free = 0;
-      for (const HighsInt g : order) {
-        const HighsInt group_size = s.start[g + 1] - s.start[g];
-        if (num_free > 0 && num_free + group_size > s.size) continue;
-        is_free[g] = 1;
-        num_free += group_size;
-        if (num_free > 0.9 * s.size) break;
-      }
-      is_new = s.done
-                   .insert(HighsHashHelpers::vector_hash(is_free.data(),
-                                                         is_free.size()))
-                   .second;
-      for (HighsInt g = 0; g < num_group; ++g) s.tried[g] += is_free[g];
-    }
-    if (!is_new) return;
-
-    HighsDomain localdom = worker.getGlobalDomain();
-    HeuristicNeighbourhood neighbourhood(mipsolver, localdom);
-    for (HighsInt g = 0; g < num_group; ++g) {
-      if (is_free[g]) continue;
-      for (HighsInt k = s.start[g]; k < s.start[g + 1]; ++k) {
-        const HighsInt col = s.cols[k];
-        if (localdom.isFixed(col)) continue;
-        const double value = std::round(mipdata.incumbent[col]);
-        if (value < localdom.col_lower_[col] ||
-            value > localdom.col_upper_[col])
-          continue;
-        localdom.fixCol(col, value, HighsDomain::Reason::branching());
-        if (localdom.infeasible()) return;
-      }
-    }
-    localdom.propagate();
-    if (localdom.infeasible()) return;
-
-    const double fixing_rate = neighbourhood.getFixingRate();
-    const double old_upper_bound = mipdata.upper_bound;
-    const std::vector<double> start = mipdata.incumbent;
-    SubMipResult result;
-    solveSubMip(worker, *mipsolver.model_, HighsBasis(), fixing_rate,
-                localdom.col_lower_, localdom.col_upper_, 5000, 5000,
-                kHighsIInf, std::min(kMaxSubMipLpIterations, remaining()),
-                &start, &result);
-    s.lp_iterations += result.lp_iterations + submip_work;
-    flushStatistics(*const_cast<HighsMipSolver*>(&mipsolver), worker);
-    const double gain = std::max(old_upper_bound - mipdata.upper_bound, 0.0);
-    const bool improved = gain > 1e-3 * gap;
-    const bool solved = result.status == HighsModelStatus::kOptimal ||
-                        result.status == HighsModelStatus::kInfeasible;
-    ++s.num_submip[rule];
-    s.reward[rule] += gain / (gain + 0.05 * gap) *
-                      (1.0 - 0.5 * std::min(double(result.lp_iterations) /
-                                                double(kMaxSubMipLpIterations),
-                                            1.0));
-    highsLogDev(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
-                "Group search: rule %d, %d of %d integer columns free, %s, "
-                "objective improved by %g, %lld LP iterations\n",
-                int(rule), int(num_free), int(num_int),
-                utilModelStatusToString(result.status).c_str(), gain,
-                (long long)result.lp_iterations);
-    if (mipsolver.termination_status_ != HighsModelStatus::kNotset) return;
-    if (solved)
-      s.size = std::min(1.5 * s.size, 0.5 * num_int);
-    else if (!improved)
-      s.size = std::max(0.7 * s.size,
-                        std::min(std::max(kGroupSearchMinShare * num_int,
-                                          kGroupSearchMinCols),
-                                 0.5 * num_int));
   }
 }
 

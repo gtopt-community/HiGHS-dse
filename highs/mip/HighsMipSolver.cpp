@@ -1214,14 +1214,6 @@ restart:
 
     if (mipdata_->nodequeue.empty()) break;
 
-    if (!submip && options_mip_->mip_heuristic_group_search_effort > 0) {
-      mipdata_->heuristics.groupSearch(master_worker);
-      if (mipdata_->checkLimits()) {
-        mipdata_->printDisplayLine();
-        break;
-      }
-    }
-
     // Reset global domain and sync worker's global domains.
     const bool spawn_more_workers =
         num_workers < max_num_workers &&
