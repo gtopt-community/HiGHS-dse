@@ -903,6 +903,78 @@ TEST_CASE("issue-3340", "[highs_callback]") {
   highs.resetThreadScheduler(true);
 }
 
+TEST_CASE("mip-user-solution-outside-limits-after-postsolve",
+          "[highs_callback]") {
+  // Knapsack with capacity 100 (5 - x), and x + 0.001 z = 5, z in [0, 1].
+  // Presolve removes z, and postsolve computes it from x: a residual of 5e-7 in
+  // the equation, which is within the tolerance, moves z by 5e-4. The solution
+  // of the user, feasible in the original model, was not kept, but repaired by
+  // an LP with the integer columns fixed
+  const std::vector<double> weight = {31, 27, 43, 19, 37, 53, 23, 41, 29, 47};
+  const std::vector<double> value = {62, 51, 88, 35, 77, 104, 48, 79, 60, 91};
+  const HighsInt n = HighsInt(weight.size());
+  HighsLp lp;
+  lp.num_col_ = n + 2;
+  lp.num_row_ = 2;
+  lp.sense_ = ObjSense::kMaximize;
+  lp.col_cost_ = value;
+  lp.col_cost_.insert(lp.col_cost_.end(), {1.0, 0.0});
+  lp.col_lower_.assign(n + 2, 0);
+  lp.col_upper_.assign(n, 1);
+  lp.col_upper_.insert(lp.col_upper_.end(), {10.0, 1.0});
+  lp.integrality_.assign(n, HighsVarType::kInteger);
+  lp.integrality_.insert(lp.integrality_.end(), 2, HighsVarType::kContinuous);
+  lp.row_lower_ = {-kHighsInf, 5};
+  lp.row_upper_ = {650, 5};
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0, n + 1, n + 3};
+  for (HighsInt i = 0; i < n; ++i) lp.a_matrix_.index_.push_back(i);
+  lp.a_matrix_.index_.insert(lp.a_matrix_.index_.end(), {n, n, n + 1});
+  lp.a_matrix_.value_ = weight;
+  lp.a_matrix_.value_.insert(lp.a_matrix_.value_.end(), {100, 1, 1e-3});
+
+  struct UserData {
+    std::vector<double> solution;
+    HighsInt num_query = 0;
+    std::string log;
+  } user_data;
+  user_data.solution.assign(n + 2, 0);
+  double total = 100 * 4.999;
+  for (HighsInt i = 0; i < n; ++i) {
+    if (total + weight[i] > 650) continue;
+    user_data.solution[i] = 1;
+    total += weight[i];
+  }
+  user_data.solution[n] = 4.999 - 5e-7;
+  user_data.solution[n + 1] = 1;
+
+  Highs highs;
+  highs.setOptionValue("output_flag", true);
+  highs.setOptionValue("log_to_console", dev_run);
+  REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
+  highs.setCallback(
+      [](int callback_type, const std::string& message,
+         const HighsCallbackOutput*, HighsCallbackInput* data_in, void* data) {
+        auto& user_data = *static_cast<UserData*>(data);
+        if (callback_type == kCallbackLogging) {
+          user_data.log += message;
+        } else if (user_data.num_query++ == 0) {
+          data_in->user_has_solution = true;
+          data_in->user_solution = user_data.solution;
+        }
+      },
+      &user_data);
+  highs.startCallback(kCallbackMipUserSolution);
+  highs.startCallback(kCallbackLogging);
+  REQUIRE(highs.run() == HighsStatus::kOk);
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(user_data.num_query > 0);
+  // The user solution was the first incumbent
+  REQUIRE(user_data.log.find("\n X ") != std::string::npos);
+  REQUIRE(user_data.log.find("Repair LPs        0") != std::string::npos);
+  highs.resetThreadScheduler(true);
+}
+
 TEST_CASE("issue-3821", "[highs_callback]") {
   // min x0 + x1 s.t. x0 + x1 >= 3, x0, x1 integer in [0, 10]
   struct Result {

@@ -220,14 +220,15 @@ struct HighsMipSolverData {
   void saveReportMipSolution(const double new_upper_limit);
   void checkAddSolution(const bool from_cleanup_solve = false);
   void runSetup();
-  bool feasibleInOriginalSpace(const std::vector<double>& reduced_col_value,
-                               double& transformed_solobj,
-                               HighsSolution& original_space_solution,
-                               double& mipsolver_objective_value,
-                               MipViolation& violation);
+  bool feasibleInOriginalSpace(
+      const std::vector<double>& reduced_col_value, double& transformed_solobj,
+      HighsSolution& original_space_solution, double& mipsolver_objective_value,
+      MipViolation& violation,
+      const std::vector<double>* user_solution = nullptr);
   double transformNewIntegerFeasibleSolution(
       const std::vector<double>& sol,
-      const bool possibly_store_as_new_incumbent = true);
+      const bool possibly_store_as_new_incumbent = true,
+      const std::vector<double>* user_solution = nullptr);
   double percentageInactiveIntegers() const;
   void performRestart();
   bool checkSolution(const std::vector<double>& solution) const;
@@ -247,7 +248,7 @@ struct HighsMipSolverData {
   bool addIncumbent(const std::vector<double>& sol, double solobj,
                     const int solution_source,
                     const bool print_display_line = true,
-                    const bool is_user_solution = false);
+                    const std::vector<double>* user_solution = nullptr);
 
   const std::vector<double>& getSolution() const;
 

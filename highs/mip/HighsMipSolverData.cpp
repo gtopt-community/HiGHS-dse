@@ -1377,7 +1377,8 @@ bool HighsMipSolverData::feasibleInOriginalSpace(
     double& mipsolver_reduced_objective_value,
     HighsSolution& original_space_solution,
     double& original_space_objective_value,
-    MipViolation& original_space_violation) {
+    MipViolation& original_space_violation,
+    const std::vector<double>* user_solution) {
   original_space_solution.col_value = reduced_col_value;
   original_space_solution.value_valid = true;
   // Perform primal postsolve to get the original column values
@@ -1404,6 +1405,30 @@ try_again:
   double integrality_violation_ = 0;
   original_space_violation.copy(bound_violation_, row_violation_,
                                 integrality_violation_);
+  if (user_solution) {
+    // sol is this solution in the reduced space, and postsolve can move it
+    // outside the tolerances, or to a worse objective. It is known in the
+    // original space, so it needs no repair
+    HighsSolution solution;
+    solution.col_value = *user_solution;
+    solution.value_valid = true;
+    calculateRowValuesQuad(*mipsolver.orig_model_, solution);
+    MipViolation violation;
+    HighsCDouble objective = 0;
+    const bool user_feasible =
+        mipsolver.solutionFeasible(mipsolver.orig_model_, solution.col_value,
+                                   &solution.row_value, violation, objective);
+    const HighsInt sense = HighsInt(mipsolver.orig_model_->sense_);
+    if (user_feasible &&
+        (!feasible ||
+         sense * double(objective) <
+             sense * double(original_space_quad_objective_value))) {
+      feasible = true;
+      original_space_solution = std::move(solution);
+      original_space_violation = violation;
+      original_space_quad_objective_value = objective;
+    }
+  }
   original_space_objective_value = double(original_space_quad_objective_value);
   if (!feasible && allow_try_again) {
     // printf(
@@ -1561,15 +1586,15 @@ try_again:
 }
 
 double HighsMipSolverData::transformNewIntegerFeasibleSolution(
-    const std::vector<double>& sol,
-    const bool possibly_store_as_new_incumbent) {
+    const std::vector<double>& sol, const bool possibly_store_as_new_incumbent,
+    const std::vector<double>* user_solution) {
   double original_space_objective_value;
   MipViolation original_space_violation;
   HighsSolution solution;
   double mipsolver_reduced_objective_value;
   bool feasible = feasibleInOriginalSpace(
       sol, mipsolver_reduced_objective_value, solution,
-      original_space_objective_value, original_space_violation);
+      original_space_objective_value, original_space_violation, user_solution);
   double bound_violation_ = 0;
   double row_violation_ = 0;
   double integrality_violation_ = 0;
@@ -1851,11 +1876,11 @@ const std::vector<double>& HighsMipSolverData::getSolution() const {
   return incumbent;
 }
 
-bool HighsMipSolverData::addIncumbent(const std::vector<double>& sol,
-                                      double solobj, const int solution_source,
-                                      const bool print_display_line,
-                                      const bool is_user_solution) {
+bool HighsMipSolverData::addIncumbent(
+    const std::vector<double>& sol, double solobj, const int solution_source,
+    const bool print_display_line, const std::vector<double>* user_solution) {
   assert(!parallelLockActive());
+  const bool is_user_solution = user_solution != nullptr;
   const bool execute_mip_solution_callback =
       !is_user_solution && !mipsolver.submip &&
       (mipsolver.callback_->user_callback
@@ -1872,9 +1897,10 @@ bool HighsMipSolverData::addIncumbent(const std::vector<double>& sol,
   // Get the objective used by the MIP solver in the reduced space and
   // solution if required
   const double mipsolver_reduced_objective_value =
-      get_transformed_solution ? transformNewIntegerFeasibleSolution(
-                                     sol, possibly_store_as_new_incumbent)
-                               : 0;
+      get_transformed_solution
+          ? transformNewIntegerFeasibleSolution(
+                sol, possibly_store_as_new_incumbent, user_solution)
+          : 0;
   const bool highs_solution_report = false;
   if (solution_source == kSolutionSourceHighsSolution && highs_solution_report
       //&& possibly_store_as_new_incumbent
@@ -3353,10 +3379,9 @@ void HighsMipSolverData::queryExternalSolution(
                      user_solution_quad_objective_value -
                  mipsolver.model_->offset_);
       const bool print_display_line = true;
-      const bool is_user_solution = true;
       addIncumbent(reduced_user_solution, reduced_user_solution_objective_value,
                    kSolutionSourceUserSolution, print_display_line,
-                   is_user_solution);
+                   &user_solution);
     }
   }
 }
