@@ -421,6 +421,15 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
               options.simplex_near_optimal_max_primal_infeasibility;
           options.simplex_near_optimal_max_primal_infeasibility =
               options.ipm_cleanup_near_optimal_max_primal_infeasibility;
+          // Perturbed bounds make the degenerate basic variables of the
+          // crossover basis infeasible: a few primal infeasibilities become
+          // a long phase 1
+          const double bound_perturbation_multiplier =
+              options.primal_simplex_bound_perturbation_multiplier;
+          if (crossover_basis)
+            options.primal_simplex_bound_perturbation_multiplier = std::min(
+                bound_perturbation_multiplier,
+                options.ipm_cleanup_primal_bound_perturbation_multiplier);
           // After the HiPO crossover shortcut, the clean-up has a limit on
           // its work: beyond it, or if it does not end optimal, IPX
           // continues from HiPO's final point, as without the shortcut
@@ -439,6 +448,8 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
               cost_perturbation_multiplier;
           options.simplex_near_optimal_max_primal_infeasibility =
               near_optimal_max_primal_infeasibility;
+          options.primal_simplex_bound_perturbation_multiplier =
+              bound_perturbation_multiplier;
           if (shortcut) {
             const HighsModelStatus status = solver_object.model_status_;
             // Limits other than the work limit stop the solve without the

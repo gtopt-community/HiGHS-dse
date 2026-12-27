@@ -426,6 +426,7 @@ struct HighsOptionsStruct {
   double ipm_crossover_start_max_residual_factor;
   double postsolve_cleanup_near_optimal_max_primal_infeasibility;
   double postsolve_cleanup_primal_bound_perturbation_multiplier;
+  double ipm_cleanup_primal_bound_perturbation_multiplier;
   // Not an option: the near-optimal threshold of dual simplex, set from
   // ipm_cleanup_near_optimal_max_primal_infeasibility during the
   // clean-up after an imprecise IPM crossover, and from
@@ -689,6 +690,7 @@ struct HighsOptionsStruct {
         ipm_crossover_start_max_residual_factor(10),
         postsolve_cleanup_near_optimal_max_primal_infeasibility(1e3),
         postsolve_cleanup_primal_bound_perturbation_multiplier(0.0),
+        ipm_cleanup_primal_bound_perturbation_multiplier(0.0),
         simplex_near_optimal_max_primal_infeasibility(1e-3),
         simplex_scale_strategy(0),
         simplex_crash_strategy(0),
@@ -1197,6 +1199,17 @@ class HighsOptions : public HighsOptionsStruct {
         "infeasibilities that dual simplex has to repair",
         advanced, &postsolve_cleanup_primal_bound_perturbation_multiplier, 0.0,
         0.0, kHighsInf);
+    records.push_back(record_double);
+
+    record_double = new OptionRecordDouble(
+        "ipm_cleanup_primal_bound_perturbation_multiplier",
+        "In the simplex clean-up from the crossover basis after IPX or HiPO, "
+        "upper limit on primal_simplex_bound_perturbation_multiplier: 0 "
+        "(default) => no bound perturbation. The perturbation makes thousands "
+        "of degenerate basic variables infeasible in a basis with only a few "
+        "primal infeasibilities, and phase 1 has to repair all of them",
+        advanced, &ipm_cleanup_primal_bound_perturbation_multiplier, 0.0, 0.0,
+        kHighsInf);
     records.push_back(record_double);
 
     record_int = new OptionRecordInt(

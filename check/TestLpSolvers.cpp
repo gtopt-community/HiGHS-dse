@@ -949,6 +949,61 @@ TEST_CASE("ipm-cleanup-options-reach-cleanup", "[highs_lp_solver]") {
 #endif
 }
 
+TEST_CASE("ipm-cleanup-bound-perturbation", "[highs_lp_solver]") {
+  // The crossover basis has a few primal infeasibilities. Primal simplex
+  // perturbed the bounds, which made many of the degenerate basic variables
+  // infeasible too: on a week UC LP 12 infeasibilities became 69,447, and the
+  // clean-up took 68,000 iterations instead of 600
+  const std::string option = "ipm_cleanup_primal_bound_perturbation_multiplier";
+  Highs h;
+  REQUIRE(h.setOptionValue("output_flag", dev_run) == HighsStatus::kOk);
+  REQUIRE(h.getOptions().ipm_cleanup_primal_bound_perturbation_multiplier == 0);
+  REQUIRE(h.setOptionValue(option, -1.0) == HighsStatus::kError);
+#ifdef HIPO
+  Highs::resetThreadScheduler();
+  for (const std::string model : {"gesa2", "egout"}) {
+    // Limit, multiplier of the user: the smaller one holds
+    HighsInt iterations[3];
+    double objective[3];
+    const double value[3][2] = {{0, 1}, {1, 1}, {1, 0}};
+    for (HighsInt k = 0; k < 3; k++) {
+      Highs highs;
+      highs.setOptionValue("output_flag", dev_run);
+      highs.setOptionValue("solver", kHipoString);
+      highs.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+      highs.setOptionValue("presolve", kHighsOffString);
+      highs.setOptionValue("threads", 1);
+      highs.setOptionValue("solve_relaxation", true);
+      highs.setOptionValue("ipm_cleanup_simplex_strategy",
+                           kSimplexStrategyPrimal);
+      // Crossover starts far from the optimal face
+      highs.setOptionValue("ipm_optimality_tolerance", 1e-1);
+      highs.setOptionValue("start_crossover_tolerance", 1.0);
+      REQUIRE(highs.setOptionValue(option, value[k][0]) == HighsStatus::kOk);
+      REQUIRE(
+          highs.setOptionValue("primal_simplex_bound_perturbation_multiplier",
+                               value[k][1]) == HighsStatus::kOk);
+      REQUIRE(highs.readModel(std::string(HIGHS_DIR) + "/check/instances/" +
+                              model + ".mps") == HighsStatus::kOk);
+      REQUIRE(highs.run() == HighsStatus::kOk);
+      REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+      // Restored after the clean-up
+      REQUIRE(highs.getOptions().primal_simplex_bound_perturbation_multiplier ==
+              value[k][1]);
+      iterations[k] = highs.getInfo().simplex_iteration_count;
+      objective[k] = highs.getInfo().objective_function_value;
+    }
+    CAPTURE(model, iterations[0], iterations[1]);
+    REQUIRE(iterations[0] > 0);
+    REQUIRE(3 * iterations[0] < iterations[1]);
+    REQUIRE(iterations[2] == iterations[0]);
+    REQUIRE(std::fabs(objective[0] - objective[1]) <=
+            1e-7 * std::fabs(objective[0]));
+  }
+  Highs::resetThreadScheduler();
+#endif
+}
+
 TEST_CASE("ipm-cleanup-strategy-needs-basis", "[highs_lp_solver]") {
   // IPX finds that this LP is unbounded or infeasible, so it does not run
   // crossover, and simplex finds which one without a crossover basis: it must
