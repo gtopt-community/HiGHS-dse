@@ -82,10 +82,21 @@ most this value; also when HiPO's infeasibility is below
 `start_crossover_tolerance` but IPX, whose check uses other norms, refuses the
 point. This saves the IPX iterations, which are few but slow on large LPs. The
 risk is the starting basis: those iterations also improve it, and without them
-the crossover basis can have large primal infeasibilities. On one LP with about
-1M rows the simplex clean-up then took 69,905 iterations instead of 426, and on
-others the shortcut saved a third of the time; the infeasibility after dropping
-does not tell these cases apart.
+the crossover basis can have large primal infeasibilities. The infeasibility
+after dropping does not tell the good cases from the bad ones, so the default is
+the stable side. Without the shortcut, two LPs were faster and two slower (4
+threads for the first and third one):
+
+| LP | with (1e-6) | without (0) |
+|---|---|---|
+| weekly unit commitment relaxation, 0.83M rows | 933 s | 646 s |
+| savsched1 relaxation | 464 s | 187 s |
+| energy system LP, 1.15M rows | 589 s | 965 s |
+| unit commitment relaxation, small | 49 s | 76 s |
+
+In the first one the simplex clean-up took 69,905 iterations with the shortcut
+and 426 without it. Try 1e-6 if the log shows long IPX
+iterations between HiPO and crossover.
 With the shortcut on, IPX iterates as before if crossover gives no basis; if the
 simplex clean-up after it does not end optimal, or uses more than
 `hipo_crossover_shortcut_cleanup_max_work` (default **100**) times the work
@@ -163,9 +174,12 @@ columns fixed at the incumbent choose the groups that are free in a sub-MIP; the
 other integer columns stay fixed. The value is the LP iterations allowed, as a
 multiple of those of the rest of the solve; the limit never uses time, so two
 solves are the same.
-It is for large models that start from a solution and end at a time limit. On 40
-public MIPs with a limit of 300 s (value 0.2, 14 of them used it, two seeds) the
-final solutions were better as often as worse, and the solves took 19 to 30 %
+It is an experiment for large models that start from a solution and end at a time
+limit; measure it on your model first. Two seeds each, 3,600 s, 4 threads, value
+0.5: on one unit commitment model it was better once and worse once, and on a
+larger one it was worse both times (final objective 1.5 % and 3.1 % higher). On
+40 public MIPs with a limit of 300 s (value 0.2, 14 of them used it) the final
+solutions were better about as often as worse, and the solves took 19 to 30 %
 longer.
 
 Root diving: `mip_heuristic_root_diving` (default **0**: off) dives in the LP
