@@ -2,13 +2,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "HCheckConfig.h"
 #include "Highs.h"
 #include "catch.hpp"
 #include "lp_data/HighsCrossoverCApi.h"
+#include "lp_data/HighsForkRelease.h"
 
 namespace {
 
@@ -148,7 +151,13 @@ TEST_CASE("crossover-c-api-metadata", "[highs_crossover_c_api]") {
   REQUIRE(info != nullptr);
   // The fork release comes first; the git hash that follows can be a tag
   // name too, so a match anywhere else proves nothing
-  REQUIRE(std::string(info).rfind("gtopt-1.16.1-dse.7 ", 0) == 0);
+  const std::string release = std::string("gtopt-1.16.1-") + HIGHS_FORK_RELEASE;
+  REQUIRE(std::string(info).rfind(release + " ", 0) == 0);
+  // README.md names the release in its title
+  std::ifstream readme(std::string(HIGHS_DIR) + "/README.md");
+  std::string title;
+  REQUIRE(std::getline(readme, title));
+  REQUIRE(title.find("(" + release + ")") != std::string::npos);
   REQUIRE(std::string(info).find("IPX") != std::string::npos);
 }
 

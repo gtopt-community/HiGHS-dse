@@ -606,6 +606,7 @@ set(highs_headers
     lp_data/HighsCallback.h
     lp_data/HighsCallbackStruct.h
     lp_data/HighsCrossoverCApi.h
+    lp_data/HighsForkRelease.h
     lp_data/HighsDebug.h
     lp_data/HighsIis.h
     lp_data/HighsInfo.h
