@@ -1,3 +1,5 @@
+#include <set>
+
 #include "HCheckConfig.h"
 #include "HConfig.h"
 #include "Highs.h"
@@ -277,6 +279,27 @@ TEST_CASE("postsolve-cleanup-bound-perturbation", "[highs_ipx]") {
               v[1]);
     }
   }
+}
+
+// gtopt fork: after IPX and crossover without simplex clean-up there is no
+// simplex basis, and getBasicVariables read past the end of an empty vector
+TEST_CASE("ipx-basic-variables", "[highs_ipx]") {
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("solver", kIpxString);
+  h.setOptionValue("presolve", kHighsOffString);
+  REQUIRE(h.readModel(std::string(HIGHS_DIR) + "/check/instances/afiro.mps") ==
+          HighsStatus::kOk);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getInfo().simplex_iteration_count == 0);
+  const HighsBasis basis = h.getBasis();
+  std::vector<HighsInt> basic(h.getNumRow());
+  REQUIRE(h.getBasicVariables(basic.data()) == HighsStatus::kOk);
+  std::set<HighsInt> different(basic.begin(), basic.end());
+  REQUIRE(static_cast<HighsInt>(different.size()) == h.getNumRow());
+  for (const HighsInt var : basic)
+    REQUIRE((var >= 0 ? basis.col_status[var] : basis.row_status[-1 - var]) ==
+            HighsBasisStatus::kBasic);
 }
 
 // gtopt fork: a feasible, bounded LP (synthetic, random) whose initial IPM

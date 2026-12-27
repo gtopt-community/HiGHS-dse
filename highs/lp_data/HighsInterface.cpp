@@ -1654,12 +1654,18 @@ HighsStatus Highs::getBasicVariablesInterface(HighsInt* basic_variables) {
                                       ekk_instance_, callback_, options_,
                                       timer_);
     solver_object.setProfiling(this->profiling_);
-    const bool only_from_known_basis = true;
-    return_status = interpretCallStatus(
-        options_.log_options,
-        formSimplexLpBasisAndFactor(solver_object, only_from_known_basis),
-        return_status, "formSimplexLpBasisAndFactor");
-    if (return_status != HighsStatus::kOk) return return_status;
+    // An alien basis, like the one from IPX crossover, is only checked, and
+    // completed if necessary, by the first call: the second one sets up the
+    // simplex basis and its invert
+    const HighsInt num_call = basis_.alien ? 2 : 1;
+    for (HighsInt call = 0; call < num_call; call++) {
+      const bool only_from_known_basis = !basis_.alien;
+      return_status = interpretCallStatus(
+          options_.log_options,
+          formSimplexLpBasisAndFactor(solver_object, only_from_known_basis),
+          return_status, "formSimplexLpBasisAndFactor");
+      if (return_status != HighsStatus::kOk) return return_status;
+    }
   }
   assert(ekk_status.has_invert);
 
