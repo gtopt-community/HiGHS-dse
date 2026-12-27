@@ -34,6 +34,86 @@ void testDualObjective(const std::string model) {
   highs.resetThreadScheduler(true);
 }
 
+TEST_CASE("simplex-work-limit-over-solves", "[highs_lp_solver]") {
+  // The clean-up after a crossover can be several simplex solves, first of the
+  // scaled LP and then of the unscaled one. The work of each solve was counted
+  // from zero, so that the limit and the log saw only the last one, and the
+  // loops of primal simplex over all variables were not counted at all
+  // Each row bounds the sum of 10 columns, so a tableau row and column are
+  // short and an iteration does little but choose the column
+  const HighsInt num_row = 300;
+  HighsLp lp;
+  lp.num_row_ = num_row;
+  lp.num_col_ = 10 * num_row;
+  lp.row_lower_.assign(num_row, -kHighsInf);
+  lp.row_upper_.assign(num_row, 1);
+  lp.a_matrix_.start_ = {0};
+  for (HighsInt j = 0; j < lp.num_col_; j++) {
+    lp.col_cost_.push_back(-1 - (7 * j) % 11);
+    lp.col_lower_.push_back(0);
+    lp.col_upper_.push_back(kHighsInf);
+    lp.a_matrix_.index_.push_back(j / 10);
+    lp.a_matrix_.value_.push_back(1);
+    lp.a_matrix_.start_.push_back(j + 1);
+  }
+  lp.a_matrix_.num_col_ = lp.num_col_;
+  lp.a_matrix_.num_row_ = lp.num_row_;
+
+  HighsOptions options;
+  options.output_flag = dev_run;
+  options.simplex_strategy = kSimplexStrategyPrimal;
+  HighsBasis basis;
+  HighsSolution solution;
+  HighsInfo info;
+  info.simplex_iteration_count = 0;
+  HighsCallback callback(nullptr);
+  HighsTimer timer;
+  HighsProfiling profiling;
+  highs::parallel::initialize_scheduler(1);
+  profiling.initialize(timer, false);
+  HEkk ekk;
+  ekk.setPointers(&callback, &options, &timer);
+  HighsLpSolverObject solver(lp, basis, solution, info, ekk, callback, options,
+                             timer);
+  solver.setProfiling(&profiling);
+
+  ekk.startWorkAccumulation(kHighsInf);
+  REQUIRE(solveLpSimplex(solver) == HighsStatus::kOk);
+  REQUIRE(solver.model_status_ == HighsModelStatus::kOptimal);
+  const double iterations = info.simplex_iteration_count;
+  REQUIRE(iterations >= num_row);
+  const double unit = ekk.solve_work_unit_;
+  const double first_work = ekk.solveWork();
+  REQUIRE(ekk.solve_untimed_work_ > iterations * (lp.num_col_ + lp.num_row_));
+  // The second solve starts from the optimal basis and has little to do
+  auto changeCost = [&]() {
+    lp.col_cost_[0] -= 100;
+    ekk.updateStatus(LpAction::kNewCosts);
+    REQUIRE(solveLpSimplex(solver) == HighsStatus::kOk);
+    REQUIRE(solver.model_status_ == HighsModelStatus::kOptimal);
+  };
+  changeCost();
+  REQUIRE(ekk.solveWork() >= first_work);
+  REQUIRE(ekk.solve_work_unit_ == unit);
+  ekk.stopWorkAccumulation();
+  // Other solves count from zero
+  changeCost();
+  REQUIRE(ekk.solveWork() < first_work);
+
+  // The limit stops the solve
+  HEkk limited;
+  limited.setPointers(&callback, &options, &timer);
+  HighsBasis no_basis;
+  HighsLpSolverObject limited_solver(lp, no_basis, solution, info, limited,
+                                     callback, options, timer);
+  limited_solver.setProfiling(&profiling);
+  limited.startWorkAccumulation(0.5 * first_work / unit);
+  solveLpSimplex(limited_solver);
+  REQUIRE(limited.solve_work_limit_reached_);
+  REQUIRE(limited_solver.model_status_ == HighsModelStatus::kIterationLimit);
+  Highs::resetThreadScheduler(true);
+}
+
 TEST_CASE("mip-with-lp-solver", "[highs_lp_solver]") {
   // When solving the relaxation of a MIP. Exposed #1406
   HighsStatus status;

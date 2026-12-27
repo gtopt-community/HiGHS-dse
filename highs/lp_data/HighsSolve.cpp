@@ -437,10 +437,10 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
           HEkk& ekk = solver_object.ekk_instance_;
           ekk.solve_work_limit_reached_ = false;
           if (shortcut)
-            ekk.solve_work_limit_ =
-                options.hipo_crossover_shortcut_cleanup_max_work;
+            ekk.startWorkAccumulation(
+                options.hipo_crossover_shortcut_cleanup_max_work);
           return_status = simplexSolve();
-          ekk.solve_work_limit_ = kHighsInf;
+          ekk.stopWorkAccumulation();
           const bool primal_cleanup =
               options.simplex_strategy == kSimplexStrategyPrimal;
           options.simplex_strategy = simplex_strategy;

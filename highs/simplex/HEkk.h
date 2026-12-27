@@ -315,6 +315,17 @@ class HEkk {
   double solve_work_limit_ = kHighsInf;
   bool solve_work_limit_reached_ = false;
   double solveWork() const;
+  // Between these calls, the work of successive solves is added up in units of
+  // the first factorization, so that a limit holds for all of them: a clean-up
+  // can be a long primal simplex solve and a short dual one after unscaling
+  void startWorkAccumulation(const double limit);
+  void stopWorkAccumulation();
+  bool accumulate_solve_work_ = false;
+  bool solve_work_started_ = false;
+  // Adds the work of the loops of a primal simplex iteration that no
+  // synthetic tick counts: CHUZC over all variables, and the loops over the
+  // entries of the pivotal column
+  void countPrimalLoopWork(const HighsInt num_scan, const HighsInt num_entry);
   // Adds the work of a PRICE from row_ep to solve_untimed_work_
   void countPriceWork(const HVector& row_ep, const bool use_col_price);
   // Work of the solve before the last factorization, and unit of the limit

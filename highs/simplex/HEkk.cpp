@@ -1015,10 +1015,13 @@ HighsStatus HEkk::solve(const bool force_phase2) {
   previous_iteration_cycling_detected = -kHighsIInf;
 
   initialiseForSolve();
-  solve_work_ = 0;
-  solve_untimed_work_ = 0;
-  solve_work_unit_ = std::max(1.0, simplex_nla_.build_synthetic_tick_);
-  solve_work_limit_reached_ = false;
+  if (!accumulate_solve_work_ || !solve_work_started_) {
+    solve_work_ = 0;
+    solve_untimed_work_ = 0;
+    solve_work_unit_ = std::max(1.0, simplex_nla_.build_synthetic_tick_);
+    solve_work_limit_reached_ = false;
+    solve_work_started_ = true;
+  }
   initialiseStallRecord();
   clearImpliedBoundProof();
 
@@ -2664,6 +2667,33 @@ void HEkk::updateDualDevexWeights(const HVector* column,
                                   new_pivotal_edge_weight * aa_iRow * aa_iRow);
   }
   analysis_.simplexTimerStop(DevexUpdateWeightClock);
+}
+
+void HEkk::startWorkAccumulation(const double limit) {
+  accumulate_solve_work_ = true;
+  solve_work_started_ = false;
+  solve_work_limit_ = limit;
+  solve_work_limit_reached_ = false;
+  // In case the clean-up needs no solve
+  solve_work_ = 0;
+  solve_untimed_work_ = 0;
+}
+
+void HEkk::stopWorkAccumulation() {
+  accumulate_solve_work_ = false;
+  solve_work_started_ = false;
+  solve_work_limit_ = kHighsInf;
+}
+
+void HEkk::countPrimalLoopWork(const HighsInt num_scan,
+                               const HighsInt num_entry) {
+  // In the ticks of HFactor, 10 per entry of an FTRAN: a scan reads its arrays
+  // in order and costs less per entry, and an entry of the pivotal column is
+  // used by the ratio test and by the update of the primal values
+  const double kTicksPerScan = 3;
+  const double kTicksPerColumnEntry = 20;
+  solve_untimed_work_ +=
+      kTicksPerScan * num_scan + kTicksPerColumnEntry * num_entry;
 }
 
 double HEkk::solveWork() const {

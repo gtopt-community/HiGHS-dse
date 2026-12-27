@@ -914,6 +914,7 @@ void HEkkPrimal::iterate() {
   //
   // rebuild_reason = kRebuildReasonPossiblySingularBasis is set in
   // updateFactor() if the LU update was refused
+  ekk_instance_.countPrimalLoopWork(num_tot, col_aq.count);
   update();
   // Force rebuild if there are no infeasibilities in phase 1
   if (!ekk_instance_.info_.num_primal_infeasibilities &&
@@ -2211,6 +2212,8 @@ void HEkkPrimal::basicFeasibilityChangeBtran() {
   ekk_instance_.updateOperationResultDensity(
       local_col_basic_feasibility_change_density,
       ekk_instance_.info_.col_basic_feasibility_change_density);
+  ekk_instance_.solve_untimed_work_ +=
+      col_basic_feasibility_change.synthetic_tick;
   analysis->simplexTimerStop(BtranBasicFeasibilityChangeClock);
 }
 
@@ -2243,6 +2246,7 @@ void HEkkPrimal::basicFeasibilityChangePrice() {
     }
   }
   row_basic_feasibility_change.clear();
+  ekk_instance_.countPriceWork(col_basic_feasibility_change, use_col_price);
   const bool quad_precision = false;
   if (use_col_price) {
     // Perform column-wise PRICE
@@ -2517,6 +2521,7 @@ void HEkkPrimal::updateFtranDSE(HVector& col_steepest_edge) {
   ekk_instance_.simplex_nla_.ftranInScaledSpace(
       col_steepest_edge, ekk_instance_.info_.row_DSE_density,
       analysis->pointer_serial_factor_clocks);
+  ekk_instance_.solve_untimed_work_ += col_steepest_edge.synthetic_tick;
   if (analysis->analyse_simplex_summary_data)
     analysis->operationRecordAfter(kSimplexNlaFtranDse, col_steepest_edge);
   analysis->simplexTimerStop(FtranDseClock);
