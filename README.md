@@ -1,4 +1,4 @@
-## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.9)
+## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.10)
 
 This branch carries experimental patches on top of upstream HiGHS 1.16.1
 (base `ae2dc9ee9`) so that dual steepest edge (DSE) weights - recomputed
@@ -95,8 +95,8 @@ threads for the first and third one):
 | unit commitment relaxation, small | 49 s | 76 s |
 
 In the first one the simplex clean-up took 69,905 iterations with the shortcut
-and 426 without it. Try 1e-6 if the log shows long IPX
-iterations between HiPO and crossover.
+and 426 without it. Try 1e-6 if the log shows long IPX iterations between HiPO
+and crossover.
 With the shortcut on, IPX iterates as before if crossover gives no basis; if the
 simplex clean-up after it does not end optimal, or uses more than
 `hipo_crossover_shortcut_cleanup_max_work` (default **100**) times the work
@@ -172,6 +172,53 @@ leave.
 with a wrong objective value. The factor restored between strong-branching
 trials was of the unscaled matrix. The default backend, "highs", is not
 affected.
+
+MIP that starts from a good solution (since dse.10). All these options are off
+by default, that is, HiGHS solves as before; none of them uses time in its
+decisions. They are for large models, where one LP of a sub-MIP takes minutes.
+
+- `mip_heuristic_root_improvement` (default **0**): passes that improve a
+  feasible solution at the root node before the cuts. 1: 1-opt and one rounding
+  of the neighbourhood of the first LP relaxation; k > 1: also up to k - 1
+  sub-MIPs with a limit on the LP iterations.
+- `mip_submip_max_lp_iterations` (default **0**, no limit): limit on the simplex,
+  IPM and crossover iterations of each sub-MIP, with those of its own sub-MIPs.
+- `mip_submip_parent_basis` (default **on**): the first LP of a sub-MIP starts
+  with simplex from the basis of the MIP that it comes from. Off:
+  `mip_lp_solver` solves it from scratch.
+- `mip_submip_basis_iteration_factor` (default **inf**, no limit): limit on the
+  iterations of that simplex, as a multiple of the number of rows. Beyond it the
+  LP is solved from scratch if `mip_lp_solver` is an IPM.
+- `mip_ipm_min_lp_rows` (default: never): number of rows from which HiPO or IPX
+  solves the LPs that have no useful basis: the first one of a sub-MIP, the one
+  that repairs a solution, and the one of a rounded point.
+- `mip_submip_stop_at_gap` (default **off**): a sub-MIP of any level stops when
+  its solution ends the main MIP by its gap or by `objective_target`.
+- `mip_repair_lp_solver` (default **simplex**): solver of the LP with fixed
+  integers that repairs a solution outside the tolerances. "ipx" and "hipo" do
+  it without crossover, and simplex only if the point is still infeasible.
+
+Other changes of dse.10. These have no option, except where one is named:
+
+- MIP: a solution given in the callback `kCallbackMipUserSolution` is stored as
+  it is if it is feasible in the original model. Before, postsolve could move it
+  outside the tolerances, and then an LP repaired it.
+- Postsolve without a basis (no crossover): the dual of an inequality that
+  presolve used to substitute a column could have the wrong sign, and the solve
+  ended "Unknown". Now it is moved to the reduced costs.
+- `Highs::crossover`: after adding rows, the row-wise matrix was read as
+  column-wise, which gave an error or the crossover of another LP.
+- Dual simplex with several threads (PAMI) skips the rows that a failed proof of
+  infeasibility had excluded, as the serial one does. Before, it could choose the
+  same row for ever.
+- With the crossover shortcut on, IPX also accepts a point that HiPO has checked
+  for crossover but that its own check, with other norms, refuses.
+- A failed crossover, and an IPX run that gives no basis: see above.
+- The OpenBLAS that the build fetches is linked statically into
+  `libhighs_extras`, and its symbols are hidden (HiGHS #3993). Before, a shared
+  `libopenblas.so.0` could take the place of the one of the system.
+- With `log_dev_level` > 0, the log has the cost and the yield of each round of
+  root separation, and a line per sub-MIP.
 
 Root diving: `mip_heuristic_root_diving` (default **0**: off) dives in the LP
 relaxation at the root node while there is no feasible solution, rounding the
