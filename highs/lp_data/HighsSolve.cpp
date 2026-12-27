@@ -343,6 +343,13 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
     // Non-error return requires a primal solution
     assert(solver_object.solution_.value_valid);
 
+    // The simplex solver may have a basis from an earlier solve of this LP: of
+    // a clean-up given up after the HiPO crossover shortcut, or of the last
+    // run. The basis from crossover replaces it. Otherwise the clean-up would
+    // start from the old basis, and without a clean-up, the methods that use
+    // the basis matrix would use the wrong one
+    if (solver_object.basis_.valid) solver_object.ekk_instance_.invalidate();
+
     if (useIpm(options.solver) || options.run_centring) {
       // Setting the IPM-specific values of (highs_)info_ has been done in
       // solveLpHipo/Ipx

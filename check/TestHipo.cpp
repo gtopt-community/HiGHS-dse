@@ -1097,6 +1097,64 @@ TEST_CASE("test-hipo-crossover-shortcut-guard", "[highs_hipo]") {
   h.resetThreadScheduler(true);
 }
 
+TEST_CASE("test-hipo-crossover-shortcut-fallback-basis", "[highs_hipo]") {
+  // When the clean-up after the shortcut is given up, IPX and crossover find a
+  // new basis. The simplex solver still had the basis of the clean-up it gave
+  // up, and went on from there: on a week UC LP 38,939 more iterations and a
+  // numerical error, where 181 were enough from the new basis
+  const std::string model =
+      std::string(HIGHS_DIR) + "/check/instances/issue-3634.mps";
+  const double objective = 5.4694658164e+06;
+  // With tolerance 0.1 the new basis needs a clean-up too, with 0.01 not.
+  // cost_scale_factor makes every simplex solve return an error
+  for (const double tolerance : {1e-1, 1e-2}) {
+    for (const HighsInt cost_scale_factor : {0, 2}) {
+      if (tolerance == 1e-1 && cost_scale_factor) continue;
+      CAPTURE(tolerance, cost_scale_factor);
+      auto solve = [&](Highs& h, const double shortcut, const double work) {
+        h.setOptionValue("output_flag", dev_run);
+        h.setOptionValue("solver", kHipoString);
+        h.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+        h.setOptionValue("threads", 1);
+        h.setOptionValue("presolve", kHighsOffString);
+        h.setOptionValue("solve_relaxation", true);
+        h.setOptionValue("run_crossover", kHighsOnString);
+        h.setOptionValue("ipm_optimality_tolerance", tolerance);
+        h.setOptionValue("start_crossover_tolerance", 1e-10);
+        h.setOptionValue("hipo_crossover_shortcut_tolerance", shortcut);
+        h.setOptionValue("hipo_crossover_shortcut_cleanup_max_work", work);
+        h.setOptionValue("cost_scale_factor", cost_scale_factor);
+        REQUIRE(h.readModel(model) == HighsStatus::kOk);
+        REQUIRE(h.run() == HighsStatus::kOk);
+        REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+        REQUIRE(h.getInfo().basis_validity == kBasisValidityValid);
+        REQUIRE(std::abs(h.getInfo().objective_function_value - objective) <
+                1e-6 * objective);
+      };
+      Highs off, on;
+      solve(off, 0, 100);
+      solve(on, 1, 0);
+      const HighsInt off_iterations = off.getInfo().simplex_iteration_count;
+      REQUIRE((off_iterations > 0) == (tolerance == 1e-1));
+      // The shortcut was used and given up, and then the same solve follows
+      REQUIRE(on.getInfo().crossover_iteration_count > 0);
+      REQUIRE(on.getInfo().simplex_iteration_count == off_iterations);
+      REQUIRE(on.getBasis().col_status == off.getBasis().col_status);
+      REQUIRE(on.getBasis().row_status == off.getBasis().row_status);
+      REQUIRE(on.getSolution().row_dual == off.getSolution().row_dual);
+
+      // The basis matrix is that of the basis returned
+      std::vector<HighsInt> basic(on.getNumRow());
+      REQUIRE(on.getBasicVariables(basic.data()) == HighsStatus::kOk);
+      for (const HighsInt var : basic)
+        REQUIRE((var >= 0 ? on.getBasis().col_status[var]
+                          : on.getBasis().row_status[-1 - var]) ==
+                HighsBasisStatus::kBasic);
+      on.resetThreadScheduler(true);
+    }
+  }
+}
+
 TEST_CASE("test-hipo-crossover-shortcut-guard-work", "[highs_hipo]") {
   // The guard compares the work it reports: a limit below it stops the
   // clean-up and IPX continues from HiPO's point, a limit above it does not.
