@@ -87,6 +87,16 @@ void Iterate::Initialize(const Vector& x, const Vector& xl, const Vector& xu,
         } else {
             variable_state_[j] = StateDetail::FREE;
         }
+        // As in Update(): with values closer to zero, z/x can overflow, and
+        // the variable gets scaling factor zero, like a fixed one.
+        if (has_barrier_lb(j)) {
+            xl_[j] = std::max(xl_[j], kBarrierMin);
+            zl_[j] = std::max(zl_[j], kBarrierMin);
+        }
+        if (has_barrier_ub(j)) {
+            xu_[j] = std::max(xu_[j], kBarrierMin);
+            zu_[j] = std::max(zu_[j], kBarrierMin);
+        }
     }
     assert_consistency();
     evaluated_ = false;

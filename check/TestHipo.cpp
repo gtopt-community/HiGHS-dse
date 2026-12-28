@@ -926,10 +926,11 @@ static double numberAfter(const std::string& log, const std::string& key) {
                                  : std::atof(log.c_str() + at + key.size());
 }
 
-TEST_CASE("test-hipo-crossover-after-ipx-failure", "[highs_hipo]") {
-  // The last row is the sum of the first and the third, up to roundoff, so the
-  // IPX iterations fail with a singular basis. Crossover then starts from
-  // HiPO's point; before, there was a solution but no basis
+TEST_CASE("test-hipo-ipx-start-near-zero", "[highs_hipo]") {
+  // HiPO ends with a slack of 2e-307. IPX took it as it was, z/x overflowed,
+  // and the variable had scaling factor zero, like a fixed one: the IPX
+  // iterations failed and, in dse.8, there was a solution but no basis. In a
+  // build with asserts the solve was aborted
   HighsLp lp;
   lp.num_col_ = 6;
   lp.num_row_ = 4;
@@ -949,7 +950,12 @@ TEST_CASE("test-hipo-crossover-after-ipx-failure", "[highs_hipo]") {
   lp.a_matrix_.index_ = {0, 1, 2, 3, 5, 5, 0, 1, 2};
   lp.a_matrix_.value_ = {a, b, c, -0.026812369676387515, d, d, a, b, c};
   Highs h;
-  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("log_to_console", dev_run);
+  std::string log;
+  h.setCallback([&](int callback_type, const std::string& message,
+                    const HighsCallbackOutput*, HighsCallbackInput*,
+                    void*) { log += message; });
+  h.startCallback(kCallbackLogging);
   REQUIRE(h.passModel(lp) == HighsStatus::kOk);
   h.setOptionValue("presolve", kHighsOffString);
   h.setOptionValue("solver", kHipoString);
@@ -959,6 +965,8 @@ TEST_CASE("test-hipo-crossover-after-ipx-failure", "[highs_hipo]") {
   REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
   REQUIRE(h.getInfo().basis_validity == kBasisValidityValid);
   REQUIRE(std::abs(h.getInfo().objective_function_value - 708.5908269) < 1e-5);
+  REQUIRE(log.find("Running crossover") != std::string::npos);
+  REQUIRE(log.find("IPX gave no basis") == std::string::npos);
   h.resetThreadScheduler(true);
 }
 
