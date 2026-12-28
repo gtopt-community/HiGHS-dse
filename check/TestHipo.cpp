@@ -966,20 +966,25 @@ TEST_CASE("test-hipo-crossover-failure", "[highs_hipo]") {
   // Crossover fails on this badly scaled LP, both after the IPX iterations and
   // from HiPO's point. That ended the whole solve with "Solve error". HiPO
   // solves the LP, so the result is its solution whatever crossover and the
-  // simplex clean-up do: here simplex finds the LP infeasible
+  // simplex clean-up do: here simplex finds the LP infeasible. With the
+  // crossover shortcut on, that solution was lost and the status "Infeasible"
   Highs h;
   h.setOptionValue("output_flag", dev_run);
   const std::string model_file =
       std::string(HIGHS_DIR) + "/check/instances/crossover-failure.lp";
-  REQUIRE(h.readModel(model_file) != HighsStatus::kError);
   h.setOptionValue("presolve", kHighsOffString);
   h.setOptionValue("solver", kHipoString);
   h.setOptionValue("hipo_engine", kHipoEngineAdaptive);
   h.setOptionValue("run_crossover", kHighsOnString);
-  REQUIRE(h.run() != HighsStatus::kError);
-  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-  REQUIRE(h.getInfo().primal_solution_status == kSolutionStatusFeasible);
-  REQUIRE(std::abs(h.getInfo().objective_function_value - 2411.14) < 0.1);
+  for (const double shortcut : {0.0, 1e-6}) {
+    CAPTURE(shortcut);
+    h.setOptionValue("hipo_crossover_shortcut_tolerance", shortcut);
+    REQUIRE(h.readModel(model_file) != HighsStatus::kError);
+    REQUIRE(h.run() != HighsStatus::kError);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(h.getInfo().primal_solution_status == kSolutionStatusFeasible);
+    REQUIRE(std::abs(h.getInfo().objective_function_value - 2411.14) < 0.1);
+  }
   h.resetThreadScheduler(true);
 }
 

@@ -571,6 +571,7 @@ Status Solver::proveIpxInfeasible() {
 void Solver::crossoverWithIpx() {
   // Hipo status_1 is optimal. If ipx fails, leave current hipo status,
   // because optimal without crossover is better than failed status.
+  bool ipx_accepts_point = false;
   if (useCrossoverShortcut()) {
     // HiPO has checked that the point is feasible, optimal and within the
     // shortcut tolerance after dropping. The norms of IPX's own check are
@@ -585,38 +586,39 @@ void Solver::crossoverWithIpx() {
     ipx_lps_.Solve();
     info_.ipx_info = ipx_lps_.GetInfo();
     const bool ipx_refused = info_.ipx_info.starting_point_accepted != 0;
-    if (!above_crossover_tol) {
-      if (!ipx_refused) {
-        // IPX accepts the point by its own check: no shortcut
+    // If IPX accepts the point by its own check, this is the same solve as
+    // without the shortcut, also if crossover gives no basis
+    ipx_accepts_point = !above_crossover_tol && !ipx_refused;
+    if (!above_crossover_tol && ipx_refused)
+      logger_.print(
+          "Crossover shortcut used: IPX refuses the point by its own check\n");
+    if (!ipx_accepts_point) {
+      const bool crossover_basis =
+          info_.ipx_info.status_crossover == IPX_STATUS_optimal ||
+          info_.ipx_info.status_crossover == IPX_STATUS_imprecise;
+      if (crossover_basis) {
+        info_.crossover_shortcut = true;
+        setStatusFromIpxCrossover();
+        return;
+      }
+      // A time limit or an interrupt is not passed by running IPX again
+      if (info_.ipx_info.status_ipm == IPX_STATUS_user_interrupt ||
+          info_.ipx_info.status_crossover == IPX_STATUS_time_limit ||
+          info_.ipx_info.status_ipm == IPX_STATUS_time_limit) {
         setStatusFromIpxCrossover();
         return;
       }
       logger_.print(
-          "Crossover shortcut used: IPX refuses the point by its own check\n");
+          "Crossover shortcut gave no basis, so run IPX iterations and "
+          "crossover\n");
     }
-    const bool crossover_basis =
-        info_.ipx_info.status_crossover == IPX_STATUS_optimal ||
-        info_.ipx_info.status_crossover == IPX_STATUS_imprecise;
-    if (crossover_basis) {
-      info_.crossover_shortcut = true;
-      setStatusFromIpxCrossover();
-      return;
-    }
-    // A time limit or an interrupt is not passed by running IPX again
-    if (info_.ipx_info.status_ipm == IPX_STATUS_user_interrupt ||
-        info_.ipx_info.status_crossover == IPX_STATUS_time_limit ||
-        info_.ipx_info.status_ipm == IPX_STATUS_time_limit) {
-      setStatusFromIpxCrossover();
-      return;
-    }
-    logger_.print(
-        "Crossover shortcut gave no basis, so run IPX iterations and "
-        "crossover\n");
   }
-  if (prepareIpx()) return;
-  if (prepareIpxStartingPoint()) return;
-  ipx_lps_.Solve();
-  info_.ipx_info = ipx_lps_.GetInfo();
+  if (!ipx_accepts_point) {
+    if (prepareIpx()) return;
+    if (prepareIpxStartingPoint()) return;
+    ipx_lps_.Solve();
+    info_.ipx_info = ipx_lps_.GetInfo();
+  }
   // The IPX iterations can fail, for example with a singular basis for the
   // preconditioner, or make no progress, and crossover can fail. Then there is
   // no basis for the simplex clean-up. HiPO's point is optimal, so try
