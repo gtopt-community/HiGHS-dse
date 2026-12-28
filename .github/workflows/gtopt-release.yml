@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MIT
+# A pushed version tag becomes a GitHub release (source only), after a
+# check that the tag and the version in the sources agree.
+name: release
+
+on:
+  push:
+    tags: ["gtopt-*-dse.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the tag is the version in the sources
+        run: |
+          grep -q "HIGHS_FORK_RELEASE \"dse.${TAG##*dse.}\"" highs/lp_data/HighsForkRelease.h
+      - name: release
+        run: |
+          gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.url |
+            xargs gh api --jq .message | sed "/^-----BEGIN/,\$d" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" -R "$REPO" --verify-tag \
+            --title "HiGHS 1.16.1, gtopt fork dse.${TAG##*dse.}" \
+            --notes-file "$RUNNER_TEMP/notes.md"

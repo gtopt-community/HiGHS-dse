@@ -1,10 +1,9 @@
 # DSE weight carry-over when modifying the LP or setting a basis
-(patch/dse-weight-carryover)
 
-Base: `v1.16.1` (`ae2dc9ee9`), pure. Companion to gtopt issue #1076
-(profiling: the O(num_row) DSE weight recompute is 57% of the warm
-re-solve after `Highs_addRows`, and dominates the re-solves after
-`Highs_addCols` and `Highs_setBasis` as well).
+Base: `v1.16.1` (`ae2dc9ee9`), pure. Profiling of
+gtopt's SDDP re-solves showed why: the O(num_row) DSE weight recompute
+is 57% of the warm re-solve after `Highs_addRows`, and dominates the re-solves after
+`Highs_addCols` and `Highs_setBasis` as well.
 
 The patch has three parts, each with its own runtime option (advanced,
 default **off** => bit-identical to v1.16.1):

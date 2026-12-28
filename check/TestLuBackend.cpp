@@ -983,7 +983,7 @@ TEST_CASE("LuBackend-gtlu-basis-invert-after-updates", "[highs_lu_backend]") {
   // updated basis, and setInvert wrote them into HEkk's basicIndex_:
   // basicIndex_ then disagreed with nonbasicFlag_, and
   // HighsSparseMatrix::update corrupted the heap (SIGSEGV / gtlu assert /
-  // a dual objective of 1e14 on the PCP MIP).
+  // a dual objective of 1e14 on a unit-commitment MIP).
   const HighsInt n = 32;
   std::vector<HighsInt> start, index;
   std::vector<double> value;

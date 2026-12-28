@@ -1,6 +1,5 @@
 # Pluggable basis LU backend (`highs` HFactor | `gtopt-lu` gtlu)
 
-Branch: `feat/pluggable-lu-backend`
 Base: `gtopt-1.16.1-dse.3` (`e74aa38ac4f91d39de8b9902942fb28433d0f499`).
 External LU: `gtopt-lu` (v0.4.0, `fb7e9ba1a6b67b76cd49b128f973e667fc54143b`;
 MIT OR Apache-2.0, namespace `gtlu`).
