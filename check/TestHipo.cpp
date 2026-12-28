@@ -996,6 +996,45 @@ TEST_CASE("test-hipo-crossover-failure", "[highs_hipo]") {
   h.resetThreadScheduler(true);
 }
 
+TEST_CASE("test-hipo-crossover-failure-after-shortcut", "[highs_hipo]") {
+  // The LP of test-hipo-crossover-failure with other digits in six values. The
+  // simplex clean-up after the crossover shortcut fails, and so does IPX when
+  // it continues from HiPO's point. That ended the solve with "Solve error",
+  // but without the shortcut the result is HiPO's solution
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/crossover-failure.lp";
+  REQUIRE(h.readModel(model_file) != HighsStatus::kError);
+  HighsInt row, col;
+  REQUIRE(h.getColByName("x103", col) == HighsStatus::kOk);
+  REQUIRE(h.getRowByName("r5", row) == HighsStatus::kOk);
+  h.changeCoeff(row, col, 4.388756086922271);
+  h.changeRowBounds(row, -300.5602002783988, -300.5602002783988);
+  REQUIRE(h.getRowByName("r6", row) == HighsStatus::kOk);
+  h.changeCoeff(row, col, 4.388756088364254);
+  h.changeRowBounds(row, -346.8137654425386, -346.8137654425386);
+  REQUIRE(h.getRowByName("r14", row) == HighsStatus::kOk);
+  h.changeRowBounds(row, 233.6012585633135, 233.6012585633135);
+  REQUIRE(h.getRowByName("r15", row) == HighsStatus::kOk);
+  h.changeRowBounds(row, -23.58902099293426, -23.58902099293426);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+  h.setOptionValue("run_crossover", kHighsOnString);
+  h.setOptionValue("threads", 1);
+  for (const double shortcut : {0.0, 1e-6}) {
+    CAPTURE(shortcut);
+    h.clearSolver();
+    h.setOptionValue("hipo_crossover_shortcut_tolerance", shortcut);
+    REQUIRE(h.run() != HighsStatus::kError);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(h.getInfo().primal_solution_status == kSolutionStatusFeasible);
+    REQUIRE(std::abs(h.getInfo().objective_function_value - 2411.14) < 0.1);
+  }
+  h.resetThreadScheduler(true);
+}
+
 TEST_CASE("test-hipo-crossover-start-refused-by-ipx", "[highs_hipo]") {
   // HiPO and IPX measure the infeasibility after dropping in different norms.
   // With start_crossover_tolerance between the two values HiPO takes the point

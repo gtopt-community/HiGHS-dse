@@ -19,9 +19,11 @@ static void getHipoCrossoverShortcut(const hipo_engine::Solver& hipo,
                                      HipoCrossoverShortcut& shortcut) {
   shortcut.optimal_solution = hipo.solutionBeforeRetry();
   shortcut.used = hipo.getInfo().crossover_shortcut;
-  if (shortcut.used)
+  if (shortcut.used) {
+    std::swap(shortcut.optimal_solution, shortcut.point_solution);
     hipo.getHipoPoint(shortcut.x, shortcut.xl, shortcut.xu, shortcut.slack,
                       shortcut.y, shortcut.zl, shortcut.zu);
+  }
 }
 
 #include "ipm/HipoWrapper.inc.h"

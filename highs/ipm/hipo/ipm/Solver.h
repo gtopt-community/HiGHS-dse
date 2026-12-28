@@ -142,8 +142,9 @@ class Solver {
                     std::vector<double>& y, std::vector<double>& zl,
                     std::vector<double>& zu) const;
 
-  // HiPO's optimal solution if IPX then gave no basis and crossover was tried
-  // again from HiPO's point, otherwise not valid
+  // HiPO's optimal solution if the crossover shortcut was used, or if IPX gave
+  // no basis and crossover was tried again from HiPO's point, otherwise not
+  // valid
   const HighsSolution& solutionBeforeRetry() const {
     return solution_before_retry_;
   }
@@ -163,6 +164,7 @@ class Solver {
   }
 
  private:
+  void saveSolutionBeforeRetry();
   // Functions to run the various stages of the ipm
   void doSolve();
   void runIpm();

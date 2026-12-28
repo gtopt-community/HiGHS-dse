@@ -568,6 +568,15 @@ Status Solver::proveIpxInfeasible() {
   return kStatusNoProgress;
 }
 
+void Solver::saveSolutionBeforeRetry() {
+  if (getStatus() != kStatusOptimal || !model_.lpOrig()) return;
+  Hoptions_.output_flag = logger_.debug(2);
+  getHipoNonVertexSolution(Hoptions_, *model_.lpOrig(), model_.n_orig(),
+                           model_.m_orig(), model_.rhsOrig(),
+                           model_.constraintsOrig(), *this,
+                           HighsModelStatus::kOptimal, solution_before_retry_);
+}
+
 void Solver::crossoverWithIpx() {
   // Hipo status_1 is optimal. If ipx fails, leave current hipo status,
   // because optimal without crossover is better than failed status.
@@ -598,6 +607,7 @@ void Solver::crossoverWithIpx() {
           info_.ipx_info.status_crossover == IPX_STATUS_imprecise;
       if (crossover_basis) {
         info_.crossover_shortcut = true;
+        saveSolutionBeforeRetry();
         setStatusFromIpxCrossover();
         return;
       }
@@ -630,13 +640,7 @@ void Solver::crossoverWithIpx() {
                          first_info.status_ipm == IPX_STATUS_no_progress);
   if (no_basis && options_.no_progress_crossover) {
     logger_.print("IPX gave no basis, so run crossover from HiPO's point\n");
-    if (getStatus() == kStatusOptimal && model_.lpOrig()) {
-      Hoptions_.output_flag = logger_.debug(2);
-      getHipoNonVertexSolution(
-          Hoptions_, *model_.lpOrig(), model_.n_orig(), model_.m_orig(),
-          model_.rhsOrig(), model_.constraintsOrig(), *this,
-          HighsModelStatus::kOptimal, solution_before_retry_);
-    }
+    saveSolutionBeforeRetry();
     if (prepareIpx(options_.no_progress_crossover_tol, true)) return;
     if (prepareIpxStartingPoint()) return;
     ipx_lps_.Solve();

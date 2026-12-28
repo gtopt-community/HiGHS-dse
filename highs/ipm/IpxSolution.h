@@ -40,6 +40,9 @@ struct HipoCrossoverShortcut {
   // HiPO's optimal solution, without a basis, if IPX gave no basis and
   // crossover was tried again: the result if there is no better one
   HighsSolution optimal_solution;
+  // HiPO's optimal solution if the shortcut was used: it becomes
+  // optimal_solution if the clean-up fails and IPX continues from the point
+  HighsSolution point_solution;
   void clear() { *this = HipoCrossoverShortcut(); }
 };
 
