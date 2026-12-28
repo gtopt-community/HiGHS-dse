@@ -304,15 +304,18 @@ HighsStatus solveLp(HighsLpSolverObject& solver_object,
             [&] { return solveLpIpxFromHipo(solver_object); });
         return_status = interpretCallStatus(options.log_options, call_status,
                                             return_status, "solveLpIpx");
-        // If this fails too, the result is HiPO's solution
         HighsSolution hipo_solution =
             std::move(solver_object.hipo_crossover_shortcut_.point_solution);
         solver_object.hipo_crossover_shortcut_.clear();
-        solver_object.hipo_crossover_shortcut_.optimal_solution =
-            std::move(hipo_solution);
-        if (return_status == HighsStatus::kError &&
-            keepHipoSolution(solver_object))
-          return_status = HighsStatus::kOk;
+        // If IPX fails, or gives no basis with an unknown status, the result
+        // is HiPO's solution. Limits are reported as without the shortcut
+        if (return_status == HighsStatus::kError ||
+            (!solver_object.basis_.valid &&
+             solver_object.model_status_ == HighsModelStatus::kUnknown)) {
+          solver_object.hipo_crossover_shortcut_.optimal_solution =
+              std::move(hipo_solution);
+          if (keepHipoSolution(solver_object)) return_status = HighsStatus::kOk;
+        }
       } else if (use_hipo) {
         // Use HiPO to solve the LP
         solver_object.hipo_crossover_shortcut_.clear();
