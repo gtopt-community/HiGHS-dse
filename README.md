@@ -71,22 +71,21 @@ Known limit of `v1`: on a few small LPs with badly scaled coefficients (5 of
 4000 random ones) a NaN in the direction ends the solve with an error;
 `adaptive` solves them.
 
-Crossover shortcut (`adaptive` engine; since dse.5, off by default since
+Crossover shortcut (`adaptive` engine; since dse.5, on by default except in
 dse.10): when HiPO stops optimal but its infeasibility after dropping to
 complementarity is above `start_crossover_tolerance`, IPX iterates (with its
 serial basis preconditioner) until its own test passes, or until it makes no
 progress, and crossover starts from there. With option
-`hipo_crossover_shortcut_tolerance` (default **0** = off; 1e-6 in dse.5 to
-dse.9) crossover starts from HiPO's point at once when that infeasibility is at
-most this value; also when HiPO's infeasibility is below
-`start_crossover_tolerance` but IPX, whose check uses other norms, refuses the
-point. This saves the IPX iterations, which are few but slow on large LPs. The
-starting point is less precise, so crossover and the simplex clean-up can need
-more iterations. The default is off since dse.10, when a weekly unit commitment
-relaxation took 69,905 clean-up iterations with the shortcut and 426 without it.
-The cause was the bound perturbation of primal simplex, not the shortcut: see
-the next paragraph. Since dse.11 the clean-up takes hundreds of iterations. With
-4 threads:
+`hipo_crossover_shortcut_tolerance` (default **1e-6**; 0 = off, as in dse.10)
+crossover starts from HiPO's point at once when that infeasibility is at most
+this value; also when HiPO's infeasibility is below `start_crossover_tolerance`
+but IPX, whose check uses other norms, refuses the point. This saves the IPX
+iterations, which are few but slow on large LPs. The starting point is less
+precise, so crossover and the simplex clean-up can need more iterations. The
+shortcut was off in dse.10, because a weekly unit commitment relaxation took
+69,905 clean-up iterations with it and 426 without it. The cause was the bound
+perturbation of primal simplex, not the shortcut: see below. Since dse.11 the
+clean-up takes hundreds of iterations. With 4 threads:
 
 | LP | with (1e-6) | without (0) |
 |---|---|---|
@@ -96,8 +95,10 @@ the next paragraph. Since dse.11 the clean-up takes hundreds of iterations. With
 | another energy system LP | 717 s, 58 | 721 s, 58 |
 | savsched1 relaxation | 259 s, 0 | 132 s, 0 |
 
-In savsched1 crossover itself needs more pivots from the less precise point
-(151,619 against 111,281). On 66 other LPs the shortcut was used five times, and
+The shortcut is slower in savsched1 (a second run: 215 s and 129 s), where
+crossover itself needs more pivots from the less precise point (151,619 against
+111,281). If crossover takes most of the time, set
+`hipo_crossover_shortcut_tolerance` to 0 to switch the shortcut off. On 66 other LPs the shortcut was used five times, and
 was faster each time; in the others nothing changes.
 
 Bound perturbation in the clean-up (since dse.11): when the crossover basis had
@@ -232,16 +233,33 @@ Other changes of dse.10. These have no option, except where one is named:
 - With `log_dev_level` > 0, the log has the cost and the yield of each round of
   root separation, and a line per sub-MIP.
 
-Fixes of dse.11:
+Changes of dse.11. Two defaults are new:
+
+- The HiPO crossover shortcut is on again (1e-6). It is faster on most of the
+  large LPs measured, and slower on one public model, the relaxation of
+  savsched1 (215 to 259 s against 129 to 132 s). To switch it off, set
+  `hipo_crossover_shortcut_tolerance` to 0.
+- The simplex clean-up after crossover does not perturb the bounds
+  (`ipm_cleanup_primal_bound_perturbation_multiplier` = 0). Besides the
+  iterations, this changes a status: with loose IPM tolerances, dse.10 could end
+  with "Infeasible" for a feasible LP that is now "Optimal".
+
+Fixes:
 
 - When the clean-up after the crossover shortcut was given up and IPX continued,
   the second clean-up started from the basis where the first one had stopped,
-  not from the new crossover basis (since dse.8).
+  not from the new crossover basis. This fault was in dse.8 to dse.10.
 - `Highs::getBasicVariables` crashed after IPX with crossover when no simplex
   clean-up was needed (also in HiGHS 1.16.1).
 - `hipo_crossover_shortcut_cleanup_max_work` holds for all the simplex solves of
   the clean-up together, and the work of primal simplex includes the loops that
   were not counted. Before, each solve had its own limit.
+- With the crossover shortcut on, HiPO's optimal solution was lost if IPX
+  accepted its point and crossover then gave no basis: a feasible, badly scaled
+  LP could end "Infeasible".
+- IPX took starting values far below 1e-30 from HiPO as they were. A scaling
+  factor then became zero, the variable was treated as fixed, and the IPX
+  iterations could fail. Now 1e-30 is the smallest value, as in the iterations.
 - `highs_xover_build_info` of the C API of crossover still said dse.7.
 
 Root diving: `mip_heuristic_root_diving` (default **0**: off) dives in the LP

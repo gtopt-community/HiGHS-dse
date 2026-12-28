@@ -682,7 +682,7 @@ struct HighsOptionsStruct {
         simplex_strategy(0),
         ipm_cleanup_simplex_strategy(kSimplexStrategyPrimal),
         ipm_cleanup_near_optimal_max_primal_infeasibility(1e-3),
-        hipo_crossover_shortcut_tolerance(0),
+        hipo_crossover_shortcut_tolerance(1e-6),
         hipo_crossover_shortcut_cleanup_max_work(100),
         ipm_no_progress_crossover(true),
         ipm_no_progress_crossover_tolerance(1e-3),
@@ -1128,7 +1128,7 @@ class HighsOptions : public HighsOptionsStruct {
         "and at most this value, crossover starts from HiPO's point without "
         "IPX iterations; also when it is below start_crossover_tolerance but "
         "IPX's own check refuses the point. 0 => off",
-        advanced, &hipo_crossover_shortcut_tolerance, 0.0, 0.0, kHighsInf);
+        advanced, &hipo_crossover_shortcut_tolerance, 0.0, 1e-6, kHighsInf);
     records.push_back(record_double);
 
     record_double = new OptionRecordDouble(
