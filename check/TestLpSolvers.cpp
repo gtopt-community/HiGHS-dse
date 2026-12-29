@@ -1877,3 +1877,44 @@ TEST_CASE("simplex-continues-after-singular-basis", "[highs_lp_solver]") {
   REQUIRE(num_optimal > 0);
   reader.resetThreadScheduler(true);
 }
+
+TEST_CASE("confirm-presolve-infeasible-without-costs", "[highs_lp_solver]") {
+  // Simplex on the reduced LP finds these LPs infeasible, and this is confirmed
+  // on the original LP without its costs: the simplex iterations are those of
+  // dual simplex for the LP without costs, and not those with costs
+  auto iterations = [](Highs& h) {
+    REQUIRE(h.run() == HighsStatus::kOk);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+    return h.getInfo().simplex_iteration_count;
+  };
+  for (const std::string model : {"refinery", "vol1"}) {
+    CAPTURE(model);
+    Highs h;
+    h.setOptionValue("output_flag", dev_run);
+    h.setOptionValue("solver", kSimplexString);
+    h.setOptionValue("simplex_strategy", kSimplexStrategyDual);
+    REQUIRE(h.readModel(std::string(HIGHS_DIR) + "/check/instances/" + model +
+                        ".mps") == HighsStatus::kOk);
+    const HighsLp lp = h.getLp();
+    const HighsInt confirmed = iterations(h);
+    // The costs are restored
+    REQUIRE(h.getLp().col_cost_ == lp.col_cost_);
+
+    h.clearSolver();
+    h.setOptionValue("confirm_presolve_infeasible", false);
+    const HighsInt reduced = iterations(h);
+
+    h.clearSolver();
+    h.setOptionValue("presolve", kHighsOffString);
+    const HighsInt with_costs = iterations(h);
+
+    h.clearSolver();
+    const std::vector<double> zero_cost(lp.num_col_, 0);
+    h.changeColsCost(0, lp.num_col_ - 1, zero_cost.data());
+    const HighsInt without_costs = iterations(h);
+
+    REQUIRE(without_costs != with_costs);
+    REQUIRE(confirmed - reduced == without_costs);
+    h.resetThreadScheduler(true);
+  }
+}
