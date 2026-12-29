@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -996,6 +997,135 @@ TEST_CASE("test-hipo-crossover-failure", "[highs_hipo]") {
     REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
     REQUIRE(h.getInfo().primal_solution_status == kSolutionStatusFeasible);
     REQUIRE(std::abs(h.getInfo().objective_function_value - 2411.14) < 0.1);
+  }
+  h.resetThreadScheduler(true);
+}
+
+// Each period has a load, whose supply has the value huge, and generators with
+// normal costs. Storage links the periods.
+static HighsLp hugeValueLp(const HighsInt num_period,
+                           const HighsInt num_generator, const double huge,
+                           const HighsInt seed) {
+  HighsRandom random(seed);
+  HighsLp lp;
+  lp.num_row_ = num_period;
+  lp.row_lower_.assign(num_period, 0.0);
+  lp.row_upper_.assign(num_period, kHighsInf);
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.num_row_ = num_period;
+  auto addCol = [&](double cost, double upper,
+                    const std::vector<std::pair<HighsInt, double>>& entries) {
+    lp.col_cost_.push_back(cost);
+    lp.col_lower_.push_back(0.0);
+    lp.col_upper_.push_back(upper);
+    for (const auto& entry : entries) {
+      lp.a_matrix_.index_.push_back(entry.first);
+      lp.a_matrix_.value_.push_back(entry.second);
+    }
+    lp.a_matrix_.start_.push_back(lp.a_matrix_.index_.size());
+    lp.num_col_++;
+    lp.a_matrix_.num_col_++;
+  };
+  for (HighsInt t = 0; t < num_period; ++t) {
+    const double load = 10.0 * random.integer(8, 22);
+    lp.offset_ += huge * load;
+    addCol(-huge, load, {{t, -1.0}});
+    for (HighsInt g = 0; g < num_generator; ++g) {
+      const double cost = 10.0 * random.integer(0, 16);
+      addCol(cost, 10.0 * random.integer(3, 21), {{t, 1.0}});
+    }
+    if (t + 1 < num_period) addCol(1.0, 40.0, {{t, -1.0}, {t + 1, 1.0}});
+  }
+  return lp;
+}
+
+TEST_CASE("test-hipo-no-endless-iterations", "[highs_hipo]") {
+  // With the engine v1, the directions of some of these LPs leave the primal
+  // residual as it is, although the steps are not short: HiPO did not end
+  const HighsInt max_iter = 700;
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("threads", 1);
+  HighsInt num_iter = 0;
+  h.setCallback([&](int, const std::string&, const HighsCallbackOutput* out,
+                    HighsCallbackInput* in, void*) {
+    num_iter = std::max(num_iter, HighsInt(out->ipm_iteration_count));
+    in->user_interrupt = num_iter > max_iter;
+  });
+  h.startCallback(kCallbackIpmInterrupt);
+  for (const std::string engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    HighsInt num_endless = 0;
+    h.setOptionValue("hipo_engine", engine);
+    for (const HighsInt num_period : {4, 12})
+      for (const HighsInt num_generator : {2, 6})
+        for (const double exponent : {52.0, 58.0, 63.0})
+          for (HighsInt seed = 1; seed <= 12; ++seed) {
+            CAPTURE(engine, num_period, num_generator, exponent, seed);
+            num_iter = 0;
+            h.passModel(hugeValueLp(num_period, num_generator,
+                                    std::pow(2.0, exponent), seed));
+            h.run();
+            if (num_iter > max_iter)
+              num_endless++;
+            else
+              // the solve goes on after HiPO ends
+              REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+          }
+    CHECK(num_endless == 0);
+  }
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-interrupt-in-correctors", "[highs_hipo]") {
+  // The interrupt is checked in each iteration before the predictor, before
+  // the correctors and before each corrector, and in the starting point
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("run_crossover", kHighsOffString);
+  h.setOptionValue("threads", 1);
+  h.readModel(std::string(HIGHS_DIR) + "/check/instances/adlittle.mps");
+  std::vector<HighsInt> num_check;
+  HighsInt stop_at = 0;
+  HighsInt call = 0;
+  h.setCallback([&](int, const std::string&, const HighsCallbackOutput* out,
+                    HighsCallbackInput* in, void*) {
+    const HighsInt iter = out->ipm_iteration_count;
+    if (iter >= 0) {
+      if (iter >= HighsInt(num_check.size())) num_check.resize(iter + 1);
+      num_check[iter]++;
+    }
+    REQUIRE((stop_at == 0 || call < stop_at));
+    in->user_interrupt = ++call == stop_at;
+  });
+  h.startCallback(kCallbackIpmInterrupt);
+  for (const std::string engine : {kHipoEngineV1, kHipoEngineAdaptive}) {
+    CAPTURE(engine);
+    h.setOptionValue("hipo_engine", engine);
+    num_check.clear();
+    stop_at = call = 0;
+    h.clearSolver();
+    h.run();
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    const HighsInt num_call = call;
+    const HighsInt num_iter = h.getInfo().ipm_iteration_count;
+    // before the solve, before, in and after the starting point, and before the
+    // first iteration
+    REQUIRE(num_check[0] == 5);
+    // an iteration without correctors has three checks
+    REQUIRE(*std::max_element(num_check.begin() + 1,
+                              num_check.begin() + num_iter) > 3);
+    for (stop_at = 1; stop_at <= num_call; ++stop_at) {
+      CAPTURE(stop_at, num_call);
+      call = 0;
+      h.clearSolver();
+      h.run();
+      REQUIRE(call == stop_at);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kInterrupt);
+    }
   }
   h.resetThreadScheduler(true);
 }

@@ -653,7 +653,19 @@ bool Iterate::resetBest(Int iter) {
   return true;
 }
 
-bool Iterate::stagnation(std::stringstream& log_stream) {
+void Iterate::clearStagnation() {
+  bad_iter_ = 0;
+  best_pinf_ = kHighsInf;
+  best_dinf_ = kHighsInf;
+  largest_dx_x_ = 0;
+  largest_dy_y_ = 0;
+  stalled_iter_ = 0;
+  stalled_mu_ = kHighsInf;
+  stalled_pinf_ = kHighsInf;
+  stalled_dinf_ = kHighsInf;
+}
+
+bool Iterate::stagnation(double feas_tol, std::stringstream& log_stream) {
   // too many iterations in a row with small stepsize
   bool stagnation = (bad_iter_ >= kMaxBadIter);
 
@@ -695,6 +707,30 @@ bool Iterate::stagnation(std::stringstream& log_stream) {
     log_stream << "Bad infeasibility, pinf " << sci(pinf, 0, 1) << " (best "
                << sci(best_pinf_, 0, 1) << "), dinf " << sci(dinf, 0, 1)
                << " (best " << sci(best_dinf_, 0, 1) << ")\n";
+  }
+
+  // No measure of progress falls, although the steps are not short: with an
+  // inaccurate direction, even full steps may leave the residuals as they are.
+  // Changes of an infeasibility below the tolerance are no progress.
+  bool progress = false;
+  auto update = [&](double value, double threshold, double& reference) {
+    if (reference > threshold && value < kStalledReduction * reference) {
+      reference = value;
+      progress = true;
+    }
+  };
+  update(mu, 0.0, stalled_mu_);
+  update(pinf, feas_tol, stalled_pinf_);
+  update(dinf, feas_tol, stalled_dinf_);
+  stalled_iter_ = progress ? 0 : stalled_iter_ + 1;
+
+  if (stalled_iter_ >= kMaxStalledIter) {
+    stagnation = true;
+    log_stream << "No progress in " << stalled_iter_ << " iterations, mu "
+               << sci(mu, 0, 1) << " (best " << sci(stalled_mu_, 0, 1)
+               << "), pinf " << sci(pinf, 0, 1) << " (best "
+               << sci(stalled_pinf_, 0, 1) << "), dinf " << sci(dinf, 0, 1)
+               << " (best " << sci(stalled_dinf_, 0, 1) << ")\n";
   }
 
   return stagnation;

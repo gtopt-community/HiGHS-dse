@@ -803,6 +803,9 @@ isFailure Solver::startingPoint() {
     }
   }
 
+  // the first factorisation may have taken long
+  if (checkInterrupt()) return true;
+
   // compute dx = A^T * (A*A^T)^{-1} * (b-A*x) and store the result in xl
   xl.assign(n_, 0.0);
   model_.A().alphaProductPlusY(1.0, temp_m, xl, true);
@@ -1068,6 +1071,8 @@ isFailure Solver::centralityCorrectors() {
 
   Int cor;
   for (cor = 0; cor < info_.correctors; ++cor) {
+    if (checkInterrupt()) return true;
+
     residualsMcc();
 
     NewtonDir corrector(m_, n_);
@@ -1177,7 +1182,7 @@ shouldTerminate Solver::checkIterate() {
 
 shouldTerminate Solver::checkStagnation() {
   std::stringstream log_stream;
-  bool stagnation = it_->stagnation(log_stream);
+  bool stagnation = it_->stagnation(options_.feasibility_tol, log_stream);
   logger_.printInfo(log_stream.str().c_str());
   return stagnation;
 }
@@ -1438,11 +1443,7 @@ isSuccess Solver::switchToMultifrontal() {
       info_.error = kErrorFailedAllocation;
     } else {
       LS_->clear();
-      it_->bad_iter_ = 0;
-      it_->best_pinf_ = kHighsInf;
-      it_->best_dinf_ = kHighsInf;
-      it_->largest_dx_x_ = 0;
-      it_->largest_dy_y_ = 0;
+      it_->clearStagnation();
       info_.error = kOk;
       switch_successful = true;
     }

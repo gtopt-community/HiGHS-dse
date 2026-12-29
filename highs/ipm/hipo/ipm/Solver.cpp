@@ -1275,6 +1275,9 @@ isFailure Solver::startingPoint() {
     }
   }
 
+  // the first factorisation may have taken long
+  if (checkInterrupt()) return true;
+
   // compute dx = A^T * (A*A^T)^{-1} * (b-A*x) and store the result in xl
   xl.assign(n_, 0.0);
   model_.A().alphaProductPlusY(1.0, temp_m, xl, true);
@@ -1512,6 +1515,8 @@ isFailure Solver::centralityCorrectors() {
   Int cor;
   const Int max_cor = std::min(info_.correctors, controls_.max_correctors);
   for (cor = 0; cor < max_cor; ++cor) {
+    if (checkInterrupt()) return true;
+
     residualsMcc();
 
     // every component is overwritten by solveNewtonSystem
