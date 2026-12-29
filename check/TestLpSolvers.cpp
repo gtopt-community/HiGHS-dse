@@ -1779,3 +1779,56 @@ TEST_CASE("mip-node-without-infeasibility-proof", "[highs_lp_solver]") {
   REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
   REQUIRE(std::abs(h.getInfo().objective_function_value + 29) < 1e-4);
 }
+
+TEST_CASE("infeasible-with-proof-to-rounding", "[highs_lp_solver]") {
+  // The last equality is the sum of the first, scaled by 1e-4, and the second
+  // but for 1e-6 * (z - w) and a right-hand side that is larger by 1e-6 * (1 +
+  // gap), where z <= 1. The multipliers of the proof are 1e6, and 100 for the
+  // scaled row, so the least violation is gap / (2e6 + 102). The product of the
+  // multipliers and the matrix isn't exactly zero for the free direction of a
+  // and b, but only due to rounding
+  const double multiplier_sum = 2e6 + 102;
+  for (const double ratio : {0.75, 1.5, 3.0, 15.0}) {
+    HighsLp lp;
+    lp.num_col_ = 7;
+    lp.num_row_ = 4;
+    lp.col_cost_ = {1, 9, 4, 9, 3, 8, 3};
+    lp.col_lower_.assign(7, 0);
+    lp.col_upper_.assign(7, kHighsInf);
+    const double gap = ratio * 1e-7 * multiplier_sum;
+    const double rhs = 47.25 - 115.5 + 1e-6 * (1 + gap);
+    lp.row_lower_ = {472500, -115.5, rhs, -kHighsInf};
+    lp.row_upper_ = {472500, -115.5, rhs, 1};
+    lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+    lp.a_matrix_.start_ = {0, 2, 5, 12, 13};
+    lp.a_matrix_.index_ = {0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 5, 6, 5};
+    lp.a_matrix_.value_ = {473000, -10000,  -50.6, -0.0189, -1,    47.3, -1,
+                           -50.6,  -0.0189, -1,    1e-6,    -1e-6, 1};
+    for (const std::string solver : {kSimplexString, kIpxString}) {
+      for (const std::string presolve : {kHighsOffString, kHighsOnString}) {
+        Highs h;
+        h.setOptionValue("output_flag", dev_run);
+        h.setOptionValue("solver", solver);
+        h.setOptionValue("presolve", presolve);
+        REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+        h.run();
+        INFO("ratio " << ratio << " solver " << solver << " presolve "
+                      << presolve);
+        if (ratio < 1) {
+          REQUIRE(h.getModelStatus() != HighsModelStatus::kInfeasible);
+          continue;
+        }
+        REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+        // The ray is available, and shows the gap
+        bool has_ray = false;
+        std::vector<double> ray(lp.num_row_);
+        REQUIRE(h.getDualRay(has_ray, ray.data()) == HighsStatus::kOk);
+        REQUIRE(has_ray);
+        REQUIRE(ray[2] != 0);
+        REQUIRE(std::abs(ray[0] / ray[2] + 1e-4) < 1e-12);
+        REQUIRE(std::abs(ray[1] / ray[2] + 1) < 1e-9);
+        REQUIRE(std::abs(ray[3] / ray[2] + 1e-6) < 1e-12);
+      }
+    }
+  }
+}

@@ -1024,6 +1024,7 @@ HighsStatus HEkk::solve(const bool force_phase2) {
   }
   initialiseStallRecord();
   clearImpliedBoundProof();
+  proof_to_rounding_.clear();
 
   const HighsDebugStatus simplex_nla_status =
       simplex_nla_.debugCheckData("Before HEkk::solve()");
@@ -4809,10 +4810,17 @@ bool HEkk::proofWithImpliedBounds(const HVector& row_ep) {
         std::make_shared<const InfeasibilityProof>(InfeasibilityProof::primal(
             lp_, options_->primal_feasibility_tolerance));
   const std::vector<double> origin(lp_.num_col_, 0.0);
-  const bool proven =
-      implied_bound_proof_->check(row_ep.array, origin, kMaxRepair).proven;
-  if (!proven) num_implied_bound_proof_failure_++;
-  return proven;
+  const RayEvidence evidence =
+      implied_bound_proof_->check(row_ep.array, origin, kMaxRepair);
+  if (evidence.proven) return true;
+  num_implied_bound_proof_failure_++;
+  if (evidence.proven_to_rounding) {
+    proof_to_rounding_ = row_ep.array;
+    if (lp_.is_scaled_)
+      for (HighsInt iRow = 0; iRow < lp_.num_row_; iRow++)
+        proof_to_rounding_[iRow] *= lp_.scale_.row[iRow];
+  }
+  return false;
 }
 
 void HEkk::clearImpliedBoundProof() {

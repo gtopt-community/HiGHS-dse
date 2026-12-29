@@ -168,11 +168,13 @@ proof. With `dual_simplex_stall_use_primal` (default **on**) off the status is
 Infeasible LPs: dual and primal simplex only report "Infeasible" with a proof
 that holds when every row and column bound is relaxed by the primal feasibility
 tolerance. Before, equality rows that are dependent but for rounding of their
-data could make an LP, or a MIP node, infeasible. An LP found infeasible by
-presolve, or after it, is confirmed on the original LP: this can take a second
-solve, which `confirm_presolve_infeasible` (default **on**) switches off. An LP
-that is infeasible by less than the tolerance ends "Optimal" or "Unknown". MIP
-presolve still has no such check.
+data could make an LP, or a MIP node, infeasible. A proof that is exact but for
+the rounding of its multipliers is used only if the solve would end "Unknown".
+An LP found infeasible by presolve, or after it, is confirmed on the original
+LP: this can take a second solve, which
+`confirm_presolve_infeasible` (default **on**) switches off. An LP that is
+infeasible by less than the tolerance ends "Optimal" or "Unknown". MIP presolve
+still has no such check.
 
 Basis LU: a build with `-DHIGHS_WITH_GTLU=ON` also has the LU of
 [gtopt-lu](https://github.com/gtopt-community/gtopt-lu) (v0.4.0).

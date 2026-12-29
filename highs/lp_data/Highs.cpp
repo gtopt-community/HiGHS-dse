@@ -2492,6 +2492,24 @@ bool Highs::lpCleanupOriginal(OptimizeModelContext& context,
   return false;
 }
 
+void Highs::lpUseProofToRounding(const HighsLp& lp) {
+  // Simplex has no solution, but may have had a proof of infeasibility but for
+  // rounding. It may be for another LP, like the reduced one, so check it
+  const std::vector<double> ray = ekk_instance_.proof_to_rounding_;
+  if (ray.empty() || static_cast<HighsInt>(ray.size()) != lp.num_row_) return;
+  const std::vector<double> origin(lp.num_col_, 0.0);
+  if (!InfeasibilityProof::primal(lp, options_.primal_feasibility_tolerance)
+           .check(ray, origin)
+           .proven_to_rounding)
+    return;
+  highsLogUser(options_.log_options, HighsLogType::kInfo,
+               "LP is infeasible, by a proof that is exact but for rounding\n");
+  model_status_ = HighsModelStatus::kInfeasible;
+  ekk_instance_.dual_ray_record_.index = 0;
+  ekk_instance_.dual_ray_record_.sign = 1;
+  ekk_instance_.dual_ray_record_.value = ray;
+}
+
 void Highs::lpFinish(OptimizeModelContext& context, const HighsLp& lp) {
   // Cycling can yield model_status_ == HighsModelStatus::kNotset,
   //  assert(model_status_ != HighsModelStatus::kNotset);
@@ -2500,6 +2518,7 @@ void Highs::lpFinish(OptimizeModelContext& context, const HighsLp& lp) {
   // HiGHS info is valid
   if (!context.lp_state.no_incumbent_lp_solution_or_basis) {
     this->callLpKktCheck(lp);
+    if (model_status_ == HighsModelStatus::kUnknown) lpUseProofToRounding(lp);
     info_.valid = true;
   }
 
@@ -2666,8 +2685,17 @@ HighsStatus Highs::getDualRaySparse(bool& has_dual_ray,
   this->logHeader();
   has_dual_ray = ekk_instance_.dual_ray_record_.index != kNoRayIndex;
   if (has_dual_ray) {
-    ekk_instance_.setNlaPointersForLpAndScale(model_.lp_);
+    const std::vector<double>& known_ray = ekk_instance_.dual_ray_record_.value;
     row_ep_buffer.clear();
+    if (!known_ray.empty()) {
+      for (HighsInt iRow = 0; iRow < model_.lp_.num_row_; iRow++) {
+        if (known_ray[iRow] == 0) continue;
+        row_ep_buffer.array[iRow] = known_ray[iRow];
+        row_ep_buffer.index[row_ep_buffer.count++] = iRow;
+      }
+      return HighsStatus::kOk;
+    }
+    ekk_instance_.setNlaPointersForLpAndScale(model_.lp_);
     row_ep_buffer.count = 1;
     row_ep_buffer.packFlag = true;
     HighsInt iRow = ekk_instance_.dual_ray_record_.index;

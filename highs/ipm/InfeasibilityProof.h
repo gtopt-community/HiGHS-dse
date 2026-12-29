@@ -24,6 +24,9 @@
 struct RayEvidence {
   // There is none, whatever its size
   bool proven = false;
+  // As proven, but with a stricter limit for the entries of unbounded columns,
+  // the rounding of their terms, and none for the relative size of the gap
+  bool proven_to_rounding = false;
   // There is none within some factor of the current point. This says nothing
   // about the LP, which may have solutions that are much larger
   bool local = false;
@@ -46,7 +49,8 @@ class InfeasibilityProof {
   // bounds is larger than the largest value of the right-hand side over the
   // column bounds. A column without a finite bound on the side that matters,
   // neither its own nor one implied by the rows, must not appear in A^T * ray:
-  // otherwise the proof fails, however small the entry.
+  // otherwise the proof fails, unless the entry is negligible relative to its
+  // terms.
   // point is the current value of the columns, used for local evidence only.
   // Removing such entries by changing the ray can leave others, so it is tried
   // up to max_repair times
