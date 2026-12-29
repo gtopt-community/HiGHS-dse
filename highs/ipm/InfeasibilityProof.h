@@ -54,6 +54,10 @@ class InfeasibilityProof {
                     const std::vector<double>& point,
                     HighsInt max_repair = 1) const;
 
+  // Whether a single row is a proof: within the implied bounds of the columns
+  // its activity cannot meet its bounds. Costs one sweep over the matrix
+  bool provenByRow() const;
+
   // Column bounds satisfied by any feasible point
   const std::vector<double>& impliedLower() const { return implied_lower_; }
   const std::vector<double>& impliedUpper() const { return implied_upper_; }

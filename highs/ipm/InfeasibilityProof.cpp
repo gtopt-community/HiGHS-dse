@@ -227,6 +227,32 @@ void InfeasibilityProof::computeImpliedBounds() {
   }
 }
 
+bool InfeasibilityProof::provenByRow() const {
+  for (HighsInt i = 0; i < num_row_; i++) {
+    double min_sum = 0, max_sum = 0, scale = 0, norm = 0;
+    for (HighsInt el = start_[i]; el < start_[i + 1]; el++) {
+      const double a = value_[el];
+      if (a == 0) continue;
+      const double lower =
+          a * (a > 0 ? implied_lower_ : implied_upper_)[index_[el]];
+      const double upper =
+          a * (a > 0 ? implied_upper_ : implied_lower_)[index_[el]];
+      min_sum += lower;
+      max_sum += upper;
+      if (std::isfinite(lower)) scale += std::fabs(lower);
+      if (std::isfinite(upper)) scale += std::fabs(upper);
+      norm += std::fabs(a);
+    }
+    const double slack = tolerance_ * (1.0 + norm);
+    if (min_sum > row_upper_[i] + slack +
+                      kProofTol * (scale + std::fabs(row_upper_[i])) ||
+        max_sum < row_lower_[i] - slack -
+                      kProofTol * (scale + std::fabs(row_lower_[i])))
+      return true;
+  }
+  return false;
+}
+
 RayEvidence InfeasibilityProof::check(const std::vector<double>& ray,
                                       const std::vector<double>& point,
                                       const HighsInt max_repair) const {

@@ -1743,6 +1743,7 @@ class Highs {
                               const HighsPresolveStatus presolve_status);
   void lpResolveUnboundedOrInfeasible(OptimizeModelContext& context,
                                       HighsLp& lp);
+  bool lpConfirmInfeasible(OptimizeModelContext& context);
   bool lpPrepareReducedLp(OptimizeModelContext& context, HighsLp& lp);
   void lpSetReducedToEmptySolution();
   bool lpSolveReduced(OptimizeModelContext& context,

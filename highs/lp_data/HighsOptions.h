@@ -578,6 +578,7 @@ struct HighsOptionsStruct {
   // whether primal simplex then solves the LP
   HighsInt dual_simplex_stall_limit;
   bool dual_simplex_stall_use_primal;
+  bool confirm_presolve_infeasible;
   //  bool allow_pdlp_cleanup;
   bool run_centring;
   HighsInt max_centring_steps;
@@ -803,6 +804,7 @@ struct HighsOptionsStruct {
         dual_steepest_edge_initial_weights_max_work(10),
         dual_simplex_stall_limit(kDualSimplexStallLimitDefault),
         dual_simplex_stall_use_primal(true),
+        confirm_presolve_infeasible(true),
         //        allow_pdlp_cleanup(false),
         run_centring(false),
         max_centring_steps(0),
@@ -2308,6 +2310,14 @@ class HighsOptions : public HighsOptionsStruct {
         "Use primal simplex if dual simplex has stalled, or has rejected "
         "every possible basis change: otherwise the model status is unknown",
         advanced, &dual_simplex_stall_use_primal, true);
+    records.push_back(record_bool);
+
+    record_bool = new OptionRecordBool(
+        "confirm_presolve_infeasible",
+        "If an LP is found to be infeasible in presolve, or after it, look for "
+        "a proof with the bounds implied by its rows, and without one solve "
+        "the original LP",
+        advanced, &confirm_presolve_infeasible, true);
     records.push_back(record_bool);
 
     record_bool = new OptionRecordBool(

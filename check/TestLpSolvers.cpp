@@ -1665,7 +1665,7 @@ static HighsLp nearlyDependentRowsLp(const double delta) {
 
 TEST_CASE("infeasible-needs-proof-within-tolerance", "[highs_lp_solver]") {
   for (const double delta : {1e-11, 1e-6}) {
-    for (const std::string& presolve : {kHighsOffString}) {
+    for (const std::string& presolve : {kHighsOffString, kHighsOnString}) {
       for (const HighsInt scale : {0, 2}) {
         for (const HighsInt strategy :
              {kSimplexStrategyDual, kSimplexStrategyPrimal}) {
@@ -1699,7 +1699,7 @@ TEST_CASE("infeasible-by-about-the-tolerance", "[highs_lp_solver]") {
   const HighsInt num_col = 8;
   for (const double row_scale : {1.0, 1e4}) {
     for (const double ratio : {0.5, 0.9, 1.1, 2.0, 1000.0}) {
-      for (const std::string& presolve : {kHighsOffString}) {
+      for (const std::string& presolve : {kHighsOffString, kHighsOnString}) {
         for (const bool stall_use_primal : {false, true}) {
           CAPTURE(row_scale, ratio, presolve, stall_use_primal);
           HighsLp lp;

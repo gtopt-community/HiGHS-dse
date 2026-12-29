@@ -240,6 +240,8 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
                            options.dual_simplex_stall_limit);
   lp_solver.setOptionValue("dual_simplex_stall_use_primal",
                            options.dual_simplex_stall_use_primal);
+  lp_solver.setOptionValue("confirm_presolve_infeasible",
+                           options.confirm_presolve_infeasible);
   lp_solver.setOptionValue("dual_steepest_edge_initial_weights",
                            options.dual_steepest_edge_initial_weights);
   lp_solver.setOptionValue("dual_steepest_edge_initial_weights_max_work",
