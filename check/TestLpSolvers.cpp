@@ -1641,3 +1641,141 @@ TEST_CASE("issue-4018", "[highs_lp_solver]") {
   REQUIRE(ekk.analysis_.num_remove_pivot_from_pack < 5);
   Highs::resetThreadScheduler(true);
 }
+
+// Three equality rows that are dependent but for a small difference delta in
+// the bounds and coefficients of 1e-6. The proof of infeasibility multiplies
+// each row by 1e6, so its gap is about 1e6 * delta, but every row and bound can
+// be satisfied within delta / 3
+static HighsLp nearlyDependentRowsLp(const double delta) {
+  HighsLp lp;
+  lp.num_col_ = 6;
+  lp.num_row_ = 3;
+  lp.col_cost_.assign(6, 1);
+  lp.col_lower_.assign(6, 0);
+  lp.col_upper_.assign(6, kHighsInf);
+  lp.col_upper_[4] = 1;
+  lp.row_lower_ = {1, 2, 3 + 1e-6 + delta};
+  lp.row_upper_ = lp.row_lower_;
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0, 2, 4, 10};
+  lp.a_matrix_.index_ = {0, 1, 2, 3, 0, 1, 2, 3, 4, 5};
+  lp.a_matrix_.value_ = {1, -1, 1, -1, 1, -1, 1, -1, 1e-6, -1e-6};
+  return lp;
+}
+
+TEST_CASE("infeasible-needs-proof-within-tolerance", "[highs_lp_solver]") {
+  for (const double delta : {1e-11, 1e-6}) {
+    for (const std::string& presolve : {kHighsOffString}) {
+      for (const HighsInt scale : {0, 2}) {
+        for (const HighsInt strategy :
+             {kSimplexStrategyDual}) {
+          CAPTURE(delta, presolve, scale, strategy);
+          Highs h;
+          h.setOptionValue("output_flag", dev_run);
+          h.setOptionValue("solver", kSimplexString);
+          h.setOptionValue("presolve", presolve);
+          h.setOptionValue("simplex_scale_strategy", scale);
+          h.setOptionValue("simplex_strategy", strategy);
+          REQUIRE(h.passModel(nearlyDependentRowsLp(delta)) ==
+                  HighsStatus::kOk);
+          REQUIRE(h.run() != HighsStatus::kError);
+          if (delta > 1e-7) {
+            REQUIRE(h.getModelStatus() == HighsModelStatus::kInfeasible);
+          } else {
+            REQUIRE(h.getModelStatus() != HighsModelStatus::kInfeasible);
+          }
+          // A proof that fails doesn't lead to cycling
+          REQUIRE(h.getInfo().simplex_iteration_count < 50);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("infeasible-by-about-the-tolerance", "[highs_lp_solver]") {
+  // x0 >= 1, x0 <= x1 <= ... <= x7 <= 1 - gap. With gap 9 * r * 1e-7, the least
+  // possible violation of the rows is r times the tolerance. The proof doesn't
+  // depend on the scaling of the first row
+  const HighsInt num_col = 8;
+  for (const double row_scale : {1.0, 1e4}) {
+    for (const double ratio : {0.5, 0.9, 1.1, 2.0, 1000.0}) {
+      for (const std::string& presolve : {kHighsOffString}) {
+        for (const bool stall_use_primal : {false, true}) {
+          CAPTURE(row_scale, ratio, presolve, stall_use_primal);
+          HighsLp lp;
+          lp.num_col_ = num_col;
+          lp.num_row_ = num_col + 1;
+          lp.col_cost_.assign(num_col, 1);
+          lp.col_lower_.assign(num_col, 0);
+          lp.col_upper_.assign(num_col, kHighsInf);
+          lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+          lp.a_matrix_.start_ = {0, 1};
+          lp.a_matrix_.index_ = {0};
+          lp.a_matrix_.value_ = {row_scale};
+          lp.row_lower_ = {row_scale};
+          for (HighsInt i = 1; i < num_col; i++) {
+            lp.a_matrix_.index_.insert(lp.a_matrix_.index_.end(), {i, i - 1});
+            lp.a_matrix_.value_.insert(lp.a_matrix_.value_.end(), {1, -1});
+            lp.a_matrix_.start_.push_back(2 * i + 1);
+            lp.row_lower_.push_back(0);
+          }
+          lp.a_matrix_.index_.push_back(num_col - 1);
+          lp.a_matrix_.value_.push_back(-1);
+          lp.a_matrix_.start_.push_back(2 * num_col);
+          lp.row_lower_.push_back(-1 +
+                                  1e-7 * ratio * (num_col + 1 / row_scale));
+          lp.row_upper_.assign(num_col + 1, kHighsInf);
+          Highs h;
+          h.setOptionValue("output_flag", dev_run);
+          h.setOptionValue("solver", kSimplexString);
+          h.setOptionValue("presolve", presolve);
+          h.setOptionValue("dual_simplex_stall_use_primal", stall_use_primal);
+          REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+          REQUIRE(h.run() != HighsStatus::kError);
+          REQUIRE((h.getModelStatus() == HighsModelStatus::kInfeasible) ==
+                  (ratio > 1));
+          REQUIRE(h.getInfo().simplex_iteration_count < 200);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("mip-node-without-infeasibility-proof", "[highs_lp_solver]") {
+  // With the binary y = x6 at 1, the first three rows are dependent but for a
+  // difference of delta / 2, so there is a solution within a sixth of the
+  // feasibility tolerance. The node is the best, with objective -29 rather than
+  // 3.5 for y = 0, so it must neither be pruned as infeasible nor get lost. The
+  // last row, x0 >= 10y, and the options stop heuristics from finding it
+  const double delta = 1e-7;
+  HighsLp lp;
+  lp.num_col_ = 7;
+  lp.num_row_ = 4;
+  lp.col_cost_ = {1, 1, 1, 1, 1, 1, -50};
+  lp.col_lower_.assign(7, 0);
+  lp.col_upper_.assign(7, kHighsInf);
+  lp.col_upper_[4] = 1;
+  lp.col_upper_[6] = 1;
+  lp.integrality_.assign(7, HighsVarType::kContinuous);
+  lp.integrality_[6] = HighsVarType::kInteger;
+  lp.row_lower_ = {1, 2, 3 + delta / 2, 0};
+  lp.row_upper_ = {1, 2, 3 + delta / 2, kHighsInf};
+  lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+  lp.a_matrix_.start_ = {0, 2, 4, 11, 13};
+  lp.a_matrix_.index_ = {0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 6, 0, 6};
+  lp.a_matrix_.value_ = {1,  -1,    1,      -1,     1, -1, 1,
+                         -1, delta, -delta, -delta, 1, -10};
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("mip_heuristic_effort", 0.0);
+  for (const std::string heuristic :
+       {"feasibility_jump", "rins", "rens", "root_reduced_cost", "zi_round",
+        "shifting"})
+    REQUIRE(h.setOptionValue("mip_heuristic_run_" + heuristic, false) ==
+            HighsStatus::kOk);
+  REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::abs(h.getInfo().objective_function_value + 29) < 1e-4);
+}

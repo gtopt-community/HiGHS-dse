@@ -4744,6 +4744,7 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
   for (HighsInt i = 0; i < proof_num_nz; ++i) {
     const HighsInt iCol = proof_index[i];
     const double value = proof_value[i];
+    sum_multiplier += std::abs(value);
     if (value > 0) {
       if (highs_isInfinity(lp.col_upper_[iCol])) {
         sumInf += value;
@@ -4764,14 +4765,18 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
   }
   const bool infinite_implied_upper = sumInf > sum_inf_tolerance;
   const double gap = double(proof_lower - implied_upper);
-  bool gap_ok = gap > options_->primal_feasibility_tolerance;
+  // A point is feasible if it violates each row and column bound by at most
+  // the tolerance, so the proof has to hold for the bounds relaxed by it. This
+  // reduces the gap by the tolerance times the sum of the multipliers of the
+  // rows and columns. With an absolute tolerance on the gap, rows that are
+  // dependent but for rounding of their data are found to be infeasible when
+  // the multipliers are large
+  bool gap_ok = gap > options_->primal_feasibility_tolerance * sum_multiplier;
   if (!infinite_implied_upper && sumInf > options_->small_matrix_value) {
     // Only small relative to the ray. That isn't a proof, since the LP may be
     // feasible with very large values of these columns, so look for one with
     // the bounds that the rows imply for them
-    gap_ok = gap_ok &&
-             gap > options_->primal_feasibility_tolerance * sum_multiplier &&
-             proofWithImpliedBounds(row_ep);
+    gap_ok = gap_ok && proofWithImpliedBounds(row_ep);
   }
   const bool proof_of_primal_infeasibility = !infinite_implied_upper && gap_ok;
 
