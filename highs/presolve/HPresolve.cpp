@@ -3542,6 +3542,19 @@ HPresolve::Result HPresolve::rowPresolve(HighsPostsolveStack& postsolve_stack,
     // get stored row
     auto rowVector = getStoredRow();
 
+    // The row lets a column leave its bound by the slack over the size of its
+    // coefficient. If all coefficients are small, their ratio doesn't show that
+    // this can be far more than the tolerance
+    double minAbsCoef = kHighsInf;
+    for (const HighsSliceNonzero& nonzero : rowVector)
+      minAbsCoef = std::min(minAbsCoef, std::abs(nonzero.value()));
+    const double slack =
+        direction * static_cast<double>(
+                        static_cast<HighsCDouble>(impliedRowBound) - rowSide);
+    if (slack > std::max(primal_feastol * minAbsCoef,
+                         std::numeric_limits<double>::epsilon()))
+      return Result::kOk;
+
     HighsInt nfixings = 0;
     for (const HighsSliceNonzero& nonzero : rowVector) {
       if (direction * nonzero.value() > 0) {

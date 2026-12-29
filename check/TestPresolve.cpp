@@ -2893,3 +2893,39 @@ TEST_CASE("free-col-substitution-row-dual-sign-random",
             1e-6 * (1 + std::fabs(objective)));
   }
 }
+
+TEST_CASE("forcing-row-small-coefficients", "[highs_test_presolve]") {
+  // The least cost is 0.5, for x0 = 0.5. All the coefficients of the row are
+  // small, so its slack at x0 = 1 is below the feasibility tolerance, but it
+  // allows x0 to change by 0.5: the row must not fix x0 at its upper bound
+  for (const double delta : {1e-8, 1e-7, 1e-6, 1e-3, 1.0}) {
+    for (const double sign : {1.0, -1.0}) {
+      for (const bool mip : {false, true}) {
+        HighsLp lp;
+        lp.num_col_ = 3;
+        lp.num_row_ = 2;
+        lp.col_cost_ = {1, 1, 1};
+        lp.col_lower_ = {0, 0, 0};
+        lp.col_upper_ = {1, 1, 1};
+        lp.row_lower_ = {sign > 0 ? delta / 2 : -kHighsInf, 1};
+        lp.row_upper_ = {sign > 0 ? kHighsInf : -delta / 2, kHighsInf};
+        lp.a_matrix_.format_ = MatrixFormat::kRowwise;
+        lp.a_matrix_.start_ = {0, 2, 4};
+        lp.a_matrix_.index_ = {0, 1, 1, 2};
+        lp.a_matrix_.value_ = {sign * delta, -sign * delta, 1, 1};
+        if (mip)
+          lp.integrality_ = {HighsVarType::kContinuous,
+                             HighsVarType::kContinuous, HighsVarType::kInteger};
+        Highs h;
+        h.setOptionValue("output_flag", dev_run);
+        REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+        REQUIRE(h.run() == HighsStatus::kOk);
+        REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+        INFO("delta " << delta << " sign " << sign << " mip " << mip);
+        // The row may be violated by the tolerance
+        REQUIRE(h.getSolution().col_value[0] < 0.5 + 1e-3);
+        REQUIRE(h.getInfo().objective_function_value < 1.5 + 1e-3);
+      }
+    }
+  }
+}
