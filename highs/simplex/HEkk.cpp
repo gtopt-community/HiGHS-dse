@@ -1024,6 +1024,7 @@ HighsStatus HEkk::solve(const bool force_phase2) {
   }
   initialiseStallRecord();
   clearImpliedBoundProof();
+  proof_to_rounding_.clear();
 
   const HighsDebugStatus simplex_nla_status =
       simplex_nla_.debugCheckData("Before HEkk::solve()");
@@ -1199,16 +1200,9 @@ HighsStatus HEkk::solveStalledLp() {
     return_status = interpretCallStatus(options_->log_options, call_status,
                                         HighsStatus::kOk, "HEkkPrimal::solve");
     if (return_status == HighsStatus::kError) continue;
-    if (model_status_ == HighsModelStatus::kInfeasible) {
-      if (proofFromPrimalPhase1()) break;
-      // Primal simplex can wrongly find an LP with very large primal values
-      // infeasible
-      model_status_ = HighsModelStatus::kUnknown;
-      return_status = HighsStatus::kWarning;
-    } else if (model_status_ != HighsModelStatus::kUnbounded &&
-               model_status_ != HighsModelStatus::kUnknown) {
+    if (model_status_ != HighsModelStatus::kUnbounded &&
+        model_status_ != HighsModelStatus::kUnknown)
       break;
-    }
   }
   return return_status;
 }
@@ -1218,6 +1212,8 @@ bool HEkk::proofFromPrimalPhase1() {
   HVector ray;
   ray.setup(lp_.num_row_);
   ray.clear();
+  // Without bound perturbation, as in the claim to be proved
+  assert(!info_.bounds_shifted && !info_.bounds_perturbed);
   for (HighsInt iRow = 0; iRow < lp_.num_row_; iRow++) {
     const double value = info_.baseValue_[iRow];
     const double tolerance = options_->primal_feasibility_tolerance;
@@ -1229,8 +1225,13 @@ bool HEkk::proofFromPrimalPhase1() {
     ray.index[ray.count++] = iRow;
   }
   btran(ray, 1.0);
+  ray.count = 0;
+  for (HighsInt iRow = 0; iRow < lp_.num_row_; iRow++)
+    if (ray.array[iRow]) ray.index[ray.count++] = iRow;
+  HVector ray_copy = ray;
   clearImpliedBoundProof();
-  const bool proven = proofWithImpliedBounds(ray);
+  const bool proven = proofOfPrimalInfeasibility(ray_copy, 1, kNoRayIndex) ||
+                      proofWithImpliedBounds(ray);
   clearImpliedBoundProof();
   return proven;
 }
@@ -4744,6 +4745,7 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
   for (HighsInt i = 0; i < proof_num_nz; ++i) {
     const HighsInt iCol = proof_index[i];
     const double value = proof_value[i];
+    sum_multiplier += std::abs(value);
     if (value > 0) {
       if (highs_isInfinity(lp.col_upper_[iCol])) {
         sumInf += value;
@@ -4764,14 +4766,18 @@ bool HEkk::proofOfPrimalInfeasibility(HVector& row_ep, const HighsInt move_out,
   }
   const bool infinite_implied_upper = sumInf > sum_inf_tolerance;
   const double gap = double(proof_lower - implied_upper);
-  bool gap_ok = gap > options_->primal_feasibility_tolerance;
+  // A point is feasible if it violates each row and column bound by at most
+  // the tolerance, so the proof has to hold for the bounds relaxed by it. This
+  // reduces the gap by the tolerance times the sum of the multipliers of the
+  // rows and columns. With an absolute tolerance on the gap, rows that are
+  // dependent but for rounding of their data are found to be infeasible when
+  // the multipliers are large
+  bool gap_ok = gap > options_->primal_feasibility_tolerance * sum_multiplier;
   if (!infinite_implied_upper && sumInf > options_->small_matrix_value) {
     // Only small relative to the ray. That isn't a proof, since the LP may be
     // feasible with very large values of these columns, so look for one with
     // the bounds that the rows imply for them
-    gap_ok = gap_ok &&
-             gap > options_->primal_feasibility_tolerance * sum_multiplier &&
-             proofWithImpliedBounds(row_ep);
+    gap_ok = gap_ok && proofWithImpliedBounds(row_ep);
   }
   const bool proof_of_primal_infeasibility = !infinite_implied_upper && gap_ok;
 
@@ -4804,10 +4810,17 @@ bool HEkk::proofWithImpliedBounds(const HVector& row_ep) {
         std::make_shared<const InfeasibilityProof>(InfeasibilityProof::primal(
             lp_, options_->primal_feasibility_tolerance));
   const std::vector<double> origin(lp_.num_col_, 0.0);
-  const bool proven =
-      implied_bound_proof_->check(row_ep.array, origin, kMaxRepair).proven;
-  if (!proven) num_implied_bound_proof_failure_++;
-  return proven;
+  const RayEvidence evidence =
+      implied_bound_proof_->check(row_ep.array, origin, kMaxRepair);
+  if (evidence.proven) return true;
+  num_implied_bound_proof_failure_++;
+  if (evidence.proven_to_rounding) {
+    proof_to_rounding_ = row_ep.array;
+    if (lp_.is_scaled_)
+      for (HighsInt iRow = 0; iRow < lp_.num_row_; iRow++)
+        proof_to_rounding_[iRow] *= lp_.scale_.row[iRow];
+  }
+  return false;
 }
 
 void HEkk::clearImpliedBoundProof() {

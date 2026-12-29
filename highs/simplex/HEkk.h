@@ -281,6 +281,9 @@ class HEkk {
 
   // Data to be retained after computing primal or dual ray
   HighsRayRecord dual_ray_record_;
+  // A ray, for the unscaled LP, that proved it infeasible but for the rounding
+  // of its product with the matrix. For use if the solve ends undecided
+  std::vector<double> proof_to_rounding_;
   HighsRayRecord primal_ray_record_;
 
   // Data to be retained when dualizing

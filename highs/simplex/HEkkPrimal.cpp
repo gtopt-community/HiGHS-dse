@@ -499,9 +499,15 @@ void HEkkPrimal::solvePhase1() {
         // Remove any bound shifts or perturbations and return to
         // phase 1
         cleanup();
-      } else {
+      } else if (ekk_instance_.proofFromPrimalPhase1()) {
         ekk_instance_.model_status_ = HighsModelStatus::kInfeasible;
         solve_phase = kSolvePhaseExit;
+      } else {
+        // The basic solution is infeasible, but the LP may have a solution
+        // within the tolerance, so no definitive statement can be made
+        highsLogDev(ekk_instance_.options_->log_options, HighsLogType::kInfo,
+                    "HEkkPrimal::solvePhase1 No proof of infeasibility\n");
+        solve_phase = kSolvePhaseTabooBasis;
       }
     }
   }

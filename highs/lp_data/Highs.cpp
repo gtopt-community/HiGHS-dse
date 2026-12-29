@@ -22,6 +22,7 @@
 #include "HighsExternalApi.h"
 #include "io/Filereader.h"
 #include "io/LoadOptions.h"
+#include "ipm/InfeasibilityProof.h"
 #include "ipm/IpxWrapper.h"
 #include "lp_data/HighsCallbackStruct.h"
 #include "lp_data/HighsInfoDebug.h"
@@ -1976,6 +1977,7 @@ bool Highs::lpHandlePresolveStatus(OptimizeModelContext& context,
       highsLogUser(log_options, HighsLogType::kInfo,
                    "Problem status detected on presolve: %s\n",
                    modelStatusToString(model_status_).c_str());
+      if (!lpConfirmInfeasible(context)) lpFinish(context, model_.lp_);
       return true;
     }
     case HighsPresolveStatus::kUnboundedOrInfeasible: {
@@ -2046,9 +2048,10 @@ void Highs::lpResolveUnboundedOrInfeasible(OptimizeModelContext& context,
   options_undo.reset();
   // Primal simplex doesn't necessarily resolve the
   // kUnboundedOrInfeasible case, as it may time out or reach
-  // the iteration count (#3383), or even fail
+  // the iteration count (#3383), find no proof of infeasibility, or even fail
   assert(model_status_ == HighsModelStatus::kInfeasible ||
          model_status_ == HighsModelStatus::kUnbounded ||
+         model_status_ == HighsModelStatus::kUnknown ||
          model_status_ == HighsModelStatus::kTimeLimit ||
          model_status_ == HighsModelStatus::kIterationLimit ||
          model_status_ == HighsModelStatus::kInterrupt);
@@ -2067,6 +2070,61 @@ void Highs::lpResolveUnboundedOrInfeasible(OptimizeModelContext& context,
     setHighsModelStatusAndClearSolutionAndBasis(
         HighsModelStatus::kUnboundedOrInfeasible);
   }
+}
+
+bool Highs::lpConfirmInfeasible(OptimizeModelContext& context) {
+  // Presolve, or the solver of the reduced LP, has found infeasibility.
+  // Substitutions can turn differences far below the feasibility tolerance,
+  // like rounding of the data, into large ones, so look for a proof for the
+  // original LP. If the bounds implied by its rows are not enough, solve it:
+  // dual simplex only claims infeasibility with a proof. Returns true if the
+  // status is confirmed
+  if (!options_.confirm_presolve_infeasible) return true;
+  HighsLp& lp = model_.lp_;
+  for (HighsInt iCol = 0; iCol < lp.num_col_; iCol++)
+    if (lp.col_lower_[iCol] - lp.col_upper_[iCol] >
+        2 * options_.primal_feasibility_tolerance)
+      return true;
+  if (InfeasibilityProof::primal(lp, options_.primal_feasibility_tolerance)
+          .provenByRow())
+    return true;
+  ekk_instance_.clear();
+  HighsUndoStack options_undo;
+  options_undo.set(options_.solver, kSimplexString);
+  options_undo.set(options_.simplex_strategy, kSimplexStrategyDual);
+  // The costs don't matter for infeasibility, and without them the logical
+  // basis is dual feasible, so far fewer iterations are needed. They are only
+  // used if there is no proof
+  const HighsStatus status = context.status;
+  std::vector<double> col_cost(lp.num_col_, 0.0);
+  lp.col_cost_.swap(col_cost);
+  bool error = lpSolveOriginal(
+      context, lp, "Original LP without costs",
+      "Solving the original LP without costs to confirm infeasibility");
+  lp.col_cost_.swap(col_cost);
+  if (!error && model_status_ != HighsModelStatus::kInfeasible) {
+    ekk_instance_.clear();
+    setHighsModelStatusAndClearSolutionAndBasis(HighsModelStatus::kNotset);
+    context.status = status;
+    error = lpSolveOriginal(context, lp, "Original LP",
+                            "Infeasibility not confirmed: solving the "
+                            "original LP");
+  }
+  options_undo.reset();
+  if (!error && model_status_ == HighsModelStatus::kInfeasible) {
+    // Confirmed: return as if the LP had not been solved
+    ekk_instance_.clear();
+    setHighsModelStatusAndClearSolutionAndBasis(HighsModelStatus::kInfeasible);
+    context.lp_state.no_incumbent_lp_solution_or_basis = true;
+    context.status = HighsStatus::kOk;
+    return true;
+  }
+  context.lp_state.no_incumbent_lp_solution_or_basis = error;
+  if (error) {
+    setHighsModelStatusAndClearSolutionAndBasis(HighsModelStatus::kUnknown);
+    context.status = HighsStatus::kWarning;
+  }
+  return false;
 }
 
 bool Highs::lpPrepareReducedLp(OptimizeModelContext& context, HighsLp& lp) {
@@ -2166,6 +2224,11 @@ bool Highs::lpSolveReduced(OptimizeModelContext& context,
         // corresponding to the (strictly reduced) presolved LP here
         ekk_instance_.clear();
         setHighsModelStatusAndClearSolutionAndBasis(model_status_);
+        if (model_status_ == HighsModelStatus::kInfeasible &&
+            !lpConfirmInfeasible(context)) {
+          lpFinish(context, model_.lp_);
+          return true;
+        }
       }
       break;
     }
@@ -2444,6 +2507,24 @@ bool Highs::lpCleanupOriginal(OptimizeModelContext& context,
   return false;
 }
 
+void Highs::lpUseProofToRounding(const HighsLp& lp) {
+  // Simplex has no solution, but may have had a proof of infeasibility but for
+  // rounding. It may be for another LP, like the reduced one, so check it
+  const std::vector<double> ray = ekk_instance_.proof_to_rounding_;
+  if (ray.empty() || static_cast<HighsInt>(ray.size()) != lp.num_row_) return;
+  const std::vector<double> origin(lp.num_col_, 0.0);
+  if (!InfeasibilityProof::primal(lp, options_.primal_feasibility_tolerance)
+           .check(ray, origin)
+           .proven_to_rounding)
+    return;
+  highsLogUser(options_.log_options, HighsLogType::kInfo,
+               "LP is infeasible, by a proof that is exact but for rounding\n");
+  model_status_ = HighsModelStatus::kInfeasible;
+  ekk_instance_.dual_ray_record_.index = 0;
+  ekk_instance_.dual_ray_record_.sign = 1;
+  ekk_instance_.dual_ray_record_.value = ray;
+}
+
 void Highs::lpFinish(OptimizeModelContext& context, const HighsLp& lp) {
   // Cycling can yield model_status_ == HighsModelStatus::kNotset,
   //  assert(model_status_ != HighsModelStatus::kNotset);
@@ -2452,6 +2533,7 @@ void Highs::lpFinish(OptimizeModelContext& context, const HighsLp& lp) {
   // HiGHS info is valid
   if (!context.lp_state.no_incumbent_lp_solution_or_basis) {
     this->callLpKktCheck(lp);
+    if (model_status_ == HighsModelStatus::kUnknown) lpUseProofToRounding(lp);
     info_.valid = true;
   }
 
@@ -2618,8 +2700,17 @@ HighsStatus Highs::getDualRaySparse(bool& has_dual_ray,
   this->logHeader();
   has_dual_ray = ekk_instance_.dual_ray_record_.index != kNoRayIndex;
   if (has_dual_ray) {
-    ekk_instance_.setNlaPointersForLpAndScale(model_.lp_);
+    const std::vector<double>& known_ray = ekk_instance_.dual_ray_record_.value;
     row_ep_buffer.clear();
+    if (!known_ray.empty()) {
+      for (HighsInt iRow = 0; iRow < model_.lp_.num_row_; iRow++) {
+        if (known_ray[iRow] == 0) continue;
+        row_ep_buffer.array[iRow] = known_ray[iRow];
+        row_ep_buffer.index[row_ep_buffer.count++] = iRow;
+      }
+      return HighsStatus::kOk;
+    }
+    ekk_instance_.setNlaPointersForLpAndScale(model_.lp_);
     row_ep_buffer.count = 1;
     row_ep_buffer.packFlag = true;
     HighsInt iRow = ekk_instance_.dual_ray_record_.index;

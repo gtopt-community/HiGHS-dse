@@ -16,11 +16,12 @@
 #include <limits>
 
 #include "lp_data/HConst.h"
+#include "util/HighsCDouble.h"
 
 namespace {
 
-// Guard against cancellation in the two sides of a proof, relative to the sum
-// of the sizes of their terms
+// Guard for the entries that are taken as zero although they exceed rounding,
+// relative to the sum of the sizes of the terms in the two sides of a proof
 const double kProofTol = 1e-6;
 // An entry of A^T * ray is zero if it is at most this times the sum of the
 // sizes of its terms. It's then zero for a matrix with relative changes of
@@ -227,6 +228,32 @@ void InfeasibilityProof::computeImpliedBounds() {
   }
 }
 
+bool InfeasibilityProof::provenByRow() const {
+  for (HighsInt i = 0; i < num_row_; i++) {
+    double min_sum = 0, max_sum = 0, scale = 0, norm = 0;
+    for (HighsInt el = start_[i]; el < start_[i + 1]; el++) {
+      const double a = value_[el];
+      if (a == 0) continue;
+      const double lower =
+          a * (a > 0 ? implied_lower_ : implied_upper_)[index_[el]];
+      const double upper =
+          a * (a > 0 ? implied_upper_ : implied_lower_)[index_[el]];
+      min_sum += lower;
+      max_sum += upper;
+      if (std::isfinite(lower)) scale += std::fabs(lower);
+      if (std::isfinite(upper)) scale += std::fabs(upper);
+      norm += std::fabs(a);
+    }
+    const double slack = tolerance_ * (1.0 + norm);
+    if (min_sum > row_upper_[i] + slack +
+                      kProofTol * (scale + std::fabs(row_upper_[i])) ||
+        max_sum < row_lower_[i] - slack -
+                      kProofTol * (scale + std::fabs(row_lower_[i])))
+      return true;
+  }
+  return false;
+}
+
 RayEvidence InfeasibilityProof::check(const std::vector<double>& ray,
                                       const std::vector<double>& point,
                                       const HighsInt max_repair) const {
@@ -244,6 +271,8 @@ RayEvidence InfeasibilityProof::check(const std::vector<double>& ray,
     const RayEvidence signed_evidence =
         checkSigned(ray, sign / norm, point, max_repair);
     evidence.proven = evidence.proven || signed_evidence.proven;
+    evidence.proven_to_rounding =
+        evidence.proven_to_rounding || signed_evidence.proven_to_rounding;
     evidence.local = evidence.local || signed_evidence.local;
   }
   return evidence;
@@ -295,10 +324,11 @@ RayEvidence InfeasibilityProof::evaluate(const std::vector<double>& y,
                                          const std::vector<double>& point,
                                          std::vector<HighsInt>& open_cols,
                                          double& open_size) const {
-  double value = 0;
+  // Accumulated in extended precision, so that cancellation is harmless
+  HighsCDouble value = 0;
   double scale = 0;
   double slack = 0;
-  std::vector<double> w(num_col_, 0.0);
+  std::vector<HighsCDouble> w_sum(num_col_, 0.0);
   std::vector<double> w_scale(num_col_, 0.0);
   std::vector<HighsInt> w_count(num_col_, 0);
   for (HighsInt i = 0; i < num_row_; i++) {
@@ -306,55 +336,68 @@ RayEvidence InfeasibilityProof::evaluate(const std::vector<double>& y,
     const double bound = y[i] > 0 ? row_lower_[i] : row_upper_[i];
     // Not after clearColumns, unless it changed a sign
     if (!std::isfinite(bound)) return {};
-    value += y[i] * bound;
+    value += HighsCDouble(y[i]) * bound;
     scale += std::fabs(y[i] * bound);
     slack += std::fabs(y[i]) * tolerance_;
     for (HighsInt el = start_[i]; el < start_[i + 1]; el++) {
-      const double term = y[i] * value_[el];
-      w[index_[el]] += term;
-      w_scale[index_[el]] += std::fabs(term);
+      const HighsCDouble term = HighsCDouble(y[i]) * value_[el];
+      w_sum[index_[el]] += term;
+      w_scale[index_[el]] += std::fabs(double(term));
       w_count[index_[el]]++;
     }
   }
 
   // The largest value of w^T * x, with and without the local box
   const double eps = std::numeric_limits<double>::epsilon();
-  double activity = 0, activity_scale = 0;
+  HighsCDouble activity = 0;
+  double activity_scale = 0;
   double local_activity = 0, local_scale = 0;
   open_cols.clear();
   open_size = 0;
+  // Whether each entry for an unbounded column is no more than the rounding of
+  // its terms. Then a point with a value of the column that closes the gap has
+  // row activities whose rounding, in double precision, is as large as what is
+  // gained, so it can't be found to be feasible
+  bool zero_to_rounding = true;
   for (HighsInt j = 0; j < num_col_; j++) {
     if (w_scale[j] == 0) continue;
+    const double w = double(w_sum[j]);
     const double lower = implied_lower_[j];
     const double upper = implied_upper_[j];
-    slack += std::fabs(w[j]) * tolerance_;
+    slack += std::fabs(w) * tolerance_;
 
-    const double bound = w[j] > 0 ? upper : lower;
+    const double bound = w > 0 ? upper : lower;
     if (std::isfinite(bound)) {
-      activity += w[j] * bound;
-      activity_scale += std::fabs(w[j] * bound);
+      activity += w_sum[j] * bound;
+      activity_scale += std::fabs(w * bound);
       slack += (w_count[j] + 1) * eps * w_scale[j] * std::fabs(bound);
-    } else if (std::fabs(w[j]) > kRayZeroTol * w_scale[j]) {
-      open_cols.push_back(j);
-      open_size = std::max(open_size, std::fabs(w[j]) / w_scale[j]);
+    } else {
+      if (std::fabs(w) > kRayZeroTol * w_scale[j]) {
+        open_cols.push_back(j);
+        open_size = std::max(open_size, std::fabs(w) / w_scale[j]);
+      }
+      if (std::fabs(w) > (w_count[j] + 1) * eps * w_scale[j])
+        zero_to_rounding = false;
     }
 
-    if (w[j] == 0) continue;
+    if (w == 0) continue;
     const double size = std::isfinite(point[j])
                             ? kLocalBox * (1.0 + std::fabs(point[j]))
                             : kHighsInf;
     const double local_bound =
-        w[j] > 0 ? std::min(upper, size) : std::max(lower, -size);
-    local_activity += w[j] * local_bound;
-    local_scale += std::fabs(w[j] * local_bound);
+        w > 0 ? std::min(upper, size) : std::max(lower, -size);
+    local_activity += w * local_bound;
+    local_scale += std::fabs(w * local_bound);
   }
 
   RayEvidence evidence;
-  const double margin =
-      value - activity - slack - kProofTol * (scale + activity_scale);
-  const double local_margin =
-      value - local_activity - slack - kProofTol * (scale + local_scale);
+  const double gap = double(value - activity) - slack;
+  const double margin = gap - kProofTol * (scale + activity_scale);
+  const double local_margin = double(value) - local_activity - slack -
+                              kProofTol * (scale + local_scale);
   evidence.proven = open_cols.empty() && margin > 0;
+  evidence.proven_to_rounding =
+      zero_to_rounding && gap > eps * (scale + activity_scale);
   evidence.local = evidence.proven || local_margin > 0;
   return evidence;
 }
