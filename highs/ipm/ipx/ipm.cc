@@ -51,6 +51,7 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
     iterate_ = iterate;
     info_ = info;
     num_bad_iter_ = 0;
+    UpdateProgress(true);
     // gtopt fork: iterations at a feasible and optimal iterate that waits
     // only for the residuals after dropping to reach start_crossover_tol
     const Int max_optimal_iter = max_optimal_iter_;
@@ -58,6 +59,14 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
     const bool accept_start = accept_start_;
 
     while (true) {
+        if (!std::isfinite(iterate_->pobjective()) ||
+            !std::isfinite(iterate_->dobjective()) ||
+            !std::isfinite(iterate_->complementarity())) {
+            // No comparison below holds for NaN.
+            control_.hLog(" IPM stopped: the iterate is not finite\n");
+            info->status_ipm = IPX_STATUS_no_progress;
+            break;
+        }
         if (iterate->term_crit_reached()) {
             info->status_ipm = IPX_STATUS_optimal;
             break;
@@ -104,7 +113,13 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
             }
             num_optimal_iter++;
         }
-        if (num_bad_iter_ >= 5 ||
+        if (num_stalled_iter_ == kMaxStalledIter) {
+            std::stringstream h_logging_stream;
+            h_logging_stream << " IPM made no progress in " << num_stalled_iter_
+                             << " iterations\n";
+            control_.hLog(h_logging_stream);
+        }
+        if (num_bad_iter_ >= 5 || num_stalled_iter_ >= kMaxStalledIter ||
             (best_complementarity_ > 0.0 &&
             iterate_->complementarity() > kDivergeTol * best_complementarity_)) {
             // No progress in reducing the complementarity gap.
@@ -145,6 +160,12 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
         AddCorrector(step);
         if (info->errflag)
             break;
+        if (!StepIsFinite(step)) {
+            // Keep the iterate, which is finite.
+            control_.hLog(" IPM stopped: the step is not finite\n");
+            info->status_ipm = IPX_STATUS_no_progress;
+            break;
+        }
         MakeStep(step);
         info->iter++;
         PrintOutput();
@@ -781,7 +802,33 @@ void IPM::MakeStep(const Step& step, bool isCentring) {
             num_bad_iter_ = 0;
         best_complementarity_ =
             std::min(best_complementarity_, iterate_->complementarity());
+        UpdateProgress();
     }
+}
+
+void IPM::UpdateProgress(bool reset) {
+    const Model& model = iterate_->model();
+    const double tol = iterate_->feasibility_tol();
+    const double reduction = 0.9;
+    bool progress = reset;
+    auto update = [&](double value, double threshold, double& reference) {
+        // Changes of a residual below its tolerance are no progress.
+        if (reset || (reference > threshold && value < reduction * reference)) {
+            reference = value;
+            progress = true;
+        }
+    };
+    update(iterate_->complementarity(), 0.0, progress_complementarity_);
+    update(iterate_->presidual(), tol * (1.0+model.norm_bounds()),
+           progress_presidual_);
+    update(iterate_->dresidual(), tol * (1.0+model.norm_c()),
+           progress_dresidual_);
+    num_stalled_iter_ = progress ? 0 : num_stalled_iter_ + 1;
+}
+
+bool IPM::StepIsFinite(const Step& step) {
+    return AllFinite(step.x) && AllFinite(step.xl) && AllFinite(step.xu) &&
+        AllFinite(step.y) && AllFinite(step.zl) && AllFinite(step.zu);
 }
 
 void IPM::SolveNewtonSystem(const double* rb, const double* rc,
