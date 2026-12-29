@@ -50,6 +50,10 @@ struct Iterate {
   Int bad_iter_{};
   double largest_dx_x_{}, largest_dy_y_{};
   double best_pinf_ = kHighsInf, best_dinf_ = kHighsInf;
+  // mu, pinf and dinf at their last progress
+  Int stalled_iter_{};
+  double stalled_mu_ = kHighsInf, stalled_pinf_ = kHighsInf,
+         stalled_dinf_ = kHighsInf;
 
   double best_violation = kHighsInf;
   Int best_iter = -1;
@@ -168,7 +172,10 @@ struct Iterate {
   void saveBest(double feas_tol, double opt_tol, Int iter);
   bool resetBest(Int iter);
 
-  bool stagnation(std::stringstream& log_stream);
+  bool stagnation(double feas_tol, std::stringstream& log_stream);
+
+  // Forget the statistics for stagnation, for a new factorisation
+  void clearStagnation();
 
   void getReg(LinearSolver& LS, const std::string& nla);
 

@@ -9,6 +9,10 @@ namespace hipo_v1 {
 const Int kMaxIterDefault = 200;
 const double kIpmTolDefault = 1e-8;
 const Int kMaxBadIter = 5;
+// Stagnation if no measure of progress falls below kStalledReduction times its
+// reference in kMaxStalledIter iterations
+const Int kMaxStalledIter = 50;
+const double kStalledReduction = 0.9;
 const double kDivergeTol = 1e3;
 
 // parameters for correctors
