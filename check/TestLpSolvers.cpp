@@ -6,6 +6,7 @@
 
 #include "HCheckConfig.h"
 #include "Highs.h"
+#include "PerturbedLp.h"
 #include "catch.hpp"
 #include "lp_data/HighsSolve.h"
 #include "simplex/HApp.h"
@@ -1831,4 +1832,48 @@ TEST_CASE("infeasible-with-proof-to-rounding", "[highs_lp_solver]") {
       }
     }
   }
+}
+
+TEST_CASE("simplex-continues-after-singular-basis", "[highs_lp_solver]") {
+  // Ill-conditioned LP: simplex reaches bases that are singular after a single
+  // basis change from the last nonsingular basis. That ended the solve with an
+  // error, and "Not Set" or "Solve error" as model status. Other bad bases give
+  // excessive dual (seed 308 and 616) or primal (seed 1) values. With seed 194,
+  // dual simplex alternated between two nonsingular bases for ever
+  Highs reader;
+  reader.setOptionValue("output_flag", dev_run);
+  reader.setOptionValue("small_matrix_value", 1e-12);
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/crossover-failure.lp";
+  REQUIRE(reader.readModel(model_file) != HighsStatus::kError);
+  HighsLp lp = reader.getLp();
+  lp.integrality_.clear();
+  HighsInt num_optimal = 0;
+  for (const unsigned seed : {0, 1, 2, 3, 194, 308, 616}) {
+    const HighsLp perturbed_lp = perturbedLp(lp, seed, 1e-9);
+    for (const HighsInt strategy :
+         {kSimplexStrategyDual, kSimplexStrategyPrimal}) {
+      for (const std::string presolve : {kHighsOffString, kHighsOnString}) {
+        CAPTURE(seed, strategy, presolve);
+        Highs h;
+        h.setOptionValue("output_flag", dev_run);
+        h.setOptionValue("small_matrix_value", 1e-12);
+        h.setOptionValue("solver", kSimplexString);
+        h.setOptionValue("simplex_strategy", strategy);
+        h.setOptionValue("presolve", presolve);
+        h.setOptionValue("simplex_iteration_limit", 100000);
+        REQUIRE(h.passModel(perturbed_lp) == HighsStatus::kOk);
+        REQUIRE(h.run() != HighsStatus::kError);
+        const HighsModelStatus status = h.getModelStatus();
+        REQUIRE((status == HighsModelStatus::kOptimal ||
+                 status == HighsModelStatus::kInfeasible ||
+                 status == HighsModelStatus::kUnknown));
+        REQUIRE(h.getInfo().valid);
+        REQUIRE(h.getInfo().simplex_iteration_count > 0);
+        if (status == HighsModelStatus::kOptimal) num_optimal++;
+      }
+    }
+  }
+  REQUIRE(num_optimal > 0);
+  reader.resetThreadScheduler(true);
 }

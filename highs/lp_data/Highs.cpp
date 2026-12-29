@@ -2098,9 +2098,11 @@ bool Highs::lpConfirmInfeasible(OptimizeModelContext& context) {
   const HighsStatus status = context.status;
   std::vector<double> col_cost(lp.num_col_, 0.0);
   lp.col_cost_.swap(col_cost);
+  ekk_instance_.intermediate_solve_ = true;
   bool error = lpSolveOriginal(
       context, lp, "Original LP without costs",
       "Solving the original LP without costs to confirm infeasibility");
+  ekk_instance_.intermediate_solve_ = false;
   lp.col_cost_.swap(col_cost);
   if (!error && model_status_ != HighsModelStatus::kInfeasible) {
     ekk_instance_.clear();
@@ -2198,8 +2200,10 @@ bool Highs::lpSolveReduced(OptimizeModelContext& context,
       // objective values aren't correct
       HighsUndoStack options_undo;
       options_undo.set(options_.objective_bound, kHighsInf);
+      ekk_instance_.intermediate_solve_ = true;
       call_status = lpTimedSolve(context, lp, "Solving the presolved LP",
                                  lp_state.solve_presolved_lp_time);
+      ekk_instance_.intermediate_solve_ = false;
       this->run_data_.solve_time = lp_state.solve_presolved_lp_time;
       if (ekk_instance_.status_.initialised_for_solve) {
         // Record the pivot threshold resulting from solving the presolved LP

@@ -64,6 +64,9 @@ inline HighsStatus returnFromSolveLpSimplex(HighsLpSolverObject& solver_object,
   // Cannot expect any more with an error return, and safer to clear
   // HEkk than try to retain any data
   if (return_status == HighsStatus::kError) {
+    // An error must not be reported as a model that has not been solved
+    if (solver_object.model_status_ == HighsModelStatus::kNotset)
+      solver_object.model_status_ = HighsModelStatus::kSolveError;
     solver_object.lu_backend_failed_ =
         ekk_instance.nativeLuOnly() && !solver_object.native_lu_only_;
     ekk_instance.clear();
@@ -272,7 +275,12 @@ inline HighsStatus solveLpSimplex(HighsLpSolverObject& solver_object) {
       //
       // Solve the scaled LP!
       //
+      const bool intermediate_solve = ekk_instance.intermediate_solve_;
+      if (options.simplex_unscaled_solution_strategy ==
+          kSimplexUnscaledSolutionStrategyRefine)
+        ekk_instance.intermediate_solve_ = true;
       return_status = ekk_instance.solve();
+      ekk_instance.intermediate_solve_ = intermediate_solve;
       ekk_instance.unpermute();
       ekk_instance.undualize();
       assert(!ekk_instance.status_.is_permuted &&

@@ -186,6 +186,10 @@ class HEkk {
   HighsStatus initialiseSimplexLpBasisAndFactor(
       const bool only_from_known_basis = false);
   void handleRankDeficiency();
+  void recordSingularBasisChange(
+      const std::vector<HighsInt>& singular_basicIndex);
+  void useRepairedBasis();
+  bool stopWithRepairedBasis(const HighsInt rank_deficiency);
   void initialisePartitionedRowwiseMatrix();
   bool lpFactorRowCompatible() const;
   bool lpFactorRowCompatible(const HighsInt expectedNumRow) const;
@@ -352,6 +356,25 @@ class HEkk {
   double debug_max_relative_dual_steepest_edge_weight_error;
 
   std::vector<HighsSimplexBadBasisChangeRecord> bad_basis_change_;
+  // (Leaving, entering) variables of the basis changes that made the basis with
+  // this hash singular. Unlike bad_basis_change_, they are kept by INVERT
+  std::vector<std::pair<HighsInt, HighsInt>> singular_basis_change_;
+  uint64_t singular_basis_change_hash_ = 0;
+  // Bases that backtracking has returned to in this solve, and the number of
+  // times that it returned to one of them again: cycling through singular bases
+  HighsHashTable<uint64_t> backtracked_basis_;
+  HighsInt num_repeated_backtrack_ = 0;
+  // Basis with the least maximum infeasibility before a clean-up, or at the end
+  // of an attempt to solve the LP: the result if no attempt solves it
+  SimplexBasis best_basis_;
+  double best_basis_infeasibility_ = kHighsInf;
+  // Another solve follows if this one doesn't solve the LP: leave it the basis
+  // of the last attempt
+  bool intermediate_solve_ = false;
+  // Whether a singular basis, or a bad basis change, was found in this solve
+  bool ill_conditioned_basis_ = false;
+  void recordBestBasis();
+  HighsStatus returnToBestBasis(const HighsStatus return_status);
   std::vector<double> primal_phase1_dual_;
 
   HighsSimplexStats simplex_stats_;

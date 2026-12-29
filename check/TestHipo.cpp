@@ -14,6 +14,7 @@
 #include "HConfig.h"
 #include "Highs.h"
 #include "HighsExternalApi.h"
+#include "PerturbedLp.h"
 #include "catch.hpp"
 #include "io/Filereader.h"
 #include "ipm/InfeasibilityProof.h"
@@ -994,6 +995,37 @@ TEST_CASE("test-hipo-crossover-failure", "[highs_hipo]") {
     REQUIRE(std::abs(h.getInfo().objective_function_value - 2411.14) < 0.1);
   }
   h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-nan-direction-near-optimum", "[highs_hipo]") {
+  // The direction is nan near the optimal solution of these ill-conditioned
+  // LPs, with both factorisations. That was an internal error, and the iterate
+  // was lost
+  Highs reader;
+  reader.setOptionValue("output_flag", dev_run);
+  reader.setOptionValue("small_matrix_value", 1e-12);
+  const std::string model_file =
+      std::string(HIGHS_DIR) + "/check/instances/crossover-failure.lp";
+  REQUIRE(reader.readModel(model_file) != HighsStatus::kError);
+  HighsLp lp = reader.getLp();
+  lp.integrality_.clear();
+  for (const unsigned seed : {12, 56, 57, 70, 72, 82}) {
+    for (const std::string presolve : {kHighsOffString, kHighsOnString}) {
+      CAPTURE(seed, presolve);
+      Highs h;
+      h.setOptionValue("output_flag", dev_run);
+      h.setOptionValue("threads", 1);
+      h.setOptionValue("small_matrix_value", 1e-12);
+      h.setOptionValue("solver", kHipoString);
+      h.setOptionValue("presolve", presolve);
+      REQUIRE(h.passModel(perturbedLp(lp, seed, 1e-12)) == HighsStatus::kOk);
+      REQUIRE(h.run() != HighsStatus::kError);
+      REQUIRE((h.getModelStatus() == HighsModelStatus::kOptimal ||
+               h.getModelStatus() == HighsModelStatus::kUnknown));
+      REQUIRE(h.getSolution().value_valid);
+    }
+  }
+  reader.resetThreadScheduler(true);
 }
 
 TEST_CASE("test-hipo-crossover-failure-after-shortcut", "[highs_hipo]") {
