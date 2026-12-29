@@ -295,6 +295,7 @@ class Solver {
   // HiGHS decides.
   // ===================================================================================
   void stopUnprovenInfeasible();
+  void resetAfterNan();
 
   // ===================================================================================
   // IPX claims infeasibility from the size of its objectives. Return the

@@ -10,6 +10,7 @@
 
 #include "HCheckConfig.h"
 #include "Highs.h"
+#include "PerturbedLp.h"
 #include "catch.hpp"
 #include "ipm/GtluLuUpdate.h"
 #include "ipm/ipx/control.h"
@@ -1804,8 +1805,8 @@ TEST_CASE("LuBackend-continue-with-hfactor", "[highs_lu_backend]") {
 }
 
 TEST_CASE("LuBackend-restart-with-hfactor", "[highs_lu_backend]") {
-  // After gtlu fails, HFactor doesn't get further from the same basis, but does
-  // from a logical one
+  // gtlu fails for this LP. Simplex with HFactor from the same basis has to go
+  // on after a singular basis, or start again from a logical one
   HighsLp lp;
   lp.num_col_ = 5;
   lp.num_row_ = 5;
@@ -1843,8 +1844,7 @@ TEST_CASE("LuBackend-restart-with-hfactor", "[highs_lu_backend]") {
   REQUIRE(h.passModel(lp) == HighsStatus::kOk);
   REQUIRE(h.run() == HighsStatus::kOk);
   REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
-  REQUIRE(log.find("solve again with HFactor from a logical basis") !=
-          std::string::npos);
+  REQUIRE(log.find("cannot factorize the basis matrix") != std::string::npos);
   const double objective = h.getInfo().objective_function_value;
 
   Highs ref;
@@ -1855,6 +1855,41 @@ TEST_CASE("LuBackend-restart-with-hfactor", "[highs_lu_backend]") {
   REQUIRE(ref.run() == HighsStatus::kOk);
   REQUIRE(ref.getModelStatus() == HighsModelStatus::kOptimal);
   REQUIRE(std::fabs(objective - ref.getInfo().objective_function_value) < 1e-6);
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("LuBackend-restart-after-unknown", "[highs_lu_backend]") {
+  // Ill-conditioned LP that simplex doesn't solve after gtlu fails: it ends
+  // "Unknown", and is solved again with HFactor from a logical basis
+  Highs h;
+  h.setOptionValue("log_to_console", kDevRun);
+  h.setOptionValue("small_matrix_value", 1e-12);
+  REQUIRE(h.readModel(std::string(HIGHS_DIR) +
+                      "/check/instances/crossover-failure.lp") !=
+          HighsStatus::kError);
+  HighsLp lp = h.getLp();
+  lp.integrality_.clear();
+  std::string log;
+  h.setCallback(
+      [&log](int, const std::string& message, const HighsCallbackOutput*,
+             HighsCallbackInput*, void*) { log += message; },
+      nullptr);
+  h.startCallback(kCallbackLogging);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("solver", kSimplexString);
+  h.setOptionValue("simplex_lu_backend", "gtlu_basis");
+  HighsInt num_restart = 0;
+  for (const unsigned seed : {0, 1, 2, 3}) {
+    CAPTURE(seed);
+    log.clear();
+    REQUIRE(h.passModel(perturbedLp(lp, seed, 1e-9)) == HighsStatus::kOk);
+    REQUIRE(h.run() != HighsStatus::kError);
+    REQUIRE(h.getModelStatus() != HighsModelStatus::kNotset);
+    if (log.find("solve again with HFactor from a logical basis") !=
+        std::string::npos)
+      num_restart++;
+  }
+  REQUIRE(num_restart > 0);
   h.resetThreadScheduler(true);
 }
 #endif

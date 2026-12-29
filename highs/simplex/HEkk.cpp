@@ -1023,6 +1023,8 @@ HighsStatus HEkk::solve(const bool force_phase2) {
     solve_work_started_ = true;
   }
   initialiseStallRecord();
+  has_best_basis_ = false;
+  ill_conditioned_basis_ = false;
   clearImpliedBoundProof();
   proof_to_rounding_.clear();
 
@@ -1135,8 +1137,14 @@ HighsStatus HEkk::solve(const bool force_phase2) {
                 "Simplex has rejected %" HIGHSINT_FORMAT " basis changes\n",
                 num_rejected_basis_change_);
   if (dual_simplex_stalled_ && model_status_ == HighsModelStatus::kUnknown &&
-      options_->dual_simplex_stall_use_primal)
+      options_->dual_simplex_stall_use_primal) {
+    recordBestBasis();
     return_status = solveStalledLp();
+  }
+  if (return_status != HighsStatus::kError &&
+      model_status_ == HighsModelStatus::kUnknown && !intermediate_solve_ &&
+      proof_to_rounding_.empty())
+    return_status = returnToBestBasis(return_status);
 
   reportSimplexPhaseIterations(options_->log_options, iteration_count_, info_);
   if (return_status == HighsStatus::kError)
@@ -1159,7 +1167,11 @@ HighsStatus HEkk::solve(const bool force_phase2) {
 }
 
 void HEkk::initialiseStallRecord() {
+  if (num_rejected_basis_change_) ill_conditioned_basis_ = true;
   num_rejected_basis_change_ = 0;
+  singular_basis_change_.clear();
+  backtracked_basis_.clear();
+  num_repeated_backtrack_ = 0;
   stall_iteration_count0_ = iteration_count_;
   dual_simplex_stalled_ = false;
 }
@@ -1176,6 +1188,7 @@ HighsStatus HEkk::solveStalledLp() {
   // simplex. From the current basis, which is probably ill-conditioned, only
   // trust an optimal solution or a proof of infeasibility: otherwise start
   // again from the logical basis
+  const bool strict_optimality = strict_optimality_;
   HighsStatus return_status = HighsStatus::kOk;
   for (HighsInt k = 0; k < 2; k++) {
     highsLogUser(options_->log_options, HighsLogType::kInfo,
@@ -1185,6 +1198,7 @@ HighsStatus HEkk::solveStalledLp() {
     if (k == 1) {
       updateStatus(LpAction::kNewBasis);
       clearBadBasisChange();
+      info_.update_limit = options_->simplex_update_limit;
       info_.allow_cost_shifting = true;
       info_.allow_cost_perturbation = true;
       info_.allow_bound_perturbation = true;
@@ -1194,7 +1208,9 @@ HighsStatus HEkk::solveStalledLp() {
     if (model_status_ != HighsModelStatus::kOptimal) {
       model_status_ = HighsModelStatus::kNotset;
       HEkkPrimal primal_solver(*this);
+      stalled_basis_attempt_ = k == 0;
       call_status = primal_solver.solve();
+      stalled_basis_attempt_ = false;
       assert(called_return_from_solve_);
     }
     return_status = interpretCallStatus(options_->log_options, call_status,
@@ -1203,6 +1219,9 @@ HighsStatus HEkk::solveStalledLp() {
     if (model_status_ != HighsModelStatus::kUnbounded &&
         model_status_ != HighsModelStatus::kUnknown)
       break;
+    if (model_status_ == HighsModelStatus::kUnknown) recordBestBasis();
+    // A failure of the first attempt doesn't matter for the second one
+    if (k == 0) strict_optimality_ = strict_optimality;
   }
   return return_status;
 }
@@ -1755,13 +1774,7 @@ HighsStatus HEkk::initialiseSimplexLpBasisAndFactor(
                     "Supposed to be a full-rank basis, but incorrect\n");
         return HighsStatus::kError;
       }
-      // Account for rank deficiency by correcting nonbasicFlag
-      handleRankDeficiency();
-      this->updateStatus(LpAction::kNewBasis);
-      setNonbasicMove();
-      status_.has_basis = true;
-      status_.has_invert = true;
-      status_.has_fresh_invert = true;
+      useRepairedBasis();
     }
     // Record the synthetic clock for INVERT, and zero it for UPDATE
     resetSyntheticClock();
@@ -2028,6 +2041,110 @@ void HEkk::chooseSimplexStrategyThreads(const HighsOptions& options,
   }
 }
 
+void HEkk::recordSingularBasisChange(
+    const vector<HighsInt>& singular_basicIndex) {
+  // The basis is singular after the only basis change since the backtracking
+  // basis, that is now the current basis. Without a record, the same basis
+  // change is chosen again
+  vector<uint8_t> in_singular_basis(lp_.num_col_ + lp_.num_row_, 0);
+  HighsInt variable_in = -1;
+  for (HighsInt iVar : singular_basicIndex) {
+    in_singular_basis[iVar] = 1;
+    if (basis_.nonbasicFlag_[iVar] == kNonbasicFlagTrue) variable_in = iVar;
+  }
+  HighsInt variable_out = -1;
+  for (HighsInt iVar : basis_.basicIndex_)
+    if (!in_singular_basis[iVar]) variable_out = iVar;
+  if (singular_basis_change_hash_ != basis_.hash)
+    singular_basis_change_.clear();
+  singular_basis_change_hash_ = basis_.hash;
+  if (variable_in >= 0 && variable_out >= 0)
+    singular_basis_change_.emplace_back(variable_out, variable_in);
+  for (HighsInt iRow = 0; iRow < lp_.num_row_; iRow++)
+    for (const auto& change : singular_basis_change_)
+      if (change.first == basis_.basicIndex_[iRow])
+        addBadBasisChange(iRow, change.first, change.second,
+                          BadBasisChangeReason::kSingular, true);
+  num_rejected_basis_change_++;
+}
+
+void HEkk::useRepairedBasis() {
+  // Account for rank deficiency by correcting nonbasicFlag
+  handleRankDeficiency();
+  this->updateStatus(LpAction::kNewBasis);
+  setNonbasicMove();
+  status_.has_basis = true;
+  status_.has_invert = true;
+  status_.has_fresh_invert = true;
+}
+
+HEkk::BasisInfeasibility HEkk::basisInfeasibility() const {
+  // Infeasibilities relative to the tolerances
+  const double primal =
+      info_.max_primal_infeasibility / options_->primal_feasibility_tolerance;
+  const double dual =
+      info_.max_dual_infeasibility / options_->dual_feasibility_tolerance;
+  HighsInt primal_level = 0;
+  for (double level = primal;
+       level > kKktMaxAllowedRelativeViolation && level < kHighsInf;
+       level /= kKktMaxAllowedRelativeViolation)
+    primal_level++;
+  return std::make_pair(primal_level, std::max(std::max(primal, dual), 1.0));
+}
+
+void HEkk::recordBestBasis() {
+  const BasisInfeasibility infeasibility = basisInfeasibility();
+  if (has_best_basis_ && infeasibility >= best_basis_infeasibility_) return;
+  best_basis_ = basis_;
+  best_basis_infeasibility_ = infeasibility;
+  has_best_basis_ = true;
+}
+
+HighsStatus HEkk::returnToBestBasis(const HighsStatus return_status) {
+  // The LP has not been solved: return an earlier basis if it is better, unless
+  // the final one is accepted as optimal by lpKktCheck()
+  const BasisInfeasibility infeasibility = basisInfeasibility();
+  if (!has_best_basis_ || best_basis_infeasibility_ >= infeasibility)
+    return return_status;
+  if (!strict_optimality_ &&
+      infeasibility.second <= kKktMaxAllowedRelativeViolation)
+    return return_status;
+  strict_optimality_ = true;
+  const SimplexBasis final_basis = basis_;
+  HighsInt rank_deficiency = 0;
+  for (const SimplexBasis* basis :
+       std::initializer_list<const SimplexBasis*>{&best_basis_, &final_basis}) {
+    basis_ = *basis;
+    this->updateStatus(LpAction::kNewBasis);
+    status_.has_basis = true;
+    rank_deficiency = computeFactor();
+    if (rank_deficiency && simplex_nla_.usingExternalBackend()) {
+      basis_.basicIndex_ = basis->basicIndex_;
+      rank_deficiency = computeFactorWithNativeLu();
+    }
+    if (!rank_deficiency) break;
+  }
+  if (rank_deficiency) useRepairedBasis();
+  initialisePartitionedRowwiseMatrix();
+  resetSyntheticClock();
+  called_return_from_solve_ = false;
+  return returnFromSolve(return_status);
+}
+
+bool HEkk::stopWithRepairedBasis(const HighsInt rank_deficiency) {
+  // There is no nonsingular basis to continue from. End this solve with the
+  // basis that INVERT has repaired, so that there is a point to return, and
+  // solveStalledLp() can use it
+  if (rank_deficiency < 0) return false;
+  if (rank_deficiency > 0) useRepairedBasis();
+  initialisePartitionedRowwiseMatrix();
+  resetSyntheticClock();
+  info_.backtracking_ = false;
+  dual_simplex_stalled_ = true;
+  strict_optimality_ = true;
+  return false;
+}
+
 bool HEkk::getNonsingularInverse(const HighsInt solve_phase) {
   assert(status_.has_basis);
   const vector<HighsInt>& basicIndex = basis_.basicIndex_;
@@ -2090,9 +2207,10 @@ bool HEkk::getNonsingularInverse(const HighsInt solve_phase) {
     //
     // Get the last nonsingular basis - so long as there is one
     uint64_t deficient_hash = basis_.hash;
-    if (!getBacktrackingBasis()) return false;
+    if (!getBacktrackingBasis()) return stopWithRepairedBasis(rank_deficiency);
     // Record that backtracking is taking place
     info_.backtracking_ = true;
+    ill_conditioned_basis_ = true;
     visited_basis_.clear();
     visited_basis_.insert(basis_.hash);
     visited_basis_.insert(deficient_hash);
@@ -2104,12 +2222,23 @@ bool HEkk::getNonsingularInverse(const HighsInt solve_phase) {
     }
     // This basis has previously been inverted successfully, so it shouldn't be
     // singular
-    if (backtrack_rank_deficiency) return false;
+    if (backtrack_rank_deficiency)
+      return stopWithRepairedBasis(backtrack_rank_deficiency);
     // simplex update limit will be half of the number of updates
-    // performed, so make sure that at least one update was performed
-    if (simplex_update_count <= 1) return false;
+    // performed. If only one was performed, then that basis change can't be
+    // made. Their number is limited, like that of other rejected basis changes
+    if (simplex_update_count <= 1) {
+      // The attempt from a logical basis is better than going on here
+      if (stalled_basis_attempt_) return stopWithRepairedBasis(0);
+      strict_optimality_ = true;
+      recordSingularBasisChange(basicIndex_before_compute_factor);
+    }
+    if (!backtracked_basis_.insert(basis_.hash)) num_repeated_backtrack_++;
+    if (num_repeated_backtrack_ > options_->dual_simplex_stall_limit)
+      return stopWithRepairedBasis(0);
     HighsInt use_simplex_update_limit = info_.update_limit;
-    HighsInt new_simplex_update_limit = simplex_update_count / 2;
+    HighsInt new_simplex_update_limit =
+        std::max(simplex_update_count / 2, HighsInt{1});
     info_.update_limit = new_simplex_update_limit;
     highsLogDev(options_->log_options, HighsLogType::kWarning,
                 "Rank deficiency of %" HIGHSINT_FORMAT

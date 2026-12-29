@@ -195,8 +195,10 @@ void Solver::runIpm() {
 
   while (iter_ < options_.max_iter) {
     if (prepareIter()) break;
-    if (predictor()) break;
-    if (correctors()) break;
+    if (predictor() || correctors()) {
+      resetAfterNan();
+      break;
+    }
     makeStep();
     printOutput();
   }
@@ -1266,6 +1268,16 @@ shouldTerminate Solver::checkBadIter() {
   }
 
   return terminate;
+}
+
+void Solver::resetAfterNan() {
+  // The direction is nan, but the iterate is not: stop with no progress at the
+  // best iterate, so that IPX refines it, or runs crossover from it
+  if (info_.error != kErrorNan || it_->best_iter < 0) return;
+  resetToBestIter(iter_ - 1);
+  logger_.printInfo("Stopping at the best iterate because of nan\n");
+  info_.error = kOk;
+  setStatus(kStatusNoProgress);
 }
 
 void Solver::stopUnprovenInfeasible() {

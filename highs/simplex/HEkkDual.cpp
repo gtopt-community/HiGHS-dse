@@ -387,6 +387,7 @@ HighsStatus HEkkDual::solve(const bool pass_force_phase2) {
                   " / %g / %g dual infeasibilities\n",
                   info.num_dual_infeasibilities, info.max_dual_infeasibility,
                   info.sum_dual_infeasibilities);
+      ekk_instance_.recordBestBasis();
       HighsStatus return_status = HighsStatus::kOk;
       analysis->simplexTimerStart(SimplexPrimalPhase2Clock);
       // Switch off any bound perturbation
@@ -681,6 +682,11 @@ void HEkkDual::solvePhase1() {
       model_status = HighsModelStatus::kSolveError;
       return;
     }
+    if (solve_phase == kSolvePhaseTabooBasis) {
+      // No nonsingular basis to continue from
+      analysis->simplexTimerStop(IterateClock);
+      return;
+    }
     if (solve_phase == kSolvePhaseUnknown) {
       // If backtracking, may change phase, so drop out
       analysis->simplexTimerStop(IterateClock);
@@ -787,9 +793,23 @@ void HEkkDual::solvePhase1() {
     // Solve error is opaque to users, so put in some logging
     if (rebuild_reason == kRebuildReasonChooseColumnFail) {
       highsLogUser(
-          ekk_instance_.options_->log_options, HighsLogType::kError,
+          ekk_instance_.options_->log_options, HighsLogType::kWarning,
           "Dual simplex ratio test failed due to excessive dual values: "
           "consider scaling down the LP objective coefficients\n");
+      // The dual values may be due to an ill-conditioned basis, so nothing is
+      // known about the LP
+      ekk_instance_.strict_optimality_ = true;
+      solve_phase = kSolvePhaseTabooBasis;
+      return;
+    } else if (ekk_instance_.ill_conditioned_basis_ ||
+               ekk_instance_.num_rejected_basis_change_) {
+      // As for excessive dual values
+      ekk_instance_.strict_optimality_ = true;
+      highsLogUser(ekk_instance_.options_->log_options, HighsLogType::kWarning,
+                   "Dual simplex detected excessive primal values with an "
+                   "ill-conditioned basis\n");
+      solve_phase = kSolvePhaseTabooBasis;
+      return;
     } else {
       highsLogUser(ekk_instance_.options_->log_options, HighsLogType::kError,
                    "Dual simplex detected excessive primal values: consider "
@@ -957,6 +977,11 @@ void HEkkDual::solvePhase2() {
       model_status = HighsModelStatus::kSolveError;
       return;
     }
+    if (solve_phase == kSolvePhaseTabooBasis) {
+      // No nonsingular basis to continue from
+      analysis->simplexTimerStop(IterateClock);
+      return;
+    }
     if (solve_phase == kSolvePhaseUnknown) {
       // If backtracking, may change phase, so drop out
       analysis->simplexTimerStop(IterateClock);
@@ -1063,9 +1088,23 @@ void HEkkDual::solvePhase2() {
     // Solve error is opaque to users, so put in some logging
     if (rebuild_reason == kRebuildReasonChooseColumnFail) {
       highsLogUser(
-          ekk_instance_.options_->log_options, HighsLogType::kError,
+          ekk_instance_.options_->log_options, HighsLogType::kWarning,
           "Dual simplex ratio test failed due to excessive dual values: "
           "consider scaling down the LP objective coefficients\n");
+      // The dual values may be due to an ill-conditioned basis, so nothing is
+      // known about the LP
+      ekk_instance_.strict_optimality_ = true;
+      solve_phase = kSolvePhaseTabooBasis;
+      return;
+    } else if (ekk_instance_.ill_conditioned_basis_ ||
+               ekk_instance_.num_rejected_basis_change_) {
+      // As for excessive dual values
+      ekk_instance_.strict_optimality_ = true;
+      highsLogUser(ekk_instance_.options_->log_options, HighsLogType::kWarning,
+                   "Dual simplex detected excessive primal values with an "
+                   "ill-conditioned basis\n");
+      solve_phase = kSolvePhaseTabooBasis;
+      return;
     } else {
       highsLogUser(ekk_instance_.options_->log_options, HighsLogType::kError,
                    "Dual simplex detected excessive primal values: consider "
@@ -1110,9 +1149,11 @@ void HEkkDual::rebuild() {
     // Get a nonsingular inverse if possible. One of three things
     // happens: Current basis is nonsingular; Current basis is
     // singular and last nonsingular basis is refactorized as
-    // nonsingular - or found singular. Latter is code failure.
+    // nonsingular - or found singular. In the latter case, or after too many
+    // singular bases, nothing can be concluded unless there is no INVERT.
     if (!ekk_instance_.getNonsingularInverse(solve_phase)) {
-      solve_phase = kSolvePhaseError;
+      solve_phase = ekk_instance_.status_.has_invert ? kSolvePhaseTabooBasis
+                                                     : kSolvePhaseError;
       return;
     }
     // Record the synthetic clock for INVERT, and zero it for UPDATE

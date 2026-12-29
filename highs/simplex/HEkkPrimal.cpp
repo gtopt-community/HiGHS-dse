@@ -285,6 +285,7 @@ HighsStatus HEkkPrimal::solve(const bool pass_force_phase2) {
                 info.num_primal_infeasibilities, info.max_primal_infeasibility,
                 info.sum_primal_infeasibilities);
     ekk_instance_.computePrimalObjectiveValue();
+    ekk_instance_.recordBestBasis();
     // Use dual to clean up. This almost always yields optimality,
     // and shouldn't yield infeasibility - since the current point
     // is dual feasible - but can yield
@@ -448,6 +449,7 @@ void HEkkPrimal::solvePhase1() {
     // solve_phase = kSolvePhaseError is set if the basis matrix is singular
     rebuild();
     if (solve_phase == kSolvePhaseError) return;
+    if (solve_phase == kSolvePhaseTabooBasis) return;
     if (solve_phase == kSolvePhaseUnknown) return;
     if (ekk_instance_.bailout()) return;
     assert(solve_phase == kSolvePhase1 || solve_phase == kSolvePhase2);
@@ -550,6 +552,7 @@ void HEkkPrimal::solvePhase2() {
     // solve_phase = kSolvePhaseError is set if the basis matrix is singular
     rebuild();
     if (solve_phase == kSolvePhaseError) return;
+    if (solve_phase == kSolvePhaseTabooBasis) return;
     if (solve_phase == kSolvePhaseUnknown) return;
     if (ekk_instance_.bailout()) return;
     assert(solve_phase == kSolvePhase1 || solve_phase == kSolvePhase2);
@@ -731,9 +734,11 @@ void HEkkPrimal::rebuild() {
     // Get a nonsingular inverse if possible. One of three things
     // happens: Current basis is nonsingular; Current basis is
     // singular and last nonsingular basis is refactorized as
-    // nonsingular - or found singular. Latter is code failure.
+    // nonsingular - or found singular. In the latter case, or after too many
+    // singular bases, nothing can be concluded unless there is no INVERT.
     if (!ekk_instance_.getNonsingularInverse(solve_phase)) {
-      solve_phase = kSolvePhaseError;
+      solve_phase = ekk_instance_.status_.has_invert ? kSolvePhaseTabooBasis
+                                                     : kSolvePhaseError;
       return;
     }
     // Record the synthetic clock for INVERT, and zero it for UPDATE

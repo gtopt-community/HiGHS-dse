@@ -127,6 +127,8 @@ TEST_CASE("Ekk-excessive-primal-value", "[highs_test_ekk]") {
   lp.a_matrix_.format_ = MatrixFormat::kColwise;
   REQUIRE(highs.passModel(lp) == HighsStatus::kOk);
   REQUIRE(highs.run() == HighsStatus::kError);
+  // Was "Not Set" when the error is found with the scaled LP
+  REQUIRE(highs.getModelStatus() == HighsModelStatus::kSolveError);
   REQUIRE(log.find("Excessive primal value") != std::string::npos);
 
   highs.resetThreadScheduler(true);
