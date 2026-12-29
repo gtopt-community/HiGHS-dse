@@ -798,11 +798,13 @@ void HEkkDual::solvePhase1() {
           "consider scaling down the LP objective coefficients\n");
       // The dual values may be due to an ill-conditioned basis, so nothing is
       // known about the LP
+      ekk_instance_.strict_optimality_ = true;
       solve_phase = kSolvePhaseTabooBasis;
       return;
     } else if (ekk_instance_.ill_conditioned_basis_ ||
                ekk_instance_.num_rejected_basis_change_) {
       // As for excessive dual values
+      ekk_instance_.strict_optimality_ = true;
       highsLogUser(ekk_instance_.options_->log_options, HighsLogType::kWarning,
                    "Dual simplex detected excessive primal values with an "
                    "ill-conditioned basis\n");
@@ -1091,11 +1093,13 @@ void HEkkDual::solvePhase2() {
           "consider scaling down the LP objective coefficients\n");
       // The dual values may be due to an ill-conditioned basis, so nothing is
       // known about the LP
+      ekk_instance_.strict_optimality_ = true;
       solve_phase = kSolvePhaseTabooBasis;
       return;
     } else if (ekk_instance_.ill_conditioned_basis_ ||
                ekk_instance_.num_rejected_basis_change_) {
       // As for excessive dual values
+      ekk_instance_.strict_optimality_ = true;
       highsLogUser(ekk_instance_.options_->log_options, HighsLogType::kWarning,
                    "Dual simplex detected excessive primal values with an "
                    "ill-conditioned basis\n");

@@ -1023,7 +1023,7 @@ HighsStatus HEkk::solve(const bool force_phase2) {
     solve_work_started_ = true;
   }
   initialiseStallRecord();
-  best_basis_infeasibility_ = kHighsInf;
+  has_best_basis_ = false;
   ill_conditioned_basis_ = false;
   clearImpliedBoundProof();
   proof_to_rounding_.clear();
@@ -1188,6 +1188,7 @@ HighsStatus HEkk::solveStalledLp() {
   // simplex. From the current basis, which is probably ill-conditioned, only
   // trust an optimal solution or a proof of infeasibility: otherwise start
   // again from the logical basis
+  const bool strict_optimality = strict_optimality_;
   HighsStatus return_status = HighsStatus::kOk;
   for (HighsInt k = 0; k < 2; k++) {
     highsLogUser(options_->log_options, HighsLogType::kInfo,
@@ -1207,7 +1208,9 @@ HighsStatus HEkk::solveStalledLp() {
     if (model_status_ != HighsModelStatus::kOptimal) {
       model_status_ = HighsModelStatus::kNotset;
       HEkkPrimal primal_solver(*this);
+      stalled_basis_attempt_ = k == 0;
       call_status = primal_solver.solve();
+      stalled_basis_attempt_ = false;
       assert(called_return_from_solve_);
     }
     return_status = interpretCallStatus(options_->log_options, call_status,
@@ -1217,6 +1220,8 @@ HighsStatus HEkk::solveStalledLp() {
         model_status_ != HighsModelStatus::kUnknown)
       break;
     if (model_status_ == HighsModelStatus::kUnknown) recordBestBasis();
+    // A failure of the first attempt doesn't matter for the second one
+    if (k == 0) strict_optimality_ = strict_optimality;
   }
   return return_status;
 }
@@ -2073,19 +2078,38 @@ void HEkk::useRepairedBasis() {
   status_.has_fresh_invert = true;
 }
 
+HEkk::BasisInfeasibility HEkk::basisInfeasibility() const {
+  // Infeasibilities relative to the tolerances
+  const double primal =
+      info_.max_primal_infeasibility / options_->primal_feasibility_tolerance;
+  const double dual =
+      info_.max_dual_infeasibility / options_->dual_feasibility_tolerance;
+  HighsInt primal_level = 0;
+  for (double level = primal;
+       level > kKktMaxAllowedRelativeViolation && level < kHighsInf;
+       level /= kKktMaxAllowedRelativeViolation)
+    primal_level++;
+  return std::make_pair(primal_level, std::max(std::max(primal, dual), 1.0));
+}
+
 void HEkk::recordBestBasis() {
-  const double infeasibility =
-      std::max(info_.max_primal_infeasibility, info_.max_dual_infeasibility);
-  if (!(infeasibility < best_basis_infeasibility_)) return;
+  const BasisInfeasibility infeasibility = basisInfeasibility();
+  if (has_best_basis_ && infeasibility >= best_basis_infeasibility_) return;
   best_basis_ = basis_;
   best_basis_infeasibility_ = infeasibility;
+  has_best_basis_ = true;
 }
 
 HighsStatus HEkk::returnToBestBasis(const HighsStatus return_status) {
-  // The LP has not been solved, and an earlier basis is better than this one
-  if (!(best_basis_infeasibility_ <
-        std::max(info_.max_primal_infeasibility, info_.max_dual_infeasibility)))
+  // The LP has not been solved: return an earlier basis if it is better, unless
+  // the final one is accepted as optimal by lpKktCheck()
+  const BasisInfeasibility infeasibility = basisInfeasibility();
+  if (!has_best_basis_ || best_basis_infeasibility_ >= infeasibility)
     return return_status;
+  if (!strict_optimality_ &&
+      infeasibility.second <= kKktMaxAllowedRelativeViolation)
+    return return_status;
+  strict_optimality_ = true;
   const SimplexBasis final_basis = basis_;
   HighsInt rank_deficiency = 0;
   for (const SimplexBasis* basis :
@@ -2117,6 +2141,7 @@ bool HEkk::stopWithRepairedBasis(const HighsInt rank_deficiency) {
   resetSyntheticClock();
   info_.backtracking_ = false;
   dual_simplex_stalled_ = true;
+  strict_optimality_ = true;
   return false;
 }
 
@@ -2202,8 +2227,12 @@ bool HEkk::getNonsingularInverse(const HighsInt solve_phase) {
     // simplex update limit will be half of the number of updates
     // performed. If only one was performed, then that basis change can't be
     // made. Their number is limited, like that of other rejected basis changes
-    if (simplex_update_count <= 1)
+    if (simplex_update_count <= 1) {
+      // The attempt from a logical basis is better than going on here
+      if (stalled_basis_attempt_) return stopWithRepairedBasis(0);
+      strict_optimality_ = true;
       recordSingularBasisChange(basicIndex_before_compute_factor);
+    }
     if (!backtracked_basis_.insert(basis_.hash)) num_repeated_backtrack_++;
     if (num_repeated_backtrack_ > options_->dual_simplex_stall_limit)
       return stopWithRepairedBasis(0);

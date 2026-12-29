@@ -364,13 +364,26 @@ class HEkk {
   // times that it returned to one of them again: cycling through singular bases
   HighsHashTable<uint64_t> backtracked_basis_;
   HighsInt num_repeated_backtrack_ = 0;
-  // Basis with the least maximum infeasibility before a clean-up, or at the end
-  // of an attempt to solve the LP: the result if no attempt solves it
+  // Least infeasible basis before a clean-up, or at the end of an attempt to
+  // solve the LP: the result if no attempt solves it. The primal infeasibility
+  // counts first, but only by its magnitude, so that a basis isn't preferred to
+  // a dual feasible one for a slightly smaller primal infeasibility. Then the
+  // larger of the primal and dual infeasibilities counts
   SimplexBasis best_basis_;
-  double best_basis_infeasibility_ = kHighsInf;
+  using BasisInfeasibility = std::pair<HighsInt, double>;
+  BasisInfeasibility basisInfeasibility() const;
+  BasisInfeasibility best_basis_infeasibility_;
+  bool has_best_basis_ = false;
+  // Simplex has gone on after what was a failure, or returns an earlier basis:
+  // if it ends without solving the LP, the result is only optimal if it
+  // satisfies the tolerances. Set in any solve of a call to Highs::run()
+  bool strict_optimality_ = false;
   // Another solve follows if this one doesn't solve the LP: leave it the basis
   // of the last attempt
   bool intermediate_solve_ = false;
+  // Whether primal simplex is being tried from the basis of a stalled solve,
+  // before a logical one
+  bool stalled_basis_attempt_ = false;
   // Whether a singular basis, or a bad basis change, was found in this solve
   bool ill_conditioned_basis_ = false;
   void recordBestBasis();

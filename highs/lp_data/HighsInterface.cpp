@@ -3110,8 +3110,13 @@ void Highs::clearZeroHessian() {
 }
 
 void Highs::callLpKktCheck(const HighsLp& lp, const std::string& message) {
+  // If simplex went on after a failure without solving the LP, its result is
+  // only optimal if it satisfies the tolerances
+  const bool strict = this->model_status_ == HighsModelStatus::kUnknown &&
+                      this->ekk_instance_.strict_optimality_;
   lpKktCheck(this->model_status_, this->info_, lp, this->solution_,
-             this->basis_, this->options_, message);
+             this->basis_, this->options_, message,
+             strict ? 1.0 : kKktMaxAllowedRelativeViolation);
 }
 
 HighsStatus Highs::invertRequirementError(

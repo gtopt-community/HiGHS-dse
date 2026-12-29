@@ -1395,6 +1395,7 @@ HighsStatus Highs::optimizeModelTryCatch() {
   // must last until the end of the optimization. Changes recorded in
   // context.options_undo are undone when context is destroyed, after
   // returnFromOptimizeModel()
+  ekk_instance_.strict_optimality_ = false;
   OptimizeModelContext context;
   HighsStatus status;
   auto handleCatch = [&]() {

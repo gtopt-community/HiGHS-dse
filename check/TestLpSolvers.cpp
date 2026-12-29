@@ -1849,7 +1849,7 @@ TEST_CASE("simplex-continues-after-singular-basis", "[highs_lp_solver]") {
   HighsLp lp = reader.getLp();
   lp.integrality_.clear();
   HighsInt num_optimal = 0;
-  for (const unsigned seed : {0, 1, 2, 3, 194, 308, 616}) {
+  for (const unsigned seed : {0, 1, 2, 3, 45, 194, 308, 616}) {
     const HighsLp perturbed_lp = perturbedLp(lp, seed, 1e-9);
     for (const HighsInt strategy :
          {kSimplexStrategyDual, kSimplexStrategyPrimal}) {
@@ -1870,12 +1870,52 @@ TEST_CASE("simplex-continues-after-singular-basis", "[highs_lp_solver]") {
                  status == HighsModelStatus::kUnknown));
         REQUIRE(h.getInfo().valid);
         REQUIRE(h.getInfo().simplex_iteration_count > 0);
-        if (status == HighsModelStatus::kOptimal) num_optimal++;
+        if (status == HighsModelStatus::kOptimal) {
+          // All of these solves have gone on after a failure, so optimality
+          // is only claimed within the tolerances. With seed 0 and presolve,
+          // the objective of a point with violations of 5e-7 is 3290, not 2411
+          REQUIRE(h.getInfo().num_primal_infeasibilities == 0);
+          REQUIRE(h.getInfo().num_dual_infeasibilities == 0);
+          num_optimal++;
+        }
       }
     }
   }
   REQUIRE(num_optimal > 0);
   reader.resetThreadScheduler(true);
+}
+
+TEST_CASE("simplex-restart-after-singular-basis", "[highs_lp_solver]") {
+  // Primal simplex finds a singular basis when it starts from the basis of the
+  // stalled solve. It must not go on from there, since from a logical basis it
+  // solves the LP
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("small_matrix_value", 1e-12);
+  REQUIRE(h.readModel(std::string(HIGHS_DIR) +
+                      "/check/instances/crossover-failure.lp") !=
+          HighsStatus::kError);
+  HighsLp lp = h.getLp();
+  lp.integrality_.clear();
+  h.setOptionValue("solver", kSimplexString);
+  h.setOptionValue("simplex_strategy", kSimplexStrategyPrimal);
+  h.setOptionValue("presolve", kHighsOffString);
+  REQUIRE(h.passModel(perturbedLp(lp, 9, 1e-9)) == HighsStatus::kOk);
+  REQUIRE(h.run() == HighsStatus::kOk);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(h.getInfo().num_primal_infeasibilities == 0);
+  REQUIRE(h.getInfo().num_dual_infeasibilities == 0);
+
+  // These LPs aren't solved. The point returned must be the least infeasible
+  // one that was found, and not one with a primal infeasibility of 0.1 that is
+  // dual feasible
+  for (const unsigned seed : {4, 67, 110}) {
+    CAPTURE(seed);
+    REQUIRE(h.passModel(perturbedLp(lp, seed, 1e-9)) == HighsStatus::kOk);
+    REQUIRE(h.run() != HighsStatus::kError);
+    REQUIRE(h.getInfo().max_primal_infeasibility < 1e-5);
+  }
+  h.resetThreadScheduler(true);
 }
 
 TEST_CASE("confirm-presolve-infeasible-without-costs", "[highs_lp_solver]") {
