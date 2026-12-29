@@ -172,21 +172,15 @@ if(HIGHS_WITH_GTLU)
     add_subdirectory("${GTLU_SOURCE_DIR}"
                      "${CMAKE_BINARY_DIR}/_deps/gtlu-build")
   elseif(HIGHS_GTLU_FIND_PACKAGE)
-    find_package(gtlu 0.5 CONFIG REQUIRED)
-    get_target_property(_gtlu_inc gtlu::gtlu INTERFACE_INCLUDE_DIRECTORIES)
-    find_file(_gtlu_qd gtlu/quasi_definite.hpp PATHS ${_gtlu_inc}
-              NO_DEFAULT_PATH NO_CACHE)
-    if(NOT _gtlu_qd)
-      message(FATAL_ERROR "The installed gtlu ${gtlu_VERSION} has no "
-        "gtlu/quasi_definite.hpp (LDL^T of HiPO)")
-    endif()
+    # 0.6 is the first version with the LDL^T of HiPO
+    find_package(gtlu 0.6 CONFIG REQUIRED)
   else()
     include(FetchContent)
     FetchContent_Declare(
       gtlu
       GIT_REPOSITORY https://github.com/gtopt-community/gtlu.git
-      # v0.5.0 and the quasi-definite LDL^T
-      GIT_TAG 3a0f9bd4888cbeaeae35dcb843721ad18fc9399c
+      # v0.6.0
+      GIT_TAG 70dc3e137c4184d530be2dca3955c529755a913f
     )
     FetchContent_MakeAvailable(gtlu)
   endif()

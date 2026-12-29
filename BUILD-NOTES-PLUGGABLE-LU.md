@@ -1,7 +1,7 @@
 # Pluggable basis LU backend (`highs` HFactor | `gtlu` gtlu)
 
 Base: `gtopt-1.16.1-dse.3` (`e74aa38ac4f91d39de8b9902942fb28433d0f499`).
-External LU: `gtlu` (v0.5.0 and `gtlu::qd`, `3a0f9bd4888cbeaeae35dcb843721ad18fc9399c`;
+External LU: `gtlu` (v0.6.0, `70dc3e137c4184d530be2dca3955c529755a913f`;
 MIT OR Apache-2.0, namespace `gtlu`).
 
 Adds an interchangeable sparse basis LU layer for HiGHS 1.16.1 simplex
@@ -101,7 +101,8 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
 `HIGHS_WITH_GTLU` is `OFF` by default (standard build unchanged, C++11).
 When `ON`, `gtlu` is built as a static PIC archive from `GTLU_SOURCE_DIR`
 if given, otherwise fetched with `FetchContent` pinned to commit
-`3a0f9bd4888cbeaeae35dcb843721ad18fc9399c` (v0.5.0 and `gtlu::qd`).
+`70dc3e137c4184d530be2dca3955c529755a913f` (v0.6.0),
+or taken from an installation, 0.6.x, with `HIGHS_GTLU_FIND_PACKAGE=ON`.
 
 In a build without it, `setOptionValue` returns an error for the values "gtlu"
 and "gtlu_basis". The installed `HConfig.h` defines `HIGHS_WITH_GTLU` if the
