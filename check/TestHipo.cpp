@@ -23,6 +23,7 @@
 #include "ipm/hipo/factorhighs/GraphReduction.h"
 #include "ipm/hipo/ipm/Solver.h"
 #include "ipm/hipo/ipm/Status.h"
+#include "ipm/hipo_v1/ipm/Solver.h"
 #include "lp_data/HighsCallback.h"
 #include "parallel/HighsParallel.h"
 #include "util/HighsRandom.h"
@@ -2073,35 +2074,53 @@ TEST_CASE("test-hipo-double-swap", "[highs_hipo]") {
   }
 }
 
-// Access to the private members of hipo::Solver that the next test needs. The
-// arguments of an explicit instantiation are not subject to access checks.
+// Access to the private members of the solvers of both engines that the next
+// tests need. The arguments of an explicit instantiation are not subject to
+// access checks.
 namespace {
 template <typename Tag, typename Tag::type member>
 struct SolverAccess {
   friend typename Tag::type access(Tag) { return member; }
 };
-#define HIPO_SOLVER_ACCESS(tag, member_type, member) \
-  struct tag {                                       \
-    using type = member_type hipo::Solver::*;        \
-    friend type access(tag);                         \
-  };                                                 \
-  template struct SolverAccess<tag, &hipo::Solver::member>;
-HIPO_SOLVER_ACCESS(SolverModel, hipo::Model, model_)
-HIPO_SOLVER_ACCESS(SolverIterate, std::unique_ptr<hipo::Iterate>, it_)
-HIPO_SOLVER_ACCESS(SolverInfo, hipo::Info, info_)
-HIPO_SOLVER_ACCESS(SolverControlsTag, hipo::SolverControls, controls_)
-HIPO_SOLVER_ACCESS(SolverNumCol, hipo::Int, n_)
-HIPO_SOLVER_ACCESS(SolverAlphaPrimal, double, alpha_primal_)
-HIPO_SOLVER_ACCESS(SolverAlphaDual, double, alpha_dual_)
+#define HIPO_SOLVER_ACCESS(engine, tag, member_type, member) \
+  struct tag {                                               \
+    using type = member_type engine::Solver::*;              \
+    friend type access(tag);                                 \
+  };                                                         \
+  template struct SolverAccess<tag, &engine::Solver::member>;
+HIPO_SOLVER_ACCESS(hipo, SolverModel, hipo::Model, model_)
+HIPO_SOLVER_ACCESS(hipo, SolverIterate, std::unique_ptr<hipo::Iterate>, it_)
+HIPO_SOLVER_ACCESS(hipo, SolverInfo, hipo::Info, info_)
+HIPO_SOLVER_ACCESS(hipo, SolverControlsTag, hipo::SolverControls, controls_)
+HIPO_SOLVER_ACCESS(hipo, SolverNumCol, hipo::Int, n_)
+HIPO_SOLVER_ACCESS(hipo, SolverAlphaPrimal, double, alpha_primal_)
+HIPO_SOLVER_ACCESS(hipo, SolverAlphaDual, double, alpha_dual_)
+HIPO_SOLVER_ACCESS(hipo_v1, V1Model, hipo_v1::Model, model_)
+HIPO_SOLVER_ACCESS(hipo_v1, V1Iterate, std::unique_ptr<hipo_v1::Iterate>, it_)
+HIPO_SOLVER_ACCESS(hipo_v1, V1Info, hipo_v1::Info, info_)
+HIPO_SOLVER_ACCESS(hipo_v1, V1Regul, hipo_v1::Regularisation, regul_)
+HIPO_SOLVER_ACCESS(hipo_v1, V1NumCol, hipo_v1::Int, n_)
+HIPO_SOLVER_ACCESS(hipo_v1, V1AlphaPrimal, double, alpha_primal_)
+HIPO_SOLVER_ACCESS(hipo_v1, V1AlphaDual, double, alpha_dual_)
 #undef HIPO_SOLVER_ACCESS
 struct SolverStepSizes {
   using type = void (hipo::Solver::*)();
   friend type access(SolverStepSizes);
 };
 template struct SolverAccess<SolverStepSizes, &hipo::Solver::stepSizes>;
-}  // namespace
+struct V1StepSizes {
+  using type = void (hipo_v1::Solver::*)();
+  friend type access(V1StepSizes);
+};
+template struct SolverAccess<V1StepSizes, &hipo_v1::Solver::stepSizes>;
 
-TEST_CASE("test-hipo-step-within-boundary", "[highs_hipo]") {
+// The arguments are the pointers to the private members of Solver
+template <typename Solver, typename Iterate, typename Model, typename It,
+          typename Info, typename Controls, typename NumCol, typename Alpha,
+          typename StepSizes>
+void testStepWithinBoundary(Model model_, It it_, Info info_,
+                            Controls controls_, NumCol n_, Alpha alpha_primal_,
+                            Alpha alpha_dual_, StepSizes stepSizes) {
   // One component blocks the primal step and another one the dual step. All
   // other complementarity products are zero, so the target of the Mehrotra
   // heuristic is negligible, and the step that reaches it is the exact step to
@@ -2127,14 +2146,13 @@ TEST_CASE("test-hipo-step-within-boundary", "[highs_hipo]") {
     lp.a_matrix_.index_.assign(num_col, 0);
     lp.a_matrix_.value_.assign(num_col, 1.0);
 
-    hipo::Solver solver;
+    Solver solver;
     REQUIRE(solver.load(lp, HighsHessian()) == 0);
-    hipo::Model& model = solver.*access(SolverModel());
+    auto& model = solver.*model_;
     REQUIRE(model.n() == num_col);
-    solver.*access(SolverNumCol()) = model.n();
-    std::unique_ptr<hipo::Iterate>& it = solver.*access(SolverIterate());
-    it.reset(new hipo::Iterate(model, solver.*access(SolverInfo()),
-                               solver.*access(SolverControlsTag())));
+    solver.*n_ = model.n();
+    std::unique_ptr<Iterate>& it = solver.*it_;
+    it.reset(new Iterate(model, solver.*info_, solver.*controls_));
 
     std::vector<double>& x = lower ? it->xl : it->xu;
     std::vector<double>& z = lower ? it->zl : it->zu;
@@ -2157,9 +2175,9 @@ TEST_CASE("test-hipo-step-within-boundary", "[highs_hipo]") {
       const double safe_primal = -(x[0] * damp) / dx[0];
       const double safe_dual = -(z[1] * damp) / dz[1];
 
-      (solver.*access(SolverStepSizes()))();
-      const double alpha_primal = solver.*access(SolverAlphaPrimal());
-      const double alpha_dual = solver.*access(SolverAlphaDual());
+      (solver.*stepSizes)();
+      const double alpha_primal = solver.*alpha_primal_;
+      const double alpha_dual = solver.*alpha_dual_;
 
       // a few units of rounding, far below the damping of 1000 units
       const double slack = 1.0 + 8 * std::numeric_limits<double>::epsilon();
@@ -2174,4 +2192,20 @@ TEST_CASE("test-hipo-step-within-boundary", "[highs_hipo]") {
     REQUIRE(num_beyond == 0);
     REQUIRE(num_short == 0);
   }
+}
+}  // namespace
+
+TEST_CASE("test-hipo-step-within-boundary", "[highs_hipo]") {
+  testStepWithinBoundary<hipo::Solver, hipo::Iterate>(
+      access(SolverModel()), access(SolverIterate()), access(SolverInfo()),
+      access(SolverControlsTag()), access(SolverNumCol()),
+      access(SolverAlphaPrimal()), access(SolverAlphaDual()),
+      access(SolverStepSizes()));
+}
+
+TEST_CASE("test-hipo-v1-step-within-boundary", "[highs_hipo]") {
+  testStepWithinBoundary<hipo_v1::Solver, hipo_v1::Iterate>(
+      access(V1Model()), access(V1Iterate()), access(V1Info()),
+      access(V1Regul()), access(V1NumCol()), access(V1AlphaPrimal()),
+      access(V1AlphaDual()), access(V1StepSizes()));
 }
