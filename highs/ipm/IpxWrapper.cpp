@@ -495,6 +495,21 @@ HighsStatus solveHipo(const HighsOptions& options, HighsTimer& timer,
                       HighsModelStatus& model_status, HighsInfo& highs_info,
                       HighsCallback& callback,
                       HipoCrossoverShortcut* crossover_shortcut) {
+  if (options.hipo_engine == kHipoEngineV1 &&
+      options.hipo_ldlt_backend != kHipoLdltNative)
+    highsLogUser(options.log_options, HighsLogType::kWarning,
+                 "Option hipo_ldlt_backend is ignored by hipo_engine = v1\n");
+  if (options.hipo_double_double_retry) {
+    const char* reason = nullptr;
+    if (options.hipo_engine == kHipoEngineV1)
+      reason = "is ignored by hipo_engine = v1";
+#ifndef HIGHS_WITH_GTLU
+    reason = "is ignored: HiGHS was built without HIGHS_WITH_GTLU";
+#endif
+    if (reason)
+      highsLogUser(options.log_options, HighsLogType::kWarning,
+                   "Option hipo_double_double_retry %s\n", reason);
+  }
   return (options.hipo_engine == kHipoEngineV1 ? solveHipoV1
                                                : solveHipoAdaptive)(
       options, timer, lp, Q, highs_basis, highs_solution, model_status,

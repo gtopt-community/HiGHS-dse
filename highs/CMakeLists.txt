@@ -517,7 +517,7 @@ else()
   target_link_libraries(libhighs Threads::Threads)
 endif()
 
-# ---- Pluggable LU backend: gtopt-lu (gtlu) ----
+# ---- Pluggable LU backend: gtlu ----
 if(HIGHS_WITH_GTLU)
   if(MSVC)
     set(_gtlu_cxx26_flag "/std:c++latest")
@@ -525,21 +525,21 @@ if(HIGHS_WITH_GTLU)
     set(_gtlu_cxx26_flag "-std=c++26")
   endif()
   set_source_files_properties(simplex/HighsGtluBackend.cpp
-    simplex/HighsGtluBasisBackend.cpp PROPERTIES
+    simplex/HighsGtluBasisBackend.cpp ipm/hipo/ipm/GtluSolver.cpp PROPERTIES
     COMPILE_OPTIONS "${_gtlu_cxx26_flag}")
   if(TARGET highs)
     target_include_directories(highs PRIVATE
-      "$<TARGET_PROPERTY:gtlu,INTERFACE_INCLUDE_DIRECTORIES>")
+      "$<TARGET_PROPERTY:gtlu::gtlu,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(highs PRIVATE
-      "$<BUILD_INTERFACE:$<TARGET_FILE:gtlu>>" Threads::Threads)
+      "$<BUILD_INTERFACE:$<TARGET_FILE:gtlu::gtlu>>" Threads::Threads)
   endif()
   if(TARGET libhighs)
     target_include_directories(libhighs PRIVATE
-      "$<TARGET_PROPERTY:gtlu,INTERFACE_INCLUDE_DIRECTORIES>")
+      "$<TARGET_PROPERTY:gtlu::gtlu,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(libhighs
-      "$<BUILD_INTERFACE:$<TARGET_FILE:gtlu>>")
+      "$<BUILD_INTERFACE:$<TARGET_FILE:gtlu::gtlu>>")
   endif()
-  # A program may link its own copy of gtopt-lu and also load HiGHS: the two
+  # A program may link its own copy of gtlu and also load HiGHS: the two
   # must never bind to each other. --exclude-libs hides the symbols of the
   # archive, and the version script those of its headers that HiGHS instantiates.
   if(BUILD_SHARED_LIBS AND UNIX AND NOT APPLE)

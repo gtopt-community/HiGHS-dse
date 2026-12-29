@@ -6,7 +6,7 @@
 /*                                                                       */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 /**@file lp_data/HighsLuCApi.cpp
- * @brief Minimal standalone sparse LU C API (native HFactor or gtopt-lu)
+ * @brief Minimal standalone sparse LU C API (native HFactor or gtlu)
  */
 #include "lp_data/HighsLuCApi.h"
 

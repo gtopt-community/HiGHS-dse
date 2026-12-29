@@ -37,7 +37,12 @@ struct KktMatrix;
 // linear solver chosen, so that only the appropriate data (upper triangle,
 // lower triangle, or else) is constructed.
 
-enum LinearSolverType { kFactorHighsType = 1, kUpLookingType };
+enum LinearSolverType {
+  kFactorHighsType = 1,
+  kUpLookingType,
+  kGtluType,
+  kReducedType
+};
 
 struct FactorInfo {
   // Pivots before regularisation, expected positive: the x pivots of the
@@ -118,12 +123,20 @@ class LinearSolver {
   // Drop bad pivots in the next factorisations, instead of perturbing them.
   // Does nothing if canDropPivots is false.
   virtual void dropBadPivots() {}
+
+  // Move to a factorisation that loses less accuracy, for this and the next
+  // matrices, if there is one: the matrix must then be factorised again.
+  // kOtherSolver means that FactorHighs is a better choice.
+  enum class Safer { kNone, kRefactorise, kOtherSolver };
+  virtual Safer saferFactorisation() { return Safer::kNone; }
 };
 
 inline std::string LinearSolverTypeToString(LinearSolverType t) {
   static const std::map<LinearSolverType, std::string> type_map{
       {kFactorHighsType, "FactorHighs"},
       {kUpLookingType, "UpLooking"},
+      {kGtluType, "Gtlu"},
+      {kReducedType, "Reduced"},
   };
 
   auto found = type_map.find(t);

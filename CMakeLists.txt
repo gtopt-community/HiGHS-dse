@@ -149,11 +149,13 @@ endif()
 option(HIPO "Build HIPO" OFF)
 message(STATUS "Build HIPO: ${HIPO}")
 
-# ---- Pluggable LU backend: gtopt-lu (gtlu) ----
-option(HIGHS_WITH_GTLU "Build the gtopt-lu (gtlu) sparse LU backend" OFF)
+# ---- Pluggable LU backend: gtlu ----
+option(HIGHS_WITH_GTLU "Build the gtlu sparse LU backend" OFF)
 message(STATUS "HIGHS_WITH_GTLU: ${HIGHS_WITH_GTLU}")
 set(GTLU_SOURCE_DIR "" CACHE PATH
-    "Local gtopt-lu checkout to build instead of the pinned FetchContent commit")
+    "Local gtlu checkout to build instead of the pinned FetchContent commit")
+option(HIGHS_GTLU_FIND_PACKAGE
+       "Use an installed gtlu (find_package) instead of building it" OFF)
 if(HIGHS_WITH_GTLU)
   set(GTLU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(GTLU_BUILD_BENCH OFF CACHE BOOL "" FORCE)
@@ -166,24 +168,33 @@ if(HIGHS_WITH_GTLU)
       message(FATAL_ERROR
         "GTLU_SOURCE_DIR='${GTLU_SOURCE_DIR}' does not contain CMakeLists.txt")
     endif()
-    message(STATUS "gtopt-lu: using local checkout ${GTLU_SOURCE_DIR}")
+    message(STATUS "gtlu: using local checkout ${GTLU_SOURCE_DIR}")
     add_subdirectory("${GTLU_SOURCE_DIR}"
-                     "${CMAKE_BINARY_DIR}/_deps/gtopt-lu-build")
+                     "${CMAKE_BINARY_DIR}/_deps/gtlu-build")
+  elseif(HIGHS_GTLU_FIND_PACKAGE)
+    find_package(gtlu 0.5 CONFIG REQUIRED)
+    get_target_property(_gtlu_inc gtlu::gtlu INTERFACE_INCLUDE_DIRECTORIES)
+    find_file(_gtlu_qd gtlu/quasi_definite.hpp PATHS ${_gtlu_inc}
+              NO_DEFAULT_PATH NO_CACHE)
+    if(NOT _gtlu_qd)
+      message(FATAL_ERROR "The installed gtlu ${gtlu_VERSION} has no "
+        "gtlu/quasi_definite.hpp (LDL^T of HiPO)")
+    endif()
   else()
     include(FetchContent)
     FetchContent_Declare(
-      gtopt_lu
-      GIT_REPOSITORY https://github.com/gtopt-community/gtopt-lu.git
-      # Tag v0.4.0
-      GIT_TAG fb7e9ba1a6b67b76cd49b128f973e667fc54143b
+      gtlu
+      GIT_REPOSITORY https://github.com/gtopt-community/gtlu.git
+      # v0.5.0 and the quasi-definite LDL^T
+      GIT_TAG 3a0f9bd4888cbeaeae35dcb843721ad18fc9399c
     )
-    FetchContent_MakeAvailable(gtopt_lu)
+    FetchContent_MakeAvailable(gtlu)
   endif()
   set(BUILD_SHARED_LIBS "${_highs_saved_build_shared_libs}")
   unset(_highs_saved_build_shared_libs)
-  if(NOT TARGET gtopt-lu::gtlu)
+  if(NOT TARGET gtlu::gtlu)
     message(FATAL_ERROR
-      "HIGHS_WITH_GTLU=ON but target gtopt-lu::gtlu was not created")
+      "HIGHS_WITH_GTLU=ON but target gtlu::gtlu was not created")
   endif()
 endif()
 # ---- End pluggable LU backend ----

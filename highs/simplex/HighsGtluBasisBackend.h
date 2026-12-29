@@ -6,7 +6,7 @@
 /*                                                                       */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 /**@file simplex/HighsGtluBasisBackend.h
- * @brief gtopt-lu (gtlu::BasisLu) hypersparse basis LU backend for HiGHS
+ * @brief gtlu (gtlu::BasisLu) hypersparse basis LU backend for HiGHS
  */
 #ifndef SIMPLEX_HIGHS_GTLUBASISBACKEND_H_
 #define SIMPLEX_HIGHS_GTLUBASISBACKEND_H_

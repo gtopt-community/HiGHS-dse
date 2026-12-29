@@ -71,6 +71,26 @@ Known limit of `v1`: on a few small LPs with badly scaled coefficients (5 of
 4000 random ones) a NaN in the direction ends the solve with an error;
 `adaptive` solves them.
 
+LDL^T of HiPO (`adaptive` engine, not in a release yet): `hipo_ldlt_backend` (default
+**native**: FactorHighs) = `gtlu` uses gtlu, in a build with
+`-DHIGHS_WITH_GTLU=ON`. It eliminates the columns of the augmented system with
+at most 4 entries before the analyse phase, and factorises what is left with
+1x1 and 2x2 pivots; results do not depend on the number of threads. Refinement
+uses the matrix without the pivots that gtlu replaces. If it leaves the first
+direction of an iteration with a blockwise error above 1e-12, or a componentwise
+error above 1e-6, the direction is computed again with a factorisation in
+double-double (logged with `log_dev_level` = 1), and the next factorisation is
+plain again; where that fails again and again, double-double stays for longer. If the factor needs more than 3e9 operations, there is no
+double-double, and FactorHighs takes over from the first direction with an error
+above 1e-6 on.
+`auto` uses gtlu when at least half of the columns have at most 4 entries, the
+reduced system has at least 4000 rows and the factor at most a fifth of the
+entries of a dense Cholesky factor of the normal equations. The rule is symbolic: no times are measured.
+`hipo_double_double_retry` (default **off**; same build) does this for FactorHighs:
+from the first direction with an error above 1e-6 on, gtlu factorises in
+double-double, below the same number of operations. If that fails, or the
+iterations stop making progress, FactorHighs comes back.
+
 Crossover shortcut (`adaptive` engine; since dse.5, on by default except in
 dse.10): when HiPO stops optimal but its infeasibility after dropping to
 complementarity is above `start_crossover_tolerance`, IPX iterates (with its

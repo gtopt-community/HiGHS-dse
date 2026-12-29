@@ -1701,7 +1701,7 @@ TEST_CASE("LuBackend-gtlu-basis-row-ep-after-deleted-rows",
 #endif
 
 #ifdef HIGHS_WITH_GTLU
-// GTLU_EXPECTED_VERSION is the version of the gtopt-lu project that was built
+// GTLU_EXPECTED_VERSION is the version of the gtlu project that was built
 TEST_CASE("LuBackend-gtlu-version", "[highs_lu_backend]") {
   const std::string version = GTLU_EXPECTED_VERSION;
   REQUIRE(!version.empty());

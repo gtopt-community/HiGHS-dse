@@ -108,7 +108,7 @@ bool resolveHighsLuConfig(const HighsOptions& options, bool for_crossover,
 
 std::string describeHighsLuBackend(const HighsLuConfig& config);
 
-// Version of the gtopt-lu library that is linked in; empty without it
+// Version of the gtlu library that is linked in; empty without it
 std::string highsGtluVersion();
 
 class HighsLuBackend {

@@ -202,6 +202,9 @@ void passLpSolverOptions(Highs& lp_solver, const HighsOptions& options) {
   lp_solver.setOptionValue("hipo_parallel_type", options.hipo_parallel_type);
   lp_solver.setOptionValue("hipo_ordering", options.hipo_ordering);
   lp_solver.setOptionValue("hipo_factor", options.hipo_factor);
+  lp_solver.setOptionValue("hipo_ldlt_backend", options.hipo_ldlt_backend);
+  lp_solver.setOptionValue("hipo_double_double_retry",
+                           options.hipo_double_double_retry);
   lp_solver.setOptionValue("hipo_block_size", options.hipo_block_size);
   lp_solver.setOptionValue("hipo_parallel_force", options.hipo_parallel_force);
   lp_solver.setOptionValue("hipo_parallel_forbid",

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iostream>
 
+#include "GtluSolver.h"
 #include "UpLookingSolver.h"
 #include "ipm/IpxWrapper.h"
 #include "ipm/hipo/auxiliary/Logger.h"
@@ -107,6 +108,8 @@ void Solver::setOptions(const HighsOptions& highs_options) {
   options_.nla = highs_options.hipo_system;
   options_.ordering = highs_options.hipo_ordering;
   options_.factor = highs_options.hipo_factor;
+  options_.ldlt_backend = highs_options.hipo_ldlt_backend;
+  options_.double_double_retry = highs_options.hipo_double_double_retry;
   options_.block_size = highs_options.hipo_block_size;
   options_.random_seed = highs_options.random_seed + 42;
   chooseAllowedParallelism(highs_options);
@@ -157,6 +160,9 @@ void Solver::reset() {
   dinf_window_.clear();
 
   LS_.reset();
+  native_solver_.reset();
+  retry_kkt_.reset();
+  retried_ = false;
   it_.reset();
 }
 
@@ -242,7 +248,14 @@ isFailure Solver::initialise() {
 
   chooseNumberOfCorrectors();
 
-  if (startingPoint()) return true;
+  if (startingPoint()) {
+    // try again with FactorHighs if the LDL^T backend failed
+    if (!info_.error || !usesLdltBackend() || control_.timeLimitReached() ||
+        !switchToMultifrontal())
+      return true;
+    info_.error = kOk;
+    if (startingPoint()) return true;
+  }
 
   it_->residual1234();
   it_->computeMu();
@@ -365,6 +378,37 @@ isFailure Solver::predictor() {
   residualNorms(it_->history.back().res_norm_before);
 
   if (solveNewtonSystem(it_->delta)) return true;
+
+  // If refinement leaves the first direction inaccurate, compute it again with
+  // a factorisation that loses less, if the linear solver has one. The LDL^T
+  // backends can go back to the cheaper one later, so they do it whenever the
+  // blockwise error does not reach the tolerance of refinement.
+  IterationRecord& record = it_->history.back();
+  LinearSolver::Safer safer = LinearSolver::Safer::kNone;
+  const bool inaccurate = record.cw_error > kInaccurateSolveTol;
+  if (inaccurate ||
+      (usesLdltBackend() && record.bw_error > controls_.refine_tol)) {
+    safer = LS_->saferFactorisation();
+    if (!inaccurate && safer == LinearSolver::Safer::kOtherSolver)
+      safer = LinearSolver::Safer::kNone;
+    if (safer == LinearSolver::Safer::kNone && retryInDoubleDouble())
+      safer = LinearSolver::Safer::kRefactorise;
+  }
+  if (safer != LinearSolver::Safer::kNone) {
+    std::stringstream log_stream;
+    log_stream << "Safer factorisation, componentwise error "
+               << sci(record.cw_error, 0, 1) << ", blockwise "
+               << sci(record.bw_error, 0, 1) << "\n";
+    record.messages += log_stream.str();
+    logger_.printInfo("%s", log_stream.str().c_str());
+    if (safer == LinearSolver::Safer::kRefactorise)
+      LS_->clear();
+    else if (!switchToMultifrontal())
+      return true;
+    record.cw_error = 0.0;
+    record.bw_error = 0.0;
+    if (solveNewtonSystem(it_->delta)) return true;
+  }
 
   info_.times[kPredictorTime] += clock.stop();
   return false;
@@ -1664,6 +1708,9 @@ void Solver::runDiagnostics() {
   SolverCapabilities capabilities;
   capabilities.can_switch = LS_ && LS_->type() == kUpLookingType &&
                             options_.factor == kHighsChooseString;
+  // The LDL^T backends pivot as FactorHighs does, so they first take the
+  // actions that it would
+  capabilities.can_switch_last = usesLdltBackend();
   capabilities.can_drop_pivots =
       LS_ && LS_->canDropPivots() && options_.nla == kHipoNormalEqString;
   capabilities.can_decrease_reg = controls_.reg_p_scale > 1.0;
@@ -1745,6 +1792,13 @@ shouldTerminate Solver::applyAction(IterationRecord& record) {
       break;
 
     case RecoveryAction::kSwitchFactorisation:
+      if (LS_->saferFactorisation() == LinearSolver::Safer::kRefactorise) {
+        LS_->clear();
+        it_->diagnostics.clear(iter_);
+        logger_.printInfo("Safer factorisation because of no progress\n");
+        log_stream << "Applied safer factorisation\n";
+        break;
+      }
       // proposed only if possible; otherwise give up, as for stop
       if (!switchToMultifrontal()) {
         record.messages += "Could not apply switch, applied stop\n";
@@ -1997,7 +2051,86 @@ void Solver::resetToBestIter(Int iter, bool print) {
   if (did_reset && print) printOutput(true);
 }
 
+bool Solver::usesLdltBackend() const {
+  return LS_ && (LS_->type() == kGtluType || LS_->type() == kReducedType);
+}
+
+isSuccess Solver::retryInDoubleDouble() {
+#ifdef HIGHS_WITH_GTLU
+  if (!options_.double_double_retry || retried_ || usesLdltBackend())
+    return false;
+  retried_ = true;
+  // the native factorisation may use the normal equations
+  retry_kkt_.reset(new KktMatrix(model_, controls_, info_, logger_, options_));
+  std::unique_ptr<GtluSolver> solver(
+      new GtluSolver(GtluSolver::Engine::kGtlu, *retry_kkt_, options_, model_,
+                     controls_, info_, *it_, logger_, control_));
+  if (solver->setup() ||
+      solver->saferFactorisation() != LinearSolver::Safer::kRefactorise) {
+    solver.reset();
+    retry_kkt_.reset();
+    return false;
+  }
+  solver->alwaysDoubleDouble();
+  native_solver_ = std::move(LS_);
+  native_nla_ = options_.nla;
+  LS_ = std::move(solver);
+  options_.nla = kHipoAugmentedString;
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool Solver::initialiseLdltBackend() {
+#ifdef HIGHS_WITH_GTLU
+  const std::string& backend = options_.ldlt_backend;
+  if (backend == kHipoLdltNative) return false;
+  const bool is_auto = backend == kHipoLdltAuto;
+
+  // the backends factorise the augmented system
+  if (options_.nla == kHipoNormalEqString) {
+    if (!is_auto)
+      logger_.printw(
+          "Option hipo_ldlt_backend is ignored with normal equations\n");
+    return false;
+  }
+  auto useFactorHighs = [&]() {
+    logger_.print("%sFactorHighs (auto)\n", textline("LDL^T backend:").c_str());
+    LS_.reset();
+    kkt_->freeASmemory();
+    return false;
+  };
+  if (is_auto && !GtluSolver::preferred(model_)) return useFactorHighs();
+
+  std::unique_ptr<GtluSolver> solver(new GtluSolver(
+      backend == kHipoLdltNativeReduced ? GtluSolver::Engine::kFactorHighs
+                                        : GtluSolver::Engine::kGtlu,
+      *kkt_, options_, model_, controls_, info_, *it_, logger_, control_));
+  info_.error = solver->setup();
+  if (info_.error) {
+    if (control_.timeLimitReached()) return true;
+    logger_.printw("LDL^T backend %s failed to analyse, using FactorHighs\n",
+                   backend.c_str());
+    info_.error = kOk;
+    kkt_->freeASmemory();
+    return false;
+  }
+  if (is_auto && solver->denseFactor()) return useFactorHighs();
+  solver->printSetup();
+  LS_ = std::move(solver);
+  options_.nla = kHipoAugmentedString;
+  LS_->checkMemory();
+  LS_->clear();
+  return true;
+#else
+  return false;
+#endif
+}
+
 isFailure Solver::initialiseLinearSolver() {
+  if (initialiseLdltBackend()) return info_.error;
+
   LS_.reset(new FactorHighsSolver(*kkt_, options_, model_, controls_, info_,
                                   *it_, logger_, control_));
   info_.error = LS_->setup();
@@ -2038,11 +2171,30 @@ isFailure Solver::initialiseLinearSolver() {
 }
 
 isSuccess Solver::switchToMultifrontal() {
-  if (LS_->type() != kUpLookingType || options_.factor != kHighsChooseString)
+  const bool from_backend = usesLdltBackend();
+  if (native_solver_) {
+    // the native factorisation goes on with the system it had
+    logger_.print("Switching from double-double back to the native LDL^T\n");
+    LS_ = std::move(native_solver_);
+    options_.nla = native_nla_;
+    retry_kkt_.reset();
+    LS_->clear();
+    it_->diagnostics.clear(iter_);
+    info_.error = kOk;
+    return true;
+  }
+  if (!from_backend &&
+      (LS_->type() != kUpLookingType || options_.factor != kHighsChooseString))
     return false;
 
   LS_.reset(new FactorHighsSolver(*kkt_, options_, model_, controls_, info_,
                                   *it_, logger_, control_));
+  if (from_backend) {
+    // FactorHighs has not analysed the system yet
+    logger_.print("Switching LDL^T backend to FactorHighs\n");
+    if (LS_->setup()) return false;
+    LS_->checkMemory();
+  }
   LS_->clear();
   it_->diagnostics.clear(iter_);
   info_.error = kOk;
@@ -2060,6 +2212,8 @@ Int64 baseMemoryBytes(const Model& model, const Iterate* it,
 Int64 Solver::heldBytes() const {
   Int64 bytes = baseMemoryBytes(model_, it_.get(), kkt_.get());
   if (LS_) bytes += LS_->heldBytes();
+  if (retry_kkt_) bytes += retry_kkt_->heldBytes();
+  if (native_solver_) bytes += native_solver_->heldBytes();
   return bytes;
 }
 
