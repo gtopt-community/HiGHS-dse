@@ -93,14 +93,18 @@ iterations stop making progress, FactorHighs comes back.
 
 When `hipo_ldlt_backend` = `gtlu` or `auto` helps. Measured on dse.8
 against `native` (`adaptive` engine); only the last row was repeated on
-dse.11. IPM time is that of HiPO without crossover. The machine was shared, so
-differences of a few per cent mean nothing.
+dse.11. The machine was shared, so there is one rule for all times: only
+repetitions in which other work disturbed none of the variants count; the
+median per LP is taken, then the sum; an LP without such a repetition has no
+valid time and is left out. Cycles are user CPU cycles of the whole solve,
+median of all repetitions of every LP; they vary by 8 to 18 % with the load.
+IPM time is that of HiPO without crossover.
 
 | LPs | threads | effect |
 |---|---|---|
-| 79 LPs of power systems and MIPLIB, used during development | 4 | IPM 307 s instead of 442 s in total |
-| 12 of them, unit commitment relaxations of one day | 4 | IPM 167 s instead of 217 s |
-| 33 other power system LPs, not used before | 4 | IPM 50 s instead of 85 s, whole solve 89 s instead of 127 s; 27 are faster and 4 slower, one of them 1.6 times |
+| 79 LPs of power systems and MIPLIB, used during development | 4 | 28 % fewer cycles in total, fewer on 61 of the 79; on the 64 with a valid time, IPM 181 s instead of 244 s, whole solve 278 s instead of 388 s |
+| 12 of them, unit commitment relaxations of one day | 4 | 29 % fewer cycles in total, fewer on all 12; only 4 have a valid time: IPM 65 s instead of 72 s, less on 2 of the 4 |
+| 36 other power system LPs, not used before | 4 | on the 33 with a valid time, IPM 50 s instead of 85 s, whole solve 89 s instead of 127 s; IPM is faster on 27 and slower on 4, on one of them 1.6 times |
 | 3 unit commitment relaxations of one day | 1 | **slower**: 13 to 15 % more CPU cycles |
 | 2 unit commitment relaxations of 168 hours, 0.8 million rows | 4 | **no gain**: cycles of the whole solve 9 % lower on one, 1 % higher on the other; on dse.11 9 % lower and 4 % higher |
 
