@@ -171,7 +171,7 @@ tolerance. Before, equality rows that are dependent but for rounding of their
 data could make an LP, or a MIP node, infeasible. A proof that is exact but for
 the rounding of its multipliers is used only if the solve would end "Unknown".
 An LP found infeasible by presolve, or after it, is confirmed on the original
-LP: this can take a second solve, which
+LP: this can take a second solve, without costs, which
 `confirm_presolve_infeasible` (default **on**) switches off. An LP that is
 infeasible by less than the tolerance ends "Optimal" or "Unknown". MIP presolve
 still has no such check.

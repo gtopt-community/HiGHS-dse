@@ -2092,9 +2092,24 @@ bool Highs::lpConfirmInfeasible(OptimizeModelContext& context) {
   HighsUndoStack options_undo;
   options_undo.set(options_.solver, kSimplexString);
   options_undo.set(options_.simplex_strategy, kSimplexStrategyDual);
-  const bool error =
-      lpSolveOriginal(context, lp, "Original LP",
-                      "Solving the original LP to confirm infeasibility");
+  // The costs don't matter for infeasibility, and without them the logical
+  // basis is dual feasible, so far fewer iterations are needed. They are only
+  // used if there is no proof
+  const HighsStatus status = context.status;
+  std::vector<double> col_cost(lp.num_col_, 0.0);
+  lp.col_cost_.swap(col_cost);
+  bool error = lpSolveOriginal(
+      context, lp, "Original LP without costs",
+      "Solving the original LP without costs to confirm infeasibility");
+  lp.col_cost_.swap(col_cost);
+  if (!error && model_status_ != HighsModelStatus::kInfeasible) {
+    ekk_instance_.clear();
+    setHighsModelStatusAndClearSolutionAndBasis(HighsModelStatus::kNotset);
+    context.status = status;
+    error = lpSolveOriginal(context, lp, "Original LP",
+                            "Infeasibility not confirmed: solving the "
+                            "original LP");
+  }
   options_undo.reset();
   if (!error && model_status_ == HighsModelStatus::kInfeasible) {
     // Confirmed: return as if the LP had not been solved
