@@ -246,6 +246,8 @@ void KKTSolverBasis::DropPrimal(Iterate* iterate, Info* info) {
     }
 
     while (!candidates.empty()) {
+        if ((info->errflag = control_.InterruptCheck()) != 0)
+            return;
         Int jb = candidates.back();
         Int p = basis_.PositionOf(jb);
         assert(p >= 0);
@@ -345,6 +347,8 @@ void KKTSolverBasis::DropDual(Iterate* iterate, Info* info) {
     }
 
     while (!candidates.empty()) {
+        if ((info->errflag = control_.InterruptCheck()) != 0)
+            return;
         Int jn = candidates.back();
         // Pivot jn into the basis if volume increases sufficiently.
         const double s = colscale_[jn];

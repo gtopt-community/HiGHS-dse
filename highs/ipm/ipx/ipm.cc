@@ -220,6 +220,12 @@ void IPM::Driver(KKTSolver* kkt, Iterate* iterate, Info* info) {
 	// perform centring steps
 	bool centring_complete = false;
 	for (int ii = 0; ii < control_.maxCentringSteps(); ++ii) {
+	  const Int interrupt = control_.InterruptCheck(info->iter);
+	  if (interrupt) {
+	    info->status_ipm = interrupt == IPX_ERROR_time_interrupt ?
+	      IPX_STATUS_time_limit : IPX_STATUS_user_interrupt;
+	    return;
+	  }
 	  // compute centring step
 	  Centring(step, mu_frozen);
 	  

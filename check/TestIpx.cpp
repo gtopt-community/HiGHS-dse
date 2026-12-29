@@ -599,3 +599,53 @@ TEST_CASE("ipx-direction-without-progress", "[highs_ipx]") {
     REQUIRE(std::isfinite(iterate.complementarity()));
   }
 }
+
+TEST_CASE("ipx-interrupt-at-each-check", "[highs_ipx]") {
+  // The interrupt is checked in each iteration of the IPM and of its centring,
+  // and in crossover. An interrupt at any check ends the solve.
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("solver", kIpxString);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.readModel(std::string(HIGHS_DIR) + "/check/instances/adlittle.mps");
+  std::vector<HighsInt> iterations;
+  HighsInt stop_at = -1;
+  bool stopped = false;
+  h.setCallback([&](int, const std::string&, const HighsCallbackOutput* out,
+                    HighsCallbackInput* in, void*) {
+    REQUIRE(!stopped);
+    stopped = HighsInt(iterations.size()) == stop_at;
+    in->user_interrupt = stopped;
+    iterations.push_back(out->ipm_iteration_count);
+  });
+  h.startCallback(kCallbackIpmInterrupt);
+  for (const bool centring : {false, true}) {
+    CAPTURE(centring);
+    h.setOptionValue("run_centring", centring);
+    h.setOptionValue("run_crossover",
+                     centring ? kHighsOffString : kHighsOnString);
+    iterations.clear();
+    stop_at = -1;
+    stopped = false;
+    h.clearSolver();
+    h.run();
+    const std::vector<HighsInt> all = iterations;
+    const HighsInt num_iter = h.getInfo().ipm_iteration_count;
+    REQUIRE(num_iter > 0);
+    for (HighsInt iter = 0; iter < num_iter; ++iter)
+      REQUIRE(std::count(all.begin(), all.end(), iter) > 0);
+    // The checks of crossover have no iteration count
+    if (!centring) REQUIRE(all.back() == -1);
+    const HighsInt num_check = all.size();
+    for (HighsInt k = 0; k < num_check; k += 1 + num_check / 40) {
+      CAPTURE(k, num_check);
+      iterations.clear();
+      stop_at = k;
+      stopped = false;
+      h.clearSolver();
+      h.run();
+      REQUIRE(stopped);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kInterrupt);
+    }
+  }
+}
