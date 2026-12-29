@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -2069,5 +2070,108 @@ TEST_CASE("test-hipo-double-swap", "[highs_hipo]") {
     REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
     REQUIRE(std::fabs(highs.getInfo().objective_function_value -
                       1419.10341768) < 1e-4);
+  }
+}
+
+// Access to the private members of hipo::Solver that the next test needs. The
+// arguments of an explicit instantiation are not subject to access checks.
+namespace {
+template <typename Tag, typename Tag::type member>
+struct SolverAccess {
+  friend typename Tag::type access(Tag) { return member; }
+};
+#define HIPO_SOLVER_ACCESS(tag, member_type, member) \
+  struct tag {                                       \
+    using type = member_type hipo::Solver::*;        \
+    friend type access(tag);                         \
+  };                                                 \
+  template struct SolverAccess<tag, &hipo::Solver::member>;
+HIPO_SOLVER_ACCESS(SolverModel, hipo::Model, model_)
+HIPO_SOLVER_ACCESS(SolverIterate, std::unique_ptr<hipo::Iterate>, it_)
+HIPO_SOLVER_ACCESS(SolverInfo, hipo::Info, info_)
+HIPO_SOLVER_ACCESS(SolverControlsTag, hipo::SolverControls, controls_)
+HIPO_SOLVER_ACCESS(SolverNumCol, hipo::Int, n_)
+HIPO_SOLVER_ACCESS(SolverAlphaPrimal, double, alpha_primal_)
+HIPO_SOLVER_ACCESS(SolverAlphaDual, double, alpha_dual_)
+#undef HIPO_SOLVER_ACCESS
+struct SolverStepSizes {
+  using type = void (hipo::Solver::*)();
+  friend type access(SolverStepSizes);
+};
+template struct SolverAccess<SolverStepSizes, &hipo::Solver::stepSizes>;
+}  // namespace
+
+TEST_CASE("test-hipo-step-within-boundary", "[highs_hipo]") {
+  // One component blocks the primal step and another one the dual step. All
+  // other complementarity products are zero, so the target of the Mehrotra
+  // heuristic is negligible, and the step that reaches it is the exact step to
+  // the boundary. The step must stay within the damped step to the boundary,
+  // otherwise rounding can make the blocking component negative.
+  const HighsInt num_col = 1000;
+  const double damp = 1.0 - 1e3 * std::numeric_limits<double>::epsilon();
+
+  for (const bool lower : {true, false}) {
+    HighsLp lp;
+    lp.num_col_ = num_col;
+    lp.num_row_ = 1;
+    lp.col_cost_.assign(num_col, 1.0);
+    lp.col_lower_.assign(num_col, lower ? 0.0 : -kHighsInf);
+    lp.col_upper_.assign(num_col, lower ? kHighsInf : 0.0);
+    lp.row_lower_ = {1.0};
+    lp.row_upper_ = {1.0};
+    lp.a_matrix_.format_ = MatrixFormat::kColwise;
+    lp.a_matrix_.num_col_ = num_col;
+    lp.a_matrix_.num_row_ = 1;
+    lp.a_matrix_.start_.resize(num_col + 1);
+    for (HighsInt i = 0; i <= num_col; ++i) lp.a_matrix_.start_[i] = i;
+    lp.a_matrix_.index_.assign(num_col, 0);
+    lp.a_matrix_.value_.assign(num_col, 1.0);
+
+    hipo::Solver solver;
+    REQUIRE(solver.load(lp, HighsHessian()) == 0);
+    hipo::Model& model = solver.*access(SolverModel());
+    REQUIRE(model.n() == num_col);
+    solver.*access(SolverNumCol()) = model.n();
+    std::unique_ptr<hipo::Iterate>& it = solver.*access(SolverIterate());
+    it.reset(new hipo::Iterate(model, solver.*access(SolverInfo()),
+                               solver.*access(SolverControlsTag())));
+
+    std::vector<double>& x = lower ? it->xl : it->xu;
+    std::vector<double>& z = lower ? it->zl : it->zu;
+    std::vector<double>& dx = lower ? it->delta.xl : it->delta.xu;
+    std::vector<double>& dz = lower ? it->delta.zl : it->delta.zu;
+
+    HighsRandom random(1);
+    HighsInt num_negative = 0;
+    HighsInt num_beyond = 0;
+    HighsInt num_short = 0;
+    for (HighsInt draw = 0; draw < 2000; ++draw) {
+      it->clearIter();
+      it->delta.clear();
+      x[0] = 1.0 + random.fraction();
+      z[0] = 1.0 + random.fraction();
+      x[1] = 1.0 + random.fraction();
+      z[1] = 1.0 + random.fraction();
+      dx[0] = -x[0] * (1.5 + random.fraction());
+      dz[1] = -z[1] * (1.5 + random.fraction());
+      const double safe_primal = -(x[0] * damp) / dx[0];
+      const double safe_dual = -(z[1] * damp) / dz[1];
+
+      (solver.*access(SolverStepSizes()))();
+      const double alpha_primal = solver.*access(SolverAlphaPrimal());
+      const double alpha_dual = solver.*access(SolverAlphaDual());
+
+      // a few units of rounding, far below the damping of 1000 units
+      const double slack = 1.0 + 8 * std::numeric_limits<double>::epsilon();
+      if (alpha_primal > safe_primal * slack || alpha_dual > safe_dual * slack)
+        ++num_beyond;
+      if (alpha_primal < 0.9 * safe_primal || alpha_dual < 0.9 * safe_dual)
+        ++num_short;
+      it->makeStep(alpha_primal, alpha_dual);
+      if (x[0] < 0.0 || z[1] < 0.0) ++num_negative;
+    }
+    REQUIRE(num_negative == 0);
+    REQUIRE(num_beyond == 0);
+    REQUIRE(num_short == 0);
   }
 }
