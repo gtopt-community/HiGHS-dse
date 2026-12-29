@@ -91,6 +91,28 @@ from the first direction with an error above 1e-6 on, gtlu factorises in
 double-double, below the same number of operations. If that fails, or the
 iterations stop making progress, FactorHighs comes back.
 
+When `hipo_ldlt_backend` = `gtlu` or `auto` helps. Measured on dse.8
+against `native` (`adaptive` engine); only the last row was repeated on
+dse.11. IPM time is that of HiPO without crossover. The machine was shared, so
+differences of a few per cent mean nothing.
+
+| LPs | threads | effect |
+|---|---|---|
+| 79 LPs of power systems and MIPLIB, used during development | 4 | IPM 307 s instead of 442 s in total |
+| 12 of them, unit commitment relaxations of one day | 4 | IPM 167 s instead of 217 s |
+| 33 other power system LPs, not used before | 4 | IPM 50 s instead of 85 s, whole solve 89 s instead of 127 s; 27 are faster and 4 slower, one of them 1.6 times |
+| 3 unit commitment relaxations of one day | 1 | **slower**: 13 to 15 % more CPU cycles |
+| 2 unit commitment relaxations of 168 hours, 0.8 million rows | 4 | **no gain**: cycles of the whole solve 9 % lower on one, 1 % higher on the other; on dse.11 9 % lower and 4 % higher |
+
+- It helps small and medium LPs with 4 threads, and it helps accuracy: on the
+  one-day relaxations with 1 thread 2 or 3 directions stay inaccurate instead
+  of 31 to 41. One LP on which `native` stops making progress is solved.
+- It does not help LPs whose factor needs more than 3e9 operations. There
+  FactorHighs takes over at the first inaccurate direction (iterations 44 and
+  30 of the two 168-hour relaxations on dse.8), and most of the solve is `native`.
+- With 1 thread, compare on your own LPs first.
+- It is not faster on every LP, so `native` stays the default.
+
 Crossover shortcut (`adaptive` engine; since dse.5, on by default except in
 dse.10): when HiPO stops optimal but its infeasibility after dropping to
 complementarity is above `start_crossover_tolerance`, IPX iterates (with its

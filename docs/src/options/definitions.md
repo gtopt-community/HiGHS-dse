@@ -490,7 +490,7 @@
 - Default: "choose"
 
 ## [hipo\_ldlt\_backend](@id option-hipo-ldlt-backend)
-- LDL^T of HiPO (adaptive engine): "native", "gtlu" (gtlu, on a partially reduced augmented system; requires HIGHS\_WITH\_GTLU=ON) or "auto". "native\_reduced" is for tests
+- LDL^T of HiPO (adaptive engine): "native", "gtlu" (gtlu, on a partially reduced augmented system; requires HIGHS\_WITH\_GTLU=ON) or "auto". It can help small and medium LPs with several threads, and the accuracy of the solves; it does not help LPs with very large factors, and can be slower with 1 thread. "native\_reduced" is for tests
 - Type: string
 - Default: "native"
 
