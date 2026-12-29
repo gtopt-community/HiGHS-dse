@@ -532,6 +532,50 @@ TEST_CASE("highs-callback-ipm-interrupt", "[highs_callback]") {
   highs.resetThreadScheduler(true);
 }
 
+TEST_CASE("highs-callback-interrupt-not-kept", "[highs_callback]") {
+  // A callback that sets the interrupt in one run and never resets it doesn't
+  // stop the next run
+  struct Case {
+    std::string solver;
+    std::string model;
+    int callback_type;
+  };
+  std::vector<Case> cases = {
+      {kSimplexString, "adlittle", kCallbackSimplexInterrupt},
+      {kIpxString, "adlittle", kCallbackIpmInterrupt},
+      {kHiPdlpString, "adlittle", kCallbackPdlpInterrupt},
+      {kHighsChooseString, "flugpl", kCallbackMipInterrupt}};
+#ifdef HIPO
+  cases.push_back({kHipoString, "adlittle", kCallbackIpmInterrupt});
+#endif
+  for (const Case& test : cases) {
+    CAPTURE(test.solver, test.model);
+    Highs highs;
+    highs.setOptionValue("output_flag", dev_run);
+    highs.setOptionValue("solver", test.solver);
+    highs.setOptionValue("presolve", kHighsOffString);
+    REQUIRE(highs.readModel(std::string(HIGHS_DIR) + "/check/instances/" +
+                            test.model + ".mps") == HighsStatus::kOk);
+    bool interrupt = true;
+    HighsInt num_call = 0;
+    highs.setCallback([&](int, const std::string&, const HighsCallbackOutput*,
+                          HighsCallbackInput* data_in, void*) {
+      num_call++;
+      if (interrupt) data_in->user_interrupt = true;
+    });
+    highs.startCallback(test.callback_type);
+    REQUIRE(highs.run() == HighsStatus::kWarning);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kInterrupt);
+    interrupt = false;
+    num_call = 0;
+    highs.clearSolver();
+    REQUIRE(highs.run() == HighsStatus::kOk);
+    REQUIRE(highs.getModelStatus() == HighsModelStatus::kOptimal);
+    REQUIRE(num_call > 0);
+    highs.resetThreadScheduler(true);
+  }
+}
+
 TEST_CASE("highs-callback-pdlp-interrupt", "[highs_callback]") {
   std::string filename =
       std::string(HIGHS_DIR) + "/check/instances/adlittle.mps";

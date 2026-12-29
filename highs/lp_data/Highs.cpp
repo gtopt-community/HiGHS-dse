@@ -1283,6 +1283,8 @@ HighsStatus Highs::presolve() {
 
 HighsStatus Highs::run() {
   this->logHeader();
+  // An interrupt set by the callback in a previous run must not stop this one
+  this->callback_.data_in.user_interrupt = false;
   // Level 0 of Highs::run()
   // Action the file operations associated with running HiGHS, and
   // call Highs::runFromUserScaling()
