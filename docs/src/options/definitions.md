@@ -489,6 +489,16 @@
 - Type: string
 - Default: "choose"
 
+## [hipo\_ldlt\_backend](@id option-hipo-ldlt-backend)
+- LDL^T of HiPO (adaptive engine): "native", "gtlu" (gtlu, on a partially reduced augmented system; requires HIGHS\_WITH\_GTLU=ON) or "auto". It can help small and medium LPs with several threads, and the accuracy of the solves; it does not help LPs with very large factors, and can be slower with 1 thread. "native\_reduced" is for tests
+- Type: string
+- Default: "native"
+
+## [hipo\_double\_double\_retry](@id option-hipo-double-double-retry)
+- HiPO (adaptive engine), native LDL^T: from the first inaccurate direction on, factorise in double-double with gtlu, unless the factor needs too many operations. Requires HIGHS\_WITH\_GTLU=ON
+- Type: boolean
+- Default: "false"
+
 ## [hipo\_block\_size](@id option-hipo-block-size)
 - Block size for dense linear algebra within HiPO
 - Type: integer

@@ -108,6 +108,11 @@ Recovery::ProposedAction Recovery::proposeAction(
         available(RecoveryAction::kIncreaseReg, capabilities))
       action = RecoveryAction::kIncreaseReg;
 
+    if (action == RecoveryAction::kTerminate && report.stagnation() &&
+        capabilities.can_switch_last &&
+        timesProposed(RecoveryAction::kSwitchFactorisation) == 0)
+      action = RecoveryAction::kSwitchFactorisation;
+
     // a short step alone is not enough to stop
     if (action == RecoveryAction::kTerminate && !report.stagnation())
       action = RecoveryAction::kNone;

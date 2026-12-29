@@ -3558,7 +3558,7 @@ static bool setNonDefaultOption(Highs& h, const OptionRecord& record) {
       const auto& r = static_cast<const OptionRecordString&>(record);
       for (const std::string value :
            {"gtlu_basis", "highs", "btf_amd", "pf", "normaleq", "tree", "amd",
-            "uplooking", kHipoEngineAdaptive.c_str()})
+            "uplooking", kHipoEngineAdaptive.c_str(), "auto"})
         if (value != r.default_value &&
             h.setOptionValue(name, value) == HighsStatus::kOk)
           return true;

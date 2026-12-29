@@ -6,7 +6,7 @@
 /*                                                                       */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 /**@file simplex/HighsGtluBackend.h
- * @brief gtopt-lu (gtlu) sparse LU backend for HiGHS basis factorization
+ * @brief gtlu sparse LU backend for HiGHS basis factorization
  */
 #ifndef SIMPLEX_HIGHS_GTLUBACKEND_H_
 #define SIMPLEX_HIGHS_GTLUBACKEND_H_

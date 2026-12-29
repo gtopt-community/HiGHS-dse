@@ -276,6 +276,7 @@ set(hipo_sources
     ipm/hipo/ipm/Solver.cpp
     ipm/hipo/ipm/Diagnostics.cpp
     ipm/hipo/ipm/UpLookingSolver.cpp
+    ipm/hipo/ipm/GtluSolver.cpp
     ipm/hipo_v1/ipm/IpmData.cpp
     ipm/hipo_v1/ipm/FactorHighsSolver.cpp
     ipm/hipo_v1/ipm/Control.cpp
@@ -306,6 +307,7 @@ set(hipo_headers
     ipm/hipo/ipm/Diagnostics.h
     ipm/hipo/ipm/Status.h
     ipm/hipo/ipm/UpLookingSolver.h
+    ipm/hipo/ipm/GtluSolver.h
     ipm/hipo_v1/ipm/IpmData.h
     ipm/hipo_v1/ipm/FactorHighsSolver.h
     ipm/hipo_v1/ipm/Parameters.h

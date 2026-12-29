@@ -218,6 +218,32 @@ bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
   return false;
 }
 
+bool optionHipoLdltBackendOk(const HighsLogOptions& report_log_options,
+                             const string& value) {
+  if (value == kHipoLdltNative) return true;
+  if (value == kHipoLdltGtlu || value == kHipoLdltAuto ||
+      value == kHipoLdltNativeReduced) {
+#ifdef HIGHS_WITH_GTLU
+    return true;
+#else
+    // "auto" is then always "native"
+    if (value == kHipoLdltAuto) return true;
+    highsLogUser(report_log_options, HighsLogType::kError,
+                 "Value \"%s\" for option \"%s\" is not available: HiGHS was "
+                 "built without HIGHS_WITH_GTLU\n",
+                 value.c_str(), kHipoLdltBackendString.c_str());
+    return false;
+#endif
+  }
+  highsLogUser(report_log_options, HighsLogType::kError,
+               "Value \"%s\" for %s option is not one of %s\n", value.c_str(),
+               kHipoLdltBackendString.c_str(),
+               joinOptionValues({kHipoLdltNative, kHipoLdltGtlu, kHipoLdltAuto,
+                                 kHipoLdltNativeReduced})
+                   .c_str());
+  return false;
+}
+
 bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
                               const string& name, const string& value) {
   if (value == kHighsLuBackendString) return true;
@@ -516,6 +542,9 @@ OptionStatus checkOptionValue(const HighsLogOptions& report_log_options,
       return OptionStatus::kIllegalValue;
   } else if (option.name == kHipoFactorString) {
     if (!optionHipoFactorOk(report_log_options, value))
+      return OptionStatus::kIllegalValue;
+  } else if (option.name == kHipoLdltBackendString) {
+    if (!optionHipoLdltBackendOk(report_log_options, value))
       return OptionStatus::kIllegalValue;
   } else if (option.name == kSimplexLuBackendString) {
     if (!optionSimplexLuBackendOk(report_log_options, option.name, value))

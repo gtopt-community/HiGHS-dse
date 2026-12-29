@@ -41,6 +41,14 @@ class Solver {
   Model model_;
   std::unique_ptr<LinearSolver> LS_;
   std::unique_ptr<KktMatrix> kkt_;
+
+  // FactorHighs or up-looking and their system, while the double-double
+  // factorisation of option hipo_double_double_retry, with a matrix of its own,
+  // is in use
+  std::unique_ptr<LinearSolver> native_solver_;
+  std::unique_ptr<KktMatrix> retry_kkt_;
+  std::string native_nla_;
+  bool retried_ = false;
   std::unique_ptr<Iterate> it_;
   Int m_{}, n_{};
   Int iter_{};
@@ -502,6 +510,15 @@ class Solver {
 
   isFailure initialiseLinearSolver();
   isSuccess switchToMultifrontal();
+
+  // Create the linear solver of option hipo_ldlt_backend. Returns false if
+  // FactorHighs or up-looking are to be used.
+  bool initialiseLdltBackend();
+  bool usesLdltBackend() const;
+
+  // Option hipo_double_double_retry: replace the native factorisation. Returns
+  // false if this is not possible, or was done before.
+  isSuccess retryInDoubleDouble();
   isSuccess restartWithMultifrontal();
 
   void chooseAllowedParallelism(const HighsOptions& highs_options);

@@ -16,6 +16,8 @@ struct Options {
   std::string crossover = kHighsOffString;
   std::string ordering = kHighsChooseString;
   std::string factor = kHighsChooseString;
+  std::string ldlt_backend = kHipoLdltNative;
+  bool double_double_retry = false;
 
   // Ipm parameters
   Int max_iter = kMaxIterDefault;

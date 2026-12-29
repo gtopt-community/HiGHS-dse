@@ -1,7 +1,7 @@
-# Pluggable basis LU backend (`highs` HFactor | `gtopt-lu` gtlu)
+# Pluggable basis LU backend (`highs` HFactor | `gtlu` gtlu)
 
 Base: `gtopt-1.16.1-dse.3` (`e74aa38ac4f91d39de8b9902942fb28433d0f499`).
-External LU: `gtopt-lu` (v0.4.0, `fb7e9ba1a6b67b76cd49b128f973e667fc54143b`;
+External LU: `gtlu` (v0.6.0, `70dc3e137c4184d530be2dca3955c529755a913f`;
 MIT OR Apache-2.0, namespace `gtlu`).
 
 Adds an interchangeable sparse basis LU layer for HiGHS 1.16.1 simplex
@@ -52,7 +52,7 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
     - `"refactor"`: full refactorization on every basis change (used to
       quantify the cost of refactoring where `HFactor` does Forrest–Tomlin
       updates).
-  - When built against a `gtopt-lu` that provides `GTLU_HAS_SPARSE_SOLVE`
+  - When built against a `gtlu` that provides `GTLU_HAS_SPARSE_SOLVE`
     (branch `perf/hypersparse-solve`), sparse right-hand sides go through
     `Numeric::solve_sparse` / `solve_sparse_transpose` (hypersparse reach
     on L and U, finiteness checks on the listed entries only).
@@ -99,9 +99,10 @@ rest of HiGHS. Independent of `HighsCrossoverCApi.h/.cpp` (no shared files).
 ## Build
 
 `HIGHS_WITH_GTLU` is `OFF` by default (standard build unchanged, C++11).
-When `ON`, `gtopt-lu` is built as a static PIC archive from `GTLU_SOURCE_DIR`
+When `ON`, `gtlu` is built as a static PIC archive from `GTLU_SOURCE_DIR`
 if given, otherwise fetched with `FetchContent` pinned to commit
-`fb7e9ba1a6b67b76cd49b128f973e667fc54143b` (v0.4.0).
+`70dc3e137c4184d530be2dca3955c529755a913f` (v0.6.0),
+or taken from an installation, 0.6.x, with `HIGHS_GTLU_FIND_PACKAGE=ON`.
 
 In a build without it, `setOptionValue` returns an error for the values "gtlu"
 and "gtlu_basis". The installed `HConfig.h` defines `HIGHS_WITH_GTLU` if the
@@ -110,14 +111,14 @@ library has them.
 ```bash
 CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DFAST_BUILD=ON -DBUILD_SHARED_LIBS=ON \
-  -DHIGHS_WITH_GTLU=ON -DGTLU_SOURCE_DIR=/path/to/gtopt-lu
+  -DHIGHS_WITH_GTLU=ON -DGTLU_SOURCE_DIR=/path/to/gtlu
 cmake --build build -j8 --target highs highs-bin
 
 # Unit tests
 CC=/usr/bin/gcc-15 CXX=/usr/bin/g++-15 cmake -S . -B build-test -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DALL_TESTS=ON \
   -DBUILD_SHARED_LIBS=OFF -DHIGHS_WITH_GTLU=ON \
-  -DGTLU_SOURCE_DIR=/path/to/gtopt-lu
+  -DGTLU_SOURCE_DIR=/path/to/gtlu
 cmake --build build-test -j8 --target unit_tests capi_unit_tests highs_extras
 ./build-test/bin/unit_tests "[highs_lu_backend]"
 ```
@@ -540,3 +541,16 @@ the simplex clean-up after the imprecise crossover.
    - Not yet tested here: GPU builds (`CUPDLP_GPU` / `HIPDLP_HIP`) and the
      full multi-day UC MIP through `gtopt` (only the 100k-row root LP
      relaxations `hang_q2_lp` / `min899_lp` were run).
+
+## HiPO: FGMRES instead of iterative refinement (tried and removed)
+
+FGMRES on the augmented system with as many solves as refinement (at most 3),
+adaptive engine, total HiPO time against the same factorisation with refinement
+(medians of 3 to 5 interleaved runs, 1 and 4 threads, five LPs of 10^4 to 10^5.5
+columns and one of 8e5):
+
+- FactorHighs: 0.92 to 1.13 times on the five, 1.10 to 1.12 on the large one.
+- `gtlu`: 0.91 to 1.08 on the five; 1.9 to 2.0 on the large one (166 to 168
+  iterations instead of 108, and a switch to FactorHighs), 3.0 with crossover.
+
+It minimises the 2-norm of the residual, and HiPO needs small blockwise errors.

@@ -21,6 +21,7 @@
 #include "ipm/hipo/factorhighs/FactorHighs.h"
 #include "ipm/hipo/factorhighs/FactorHighs_c_api.h"
 #include "ipm/hipo/factorhighs/GraphReduction.h"
+#include "ipm/hipo/ipm/GtluSolver.h"
 #include "ipm/hipo/ipm/Solver.h"
 #include "ipm/hipo/ipm/Status.h"
 #include "ipm/hipo_v1/ipm/Solver.h"
@@ -2209,3 +2210,602 @@ TEST_CASE("test-hipo-v1-step-within-boundary", "[highs_hipo]") {
       access(V1Regul()), access(V1NumCol()), access(V1AlphaPrimal()),
       access(V1AlphaDual()), access(V1StepSizes()));
 }
+
+// Runs HiPO on lp and returns the log
+static std::string solveLdltBackend(Highs& h, const HighsLp& lp,
+                                    const std::string& backend,
+                                    const HighsInt threads,
+                                    const std::string& engine) {
+  h.resetThreadScheduler(true);
+  h.setOptionValue("output_flag", true);
+  h.setOptionValue("log_to_console", dev_run);
+  h.setOptionValue("solver", kHipoString);
+  h.setOptionValue("hipo_engine", engine);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.setOptionValue("run_crossover", kHighsOffString);
+  h.setOptionValue("timeless_log", kHighsOnString);
+  h.setOptionValue("threads", threads);
+  REQUIRE(h.setOptionValue(kHipoLdltBackendString, backend) ==
+          HighsStatus::kOk);
+  std::string log;
+  h.setCallback([&](int callback_type, const std::string& message,
+                    const HighsCallbackOutput*, HighsCallbackInput*, void*) {
+    if (callback_type == kCallbackLogging) log += message;
+  });
+  h.startCallback(kCallbackLogging);
+  REQUIRE(h.passModel(lp) == HighsStatus::kOk);
+  h.run();
+  h.stopCallback(kCallbackLogging);
+  return log;
+}
+
+// Feasible and bounded LP: b = A * x0 with x0 between the bounds, and
+// c = A^T * y0 + z0. Many short columns, some free, one dense, and repeated
+// rows, so that the unregularised systems are singular.
+static HighsLp makeLdltLp(const HighsInt num_row, const HighsInt num_col,
+                          const HighsInt seed) {
+  HighsRandom random(seed);
+  HighsLp lp;
+  const HighsInt distinct = num_row - 3;
+  lp.num_row_ = num_row;
+  lp.num_col_ = num_col;
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.num_col_ = num_col;
+  lp.a_matrix_.num_row_ = num_row;
+  std::vector<double> activity(num_row, 0.0), y0(num_row, 0.0);
+  for (HighsInt i = 0; i < distinct; ++i) y0[i] = random.real(-1, 1);
+  for (HighsInt j = 0; j < num_col; ++j) {
+    std::set<HighsInt> rows;
+    const HighsInt len = j == 0 ? distinct : random.integer(1, 8);
+    while (static_cast<HighsInt>(rows.size()) < len)
+      rows.insert(j == 0 ? rows.size() : random.integer(0, distinct));
+    // rows distinct, ... repeat rows 0, ...
+    for (HighsInt k = 0; k < num_row - distinct; ++k)
+      if (rows.count(k)) rows.insert(distinct + k);
+    const double x0 = random.fraction() < 0.5 ? 0.0 : random.real(0, 10);
+    std::vector<double> value(num_row, 0.0);
+    double cost = 0.0;
+    for (HighsInt i : rows) {
+      value[i] = i < distinct
+                     ? random.real(-1, 1) * std::pow(10., random.integer(0, 4))
+                     : value[i - distinct];
+      lp.a_matrix_.index_.push_back(i);
+      lp.a_matrix_.value_.push_back(value[i]);
+      activity[i] += value[i] * x0;
+      cost += value[i] * y0[i];
+    }
+    lp.a_matrix_.start_.push_back(lp.a_matrix_.index_.size());
+    const bool is_free = j % 17 == 3;
+    lp.col_lower_.push_back(is_free ? -kHighsInf : 0.0);
+    lp.col_upper_.push_back(j % 5 == 1 ? 10.0 : kHighsInf);
+    if (is_free) lp.col_upper_.back() = kHighsInf;
+    lp.col_cost_.push_back(cost +
+                           (is_free || x0 > 0 ? 0.0 : random.real(0, 1)));
+  }
+  lp.row_lower_ = activity;
+  lp.row_upper_ = activity;
+  return lp;
+}
+
+TEST_CASE("test-hipo-ldlt-backend-option", "[highs_hipo]") {
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  REQUIRE(h.getOptions().hipo_ldlt_backend == kHipoLdltNative);
+  REQUIRE(h.setOptionValue(kHipoLdltBackendString, "other") ==
+          HighsStatus::kError);
+#ifdef HIGHS_WITH_GTLU
+  const HighsStatus expected = HighsStatus::kOk;
+#else
+  const HighsStatus expected = HighsStatus::kError;
+#endif
+  REQUIRE(h.setOptionValue(kHipoLdltBackendString, kHipoLdltGtlu) == expected);
+  REQUIRE(h.setOptionValue(kHipoLdltBackendString, kHipoLdltNativeReduced) ==
+          expected);
+  REQUIRE(h.setOptionValue(kHipoLdltBackendString, kHipoLdltAuto) ==
+          HighsStatus::kOk);
+
+  // v1 has only its own factorisation
+  const HighsLp lp = makeLdltLp(30, 80, 1);
+  const std::string log =
+      solveLdltBackend(h, lp, kHipoLdltAuto, 1, kHipoEngineV1);
+  REQUIRE(log.find("is ignored by hipo_engine = v1") != std::string::npos);
+  REQUIRE(log.find("LDL^T backend:") == std::string::npos);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-ldlt-backend", "[highs_hipo]") {
+  std::vector<std::string> backends = {kHipoLdltNative, kHipoLdltAuto};
+#ifdef HIGHS_WITH_GTLU
+  backends.push_back(kHipoLdltGtlu);
+  backends.push_back(kHipoLdltNativeReduced);
+#endif
+  Highs h;
+  for (HighsInt seed = 1; seed <= 3; ++seed) {
+    const HighsLp lp = makeLdltLp(60 * seed, 200 * seed, seed);
+    double objective = 0.0;
+    for (const std::string& backend : backends) {
+      CAPTURE(seed, backend);
+      const std::string log =
+          solveLdltBackend(h, lp, backend, 1, kHipoEngineAdaptive);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(log.find("Switching LDL^T backend") == std::string::npos);
+      const double value = h.getInfo().objective_function_value;
+      if (backend == kHipoLdltNative) objective = value;
+      REQUIRE(std::fabs(value - objective) <=
+              1e-6 * (1.0 + std::fabs(objective)));
+      if (backend == kHipoLdltGtlu)
+        REQUIRE(log.find("gtlu (") != std::string::npos);
+      if (backend == kHipoLdltNativeReduced)
+        REQUIRE(log.find("FactorHighs on the reduced system") !=
+                std::string::npos);
+      if (backend == kHipoLdltNative)
+        REQUIRE(log.find("LDL^T backend:") == std::string::npos);
+    }
+  }
+  h.resetThreadScheduler(true);
+}
+
+#ifdef HIGHS_WITH_GTLU
+TEST_CASE("test-hipo-ldlt-backend-instances", "[highs_hipo]") {
+  for (const std::string& backend : {kHipoLdltGtlu, kHipoLdltNativeReduced}) {
+    CAPTURE(backend);
+    Highs h;
+    h.setOptionValue("hipo_engine", kHipoEngineAdaptive);
+    h.setOptionValue(kHipoLdltBackendString, backend);
+    runHipoTest(h, "afiro.mps", -464.753);
+    runHipoTest(h, "adlittle.mps", 2.2549e5);
+    runHipoTest(h, "80bau3b.mps", 9.8722e5);
+    // separable and general quadratic objectives
+    runHipoTest(h, "qptestnw.lp", -6.4500);
+    runHipoTest(h, "qjh.lp", -5.2500);
+    runHipoTest(h, "primal1.mps", -3.501296e-2);
+    runHipoTest(h, "klein1.mps", 0, HighsModelStatus::kInfeasible, "off");
+    h.resetThreadScheduler(true);
+  }
+}
+
+TEST_CASE("test-hipo-ldlt-backend-auto", "[highs_hipo]") {
+  // auto uses gtlu if the reduction removes most columns, unless the reduced
+  // system is small or its factor close to dense
+  auto makeLp = [](HighsInt num_row, HighsInt short_columns,
+                   HighsInt long_columns, bool banded) {
+    HighsRandom random(1);
+    HighsLp lp;
+    lp.num_row_ = num_row;
+    lp.num_col_ = short_columns + long_columns;
+    lp.a_matrix_.format_ = MatrixFormat::kColwise;
+    lp.a_matrix_.num_row_ = num_row;
+    lp.a_matrix_.num_col_ = lp.num_col_;
+    lp.row_lower_.assign(num_row, 0.0);
+    for (HighsInt j = 0; j < lp.num_col_; ++j) {
+      const HighsInt len = j < short_columns ? 2 : 6;
+      std::set<HighsInt> rows;
+      rows.insert(j % num_row);
+      while (static_cast<HighsInt>(rows.size()) < len)
+        rows.insert(banded ? (j + rows.size()) % num_row
+                           : random.integer(0, num_row));
+      for (HighsInt i : rows) {
+        const double value = random.real(0.5, 2);
+        lp.a_matrix_.index_.push_back(i);
+        lp.a_matrix_.value_.push_back(value);
+        lp.row_lower_[i] += value;
+      }
+      lp.a_matrix_.start_.push_back(lp.a_matrix_.index_.size());
+      lp.col_cost_.push_back(random.real(1, 2));
+    }
+    lp.col_lower_.assign(lp.num_col_, 0.0);
+    lp.col_upper_.assign(lp.num_col_, kHighsInf);
+    lp.row_upper_.assign(num_row, kHighsInf);
+    return lp;
+  };
+  Highs h;
+  auto usesGtlu = [&](const HighsLp& lp) {
+    const std::string log =
+        solveLdltBackend(h, lp, kHipoLdltAuto, 1, kHipoEngineAdaptive);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    const bool gtlu = log.find("gtlu (") != std::string::npos;
+    const bool native = log.find("FactorHighs (auto)") != std::string::npos;
+    REQUIRE(gtlu != native);
+    return gtlu;
+  };
+  REQUIRE(usesGtlu(makeLp(5000, 10000, 0, true)));
+  // small
+  REQUIRE(!usesGtlu(makeLp(500, 1000, 0, true)));
+  // few columns to eliminate, with those of the row activities
+  REQUIRE(!usesGtlu(makeLp(2000, 1000, 5000, true)));
+  // dense factor
+  REQUIRE(!usesGtlu(makeLp(600, 4000, 3600, false)));
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-ldlt-backend-failure", "[highs_hipo]") {
+  // FactorHighs takes over if gtlu fails, in the starting point or later
+  struct FailAt {
+    explicit FailAt(HighsInt k) { hipo::GtluSolver::test_fail_at = k; }
+    ~FailAt() { hipo::GtluSolver::test_fail_at = 0; }
+  };
+  const HighsLp lp = makeLdltLp(120, 400, 2);
+  Highs h;
+  solveLdltBackend(h, lp, kHipoLdltNative, 1, kHipoEngineAdaptive);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  const double objective = h.getInfo().objective_function_value;
+  solveLdltBackend(h, lp, kHipoLdltGtlu, 1, kHipoEngineAdaptive);
+  REQUIRE(h.getInfo().ipm_iteration_count > 6);
+  for (const HighsInt fail_at : {1, 2, 6}) {
+    for (const HighsInt threads : {1, 4}) {
+      CAPTURE(fail_at, threads);
+      FailAt fail(fail_at);
+      const std::string log =
+          solveLdltBackend(h, lp, kHipoLdltGtlu, threads, kHipoEngineAdaptive);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      const std::string message = "Switching LDL^T backend to FactorHighs";
+      const size_t first = log.find(message);
+      REQUIRE(first != std::string::npos);
+      REQUIRE(log.find(message, first + 1) == std::string::npos);
+      REQUIRE(std::fabs(h.getInfo().objective_function_value - objective) <=
+              1e-6 * (1.0 + std::fabs(objective)));
+    }
+  }
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-ldlt-backend-deterministic", "[highs_hipo]") {
+  // gtlu gives the same bits for any number of threads. The LP is large enough
+  // for vector operations and panels to be shared among threads.
+  const HighsLp lp = makeLdltLp(2500, 12000, 7);
+  HighsSolution first;
+  HighsInt iterations = 0;
+  for (const HighsInt threads : {1, 2, 4}) {
+    CAPTURE(threads);
+    Highs h;
+    solveLdltBackend(h, lp, kHipoLdltGtlu, threads, kHipoEngineAdaptive);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    if (threads == 1) {
+      first = h.getSolution();
+      iterations = h.getInfo().ipm_iteration_count;
+    }
+    REQUIRE(h.getInfo().ipm_iteration_count == iterations);
+    REQUIRE(h.getSolution().col_value == first.col_value);
+    REQUIRE(h.getSolution().row_dual == first.row_dual);
+    h.resetThreadScheduler(true);
+  }
+}
+
+TEST_CASE("test-hipo-ldlt-backend-normal-equations", "[highs_hipo]") {
+  // the backends need the augmented system
+  Highs h;
+  h.setOptionValue(kHipoSystemString, kHipoNormalEqString);
+  const HighsLp lp = makeLdltLp(30, 80, 2);
+  const std::string log =
+      solveLdltBackend(h, lp, kHipoLdltGtlu, 1, kHipoEngineAdaptive);
+  REQUIRE(log.find("ignored with normal equations") != std::string::npos);
+  REQUIRE(log.find("LDL^T backend:") == std::string::npos);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-ldlt-backend-double-double", "[highs_hipo]") {
+  // Rows 2k and 2k+1 share a column that is basic in one scaling, and rows 2k+1
+  // and 2k+2 another. Everything else in the rows is far below its 1x1 pivot.
+  const hipo::Int m = 80;
+  HighsLp lp;
+  lp.num_row_ = m;
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.num_row_ = m;
+  std::vector<double> scaling, other_scaling;
+  auto column = [&](const std::vector<HighsInt>& rows, double first,
+                    double second) {
+    for (HighsInt i : rows) {
+      lp.a_matrix_.index_.push_back(i);
+      lp.a_matrix_.value_.push_back(1.0 + 0.1 * i);
+    }
+    lp.a_matrix_.start_.push_back(lp.a_matrix_.index_.size());
+    scaling.push_back(first);
+    other_scaling.push_back(second);
+  };
+  const double basic = 1e-10, nonbasic = 1e7;
+  for (HighsInt i = 0; i < m; ++i) column({i}, nonbasic, nonbasic);
+  for (HighsInt i = 0; i + 1 < m; ++i)
+    column({i, i + 1}, i % 2 ? nonbasic : basic, i % 2 ? basic : nonbasic);
+  const HighsInt n = scaling.size();
+  lp.num_col_ = lp.a_matrix_.num_col_ = n;
+  lp.col_cost_.assign(n, 1.0);
+  lp.col_lower_.assign(n, 0.0);
+  lp.col_upper_.assign(n, kHighsInf);
+  lp.row_lower_.assign(m, 1.0);
+  lp.row_upper_ = lp.row_lower_;
+
+  HighsTaskExecutor::shutdown(true);
+  highs::parallel::initialize_scheduler(1);
+  hipo::Model model;
+  REQUIRE(model.init(lp, HighsHessian()) == 0);
+  REQUIRE(model.n() == n);
+  REQUIRE(model.m() == m);
+  hipo::Options options;
+  options.ordering = kHipoAmdString;
+  options.ldlt_backend = kHipoLdltGtlu;
+  hipo::SolverControls controls;
+  controls.reg_p_factor.assign(n, 1.0);
+  controls.reg_d_factor.assign(m, 1.0);
+  hipo::Info info;
+  hipo::Logger logger;
+  hipo::Control control;
+  hipo::Iterate iterate(model, info, controls);
+  iterate.history.append();
+  hipo::KktMatrix kkt(model, controls, info, logger, options);
+  hipo::GtluSolver solver(hipo::GtluSolver::Engine::kGtlu, kkt, options, model,
+                          controls, info, iterate, logger, control);
+  REQUIRE(solver.setup() == 0);
+
+  // largest error of the solution, for a solution of ones
+  auto error = [&]() {
+    std::vector<double> bx(n, 0.0), by(m, 0.0), x(n), y(m);
+    for (HighsInt j = 0; j < n + m; ++j)
+      for (HighsInt el = kkt.ptrAS[j]; el < kkt.ptrAS[j + 1]; ++el) {
+        const HighsInt i = kkt.rowsAS[el];
+        const double v = kkt.valAS[el];
+        (i < n ? bx[i] : by[i - n]) += v;
+        if (i != j) bx[j] += v;
+      }
+    for (HighsInt j = 0; j < n; ++j) bx[j] -= controls.regP(j);
+    for (HighsInt i = 0; i < m; ++i) by[i] += controls.regD(i);
+    REQUIRE(solver.solveAS(bx, by, x, y) == 0);
+    double worst = 0.0;
+    for (double v : x) worst = std::max(worst, std::fabs(v - 1.0));
+    for (double v : y) worst = std::max(worst, std::fabs(v - 1.0));
+    return worst;
+  };
+
+  REQUIRE(solver.factorAS(scaling) == 0);
+  const double before = error();
+  // not if the factor does not fit in the memory limit
+  using Safer = hipo::LinearSolver::Safer;
+  const double memory_limit = options.memory_limit;
+  options.memory_limit = 1.0;
+  REQUIRE(solver.saferFactorisation() == Safer::kOtherSolver);
+  REQUIRE(solver.valid_);
+  options.memory_limit = memory_limit;
+
+  REQUIRE(solver.saferFactorisation() == Safer::kRefactorise);
+  REQUIRE(solver.factorAS(scaling) == 0);
+  const double after = error();
+  CAPTURE(before, after);
+  REQUIRE(before > 1e-2);
+  REQUIRE(after < 1e-6);
+  hipo::FactorInfo factor_info;
+  solver.getFactorInfo(factor_info);
+  REQUIRE(factor_info.num_neg == n);
+  REQUIRE(factor_info.num_pos == m);
+
+  // there is nothing better, and the next matrix is factorised in double
+  REQUIRE(solver.saferFactorisation() == Safer::kNone);
+  auto digits = [&](const std::vector<double>& theta) {
+    solver.clear();
+    REQUIRE(solver.factorAS(theta) == 0);
+    return error() < 1e-6;
+  };
+  REQUIRE(!digits(other_scaling));
+  // after a second failure in a row double-double stays for one more, after a
+  // third one for three more
+  for (const HighsInt more : {1, 3}) {
+    CAPTURE(more);
+    REQUIRE(solver.saferFactorisation() == Safer::kRefactorise);
+    for (HighsInt k = 0; k <= more; ++k) REQUIRE(digits(scaling));
+    REQUIRE(!digits(scaling));
+  }
+  // a plain factorisation that was not repeated starts from the beginning
+  REQUIRE(!digits(scaling));
+  REQUIRE(solver.saferFactorisation() == Safer::kRefactorise);
+  REQUIRE(digits(scaling));
+  REQUIRE(!digits(scaling));
+  // option hipo_double_double_retry stays in double-double
+  REQUIRE(solver.saferFactorisation() == Safer::kRefactorise);
+  solver.alwaysDoubleDouble();
+  for (HighsInt k = 0; k < 4; ++k) REQUIRE(digits(scaling));
+  HighsTaskExecutor::shutdown(true);
+}
+
+TEST_CASE("test-hipo-ldlt-backend-true-matrix", "[highs_hipo]") {
+  // Two equal rows: the second pivot cancels and is replaced. The matrix that
+  // refinement uses must not contain the replacement.
+  const HighsInt m = 2, n = 4;
+  HighsLp lp;
+  lp.num_row_ = lp.a_matrix_.num_row_ = m;
+  lp.num_col_ = lp.a_matrix_.num_col_ = n;
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  for (HighsInt j = 0; j < n; ++j) {
+    for (HighsInt i = 0; i < m; ++i) {
+      lp.a_matrix_.index_.push_back(i);
+      lp.a_matrix_.value_.push_back(1.0 + 0.1 * j);
+    }
+    lp.a_matrix_.start_.push_back(lp.a_matrix_.index_.size());
+  }
+  lp.col_cost_.assign(n, 1.0);
+  lp.col_lower_.assign(n, 0.0);
+  lp.col_upper_.assign(n, kHighsInf);
+  lp.row_lower_.assign(m, 1.0);
+  lp.row_upper_ = lp.row_lower_;
+
+  HighsTaskExecutor::shutdown(true);
+  highs::parallel::initialize_scheduler(1);
+  hipo::Model model;
+  REQUIRE(model.init(lp, HighsHessian()) == 0);
+  hipo::Options options;
+  options.ordering = kHipoAmdString;
+  options.ldlt_backend = kHipoLdltGtlu;
+  hipo::SolverControls controls;
+  controls.reg_p_factor.assign(n, 1.0);
+  controls.reg_d_factor.assign(m, 1.0);
+  hipo::Info info;
+  hipo::Logger logger;
+  hipo::Control control;
+  hipo::Iterate iterate(model, info, controls);
+  iterate.history.append();
+  hipo::KktMatrix kkt(model, controls, info, logger, options);
+  hipo::GtluSolver solver(hipo::GtluSolver::Engine::kGtlu, kkt, options, model,
+                          controls, info, iterate, logger, control);
+  REQUIRE(solver.setup() == 0);
+  // the rows are 1e10 times their regularisation times 1/eps
+  REQUIRE(solver.factorAS(std::vector<double>(n, 1e-18)) == 0);
+
+  std::vector<double> Rp, Rd;
+  solver.getReg(Rp, Rd);
+  for (HighsInt j = 0; j < n; ++j) REQUIRE(Rp[j] == controls.regP(j));
+  for (HighsInt i = 0; i < m; ++i) REQUIRE(Rd[i] == controls.regD(i));
+  HighsTaskExecutor::shutdown(true);
+}
+
+// Few positive variables, each in two rows: their tiny pivots spoil the rows
+// near the solution
+static HighsLp makeSpoiledLp(const HighsInt seed = 1) {
+  const HighsInt m = 60, n = 120;
+  HighsRandom random(seed);
+  HighsLp lp;
+  lp.num_row_ = m;
+  lp.num_col_ = n;
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.num_row_ = m;
+  lp.a_matrix_.num_col_ = n;
+  std::vector<double> activity(m, 0.0), y(m);
+  for (double& v : y) v = random.real(-1, 1);
+  for (HighsInt j = 0; j < n; ++j) {
+    std::set<HighsInt> rows;
+    while (rows.size() < 2) rows.insert(random.integer(0, m));
+    double x = 0.0;
+    if (random.fraction() < 0.05) {
+      x = random.real(1, 10);
+      x *= std::pow(10., random.integer(0, 3));
+    }
+    double cost = x > 0 ? 0.0 : random.real(0, 1);
+    double value = 1.0;
+    for (HighsInt i : rows) {
+      lp.a_matrix_.index_.push_back(i);
+      lp.a_matrix_.value_.push_back(value);
+      activity[i] += value * x;
+      cost += value * y[i];
+      value = -value;
+    }
+    lp.a_matrix_.start_.push_back(lp.a_matrix_.index_.size());
+    lp.col_cost_.push_back(cost);
+  }
+  lp.col_lower_.assign(n, 0.0);
+  lp.col_upper_.assign(n, kHighsInf);
+  lp.row_lower_ = activity;
+  lp.row_upper_ = activity;
+
+  return lp;
+}
+
+TEST_CASE("test-hipo-ldlt-backend-double-double-run", "[highs_hipo]") {
+  const HighsLp lp = makeSpoiledLp();
+  Highs h;
+  h.setOptionValue("log_dev_level", 1);
+  solveLdltBackend(h, lp, kHipoLdltNative, 1, kHipoEngineAdaptive);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  const double objective = h.getInfo().objective_function_value;
+  HighsSolution first;
+  for (const HighsInt threads : {1, 4}) {
+    CAPTURE(threads);
+    const std::string log =
+        solveLdltBackend(h, lp, kHipoLdltGtlu, threads, kHipoEngineAdaptive);
+    REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+    // also for errors that would not need another solver
+    const std::string message = "Safer factorisation, componentwise error ";
+    double smallest = 1.0;
+    for (size_t at = log.find(message); at != std::string::npos;
+         at = log.find(message, at + 1))
+      smallest = std::min(smallest, std::stod(log.substr(at + message.size())));
+    REQUIRE(smallest <= 1e-6);
+    REQUIRE(std::fabs(h.getInfo().objective_function_value - objective) <=
+            1e-6 * (1.0 + std::fabs(objective)));
+    if (threads == 1) first = h.getSolution();
+    REQUIRE(h.getSolution().col_value == first.col_value);
+    REQUIRE(h.getSolution().row_dual == first.row_dual);
+  }
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-ldlt-backend-double-double-too-large", "[highs_hipo]") {
+  // FactorHighs takes over if the factor is too large for double-double
+  struct MaxFlops {
+    const double old = hipo::GtluSolver::test_double_double_max_flops;
+    explicit MaxFlops(double limit) {
+      hipo::GtluSolver::test_double_double_max_flops = limit;
+    }
+    ~MaxFlops() { hipo::GtluSolver::test_double_double_max_flops = old; }
+  };
+  const HighsLp lp = makeSpoiledLp();
+  Highs h;
+  h.setOptionValue("log_dev_level", 1);
+  solveLdltBackend(h, lp, kHipoLdltNative, 1, kHipoEngineAdaptive);
+  const double objective = h.getInfo().objective_function_value;
+  MaxFlops none(1.0);
+  const std::string log =
+      solveLdltBackend(h, lp, kHipoLdltGtlu, 1, kHipoEngineAdaptive);
+  REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+  REQUIRE(std::fabs(h.getInfo().objective_function_value - objective) <=
+          1e-6 * (1.0 + std::fabs(objective)));
+  // once, after an error above 1e-6 and not before
+  const std::string message = "Safer factorisation, componentwise error ";
+  HighsInt num_messages = 0;
+  for (size_t at = log.find(message); at != std::string::npos;
+       at = log.find(message, at + 1), ++num_messages)
+    REQUIRE(std::stod(log.substr(at + message.size())) > 1e-6);
+  REQUIRE(num_messages > 0);
+  const std::string takeover = "Switching LDL^T backend to FactorHighs";
+  const size_t first = log.find(takeover);
+  REQUIRE(first != std::string::npos);
+  REQUIRE(log.find(takeover, first + 1) == std::string::npos);
+  h.resetThreadScheduler(true);
+}
+
+TEST_CASE("test-hipo-double-double-retry", "[highs_hipo]") {
+  // the native factorisation, on either system, moves to double-double
+  struct FailAt {
+    explicit FailAt(HighsInt k) { hipo::GtluSolver::test_fail_at = k; }
+    ~FailAt() { hipo::GtluSolver::test_fail_at = 0; }
+  };
+  Highs h;
+  h.setOptionValue("log_dev_level", 1);
+  REQUIRE(!h.getOptions().hipo_double_double_retry);
+  for (const std::string& system : {kHipoNormalEqString, kHipoAugmentedString})
+    for (const std::string& factor :
+         {kHipoFactorMultifrontal, kHipoFactorUplooking}) {
+      CAPTURE(system, factor);
+      // seeds with inaccurate directions: in the last iteration alone with the
+      // augmented system
+      const HighsLp lp = makeSpoiledLp(system == kHipoNormalEqString ? 1 : 2);
+      h.setOptionValue(kHipoSystemString, system);
+      h.setOptionValue(kHipoFactorString, factor);
+      h.setOptionValue(kHipoDoubleDoubleRetryString, false);
+      std::string log =
+          solveLdltBackend(h, lp, kHipoLdltNative, 1, kHipoEngineAdaptive);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+      REQUIRE(log.find("Safer factorisation") == std::string::npos);
+      const double objective = h.getInfo().objective_function_value;
+      h.setOptionValue(kHipoDoubleDoubleRetryString, true);
+      // the native factorisation comes back if double-double fails, at once or
+      // later, with the system that it had
+      for (const HighsInt fail_at : {0, 1, 2}) {
+        CAPTURE(fail_at);
+        if (fail_at == 2 && system == kHipoAugmentedString) continue;
+        FailAt fail(fail_at);
+        log = solveLdltBackend(h, lp, kHipoLdltNative, 1, kHipoEngineAdaptive);
+        REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+        // on a line of its own, besides the one of the iteration
+        const std::string message = "\nSafer factorisation, ";
+        const size_t at = log.find(message);
+        REQUIRE(at != std::string::npos);
+        // it is the last change of factorisation
+        if (fail_at == 0)
+          REQUIRE(log.find(message, at + 1) == std::string::npos);
+        REQUIRE((log.find("back to the native") != std::string::npos) ==
+                (fail_at > 0));
+        REQUIRE(std::fabs(h.getInfo().objective_function_value - objective) <=
+                1e-6 * (1.0 + std::fabs(objective)));
+      }
+    }
+  h.resetThreadScheduler(true);
+}
+#endif

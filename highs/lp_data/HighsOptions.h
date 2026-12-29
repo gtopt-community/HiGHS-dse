@@ -150,6 +150,8 @@ bool optionHipoEngineOk(const HighsLogOptions& report_log_options,
 
 bool optionHipoFactorOk(const HighsLogOptions& report_log_options,
                         const string& value);
+bool optionHipoLdltBackendOk(const HighsLogOptions& report_log_options,
+                             const string& value);
 bool optionSimplexLuBackendOk(const HighsLogOptions& report_log_options,
                               const string& name, const string& value);
 bool optionGtluOrderingOk(const HighsLogOptions& report_log_options,
@@ -355,6 +357,13 @@ const string kHipoEngineV1 = "v1";
 const string kHipoFactorString = "hipo_factor";
 const string kHipoFactorMultifrontal = "multifrontal";
 const string kHipoFactorUplooking = "uplooking";
+const string kHipoLdltBackendString = "hipo_ldlt_backend";
+const string kHipoDoubleDoubleRetryString = "hipo_double_double_retry";
+const string kHipoLdltNative = "native";
+const string kHipoLdltGtlu = "gtlu";
+const string kHipoLdltAuto = "auto";
+// for tests: the reduction of "gtlu", factorised by FactorHighs
+const string kHipoLdltNativeReduced = "native_reduced";
 
 // Strings for pluggable basis LU backend options
 const string kSimplexLuBackendString = "simplex_lu_backend";
@@ -476,6 +485,8 @@ struct HighsOptionsStruct {
   std::string hipo_parallel_type;
   std::string hipo_ordering;
   std::string hipo_factor;
+  std::string hipo_ldlt_backend;
+  bool hipo_double_double_retry;
   HighsInt hipo_block_size;
   HighsInt hipo_parallel_force;
   HighsInt hipo_parallel_forbid;
@@ -728,6 +739,8 @@ struct HighsOptionsStruct {
         hipo_parallel_type(""),
         hipo_ordering(""),
         hipo_factor(""),
+        hipo_ldlt_backend(""),
+        hipo_double_double_retry(false),
         hipo_block_size(0),
         hipo_parallel_force(0),
         hipo_parallel_forbid(0),
@@ -1857,6 +1870,25 @@ class HighsOptions : public HighsOptionsStruct {
         "or \"uplooking\"",
         advanced, &hipo_factor, kHighsChooseString);
     records.push_back(record_string);
+
+    record_string = new OptionRecordString(
+        kHipoLdltBackendString,
+        "LDL^T of HiPO (adaptive engine): \"native\", \"gtlu\" (gtlu, on "
+        "a partially reduced augmented system; requires HIGHS_WITH_GTLU=ON) "
+        "or \"auto\". It can help small and medium LPs with several threads, "
+        "and the accuracy of the solves; it does not help LPs with very large "
+        "factors, and can be slower with 1 thread. \"native_reduced\" is for "
+        "tests",
+        advanced, &hipo_ldlt_backend, kHipoLdltNative);
+    records.push_back(record_string);
+
+    record_bool = new OptionRecordBool(
+        kHipoDoubleDoubleRetryString,
+        "HiPO (adaptive engine), native LDL^T: from the first inaccurate "
+        "direction on, factorise in double-double with gtlu, unless the "
+        "factor needs too many operations. Requires HIGHS_WITH_GTLU=ON",
+        advanced, &hipo_double_double_retry, false);
+    records.push_back(record_bool);
 
     record_int = new OptionRecordInt(
         "hipo_block_size", "Block size for dense linear algebra within HiPO",

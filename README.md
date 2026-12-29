@@ -71,6 +71,52 @@ Known limit of `v1`: on a few small LPs with badly scaled coefficients (5 of
 4000 random ones) a NaN in the direction ends the solve with an error;
 `adaptive` solves them.
 
+LDL^T of HiPO (`adaptive` engine, not in a release yet): `hipo_ldlt_backend` (default
+**native**: FactorHighs) = `gtlu` uses gtlu, in a build with
+`-DHIGHS_WITH_GTLU=ON`. It eliminates the columns of the augmented system with
+at most 4 entries before the analyse phase, and factorises what is left with
+1x1 and 2x2 pivots; results do not depend on the number of threads. Refinement
+uses the matrix without the pivots that gtlu replaces. If it leaves the first
+direction of an iteration with a blockwise error above 1e-12, or a componentwise
+error above 1e-6, the direction is computed again with a factorisation in
+double-double (logged with `log_dev_level` = 1), and the next factorisation is
+plain again; where that fails again and again, double-double stays for longer. If the factor needs more than 3e9 operations, there is no
+double-double, and FactorHighs takes over from the first direction with an error
+above 1e-6 on.
+`auto` uses gtlu when at least half of the columns have at most 4 entries, the
+reduced system has at least 4000 rows and the factor at most a fifth of the
+entries of a dense Cholesky factor of the normal equations. The rule is symbolic: no times are measured.
+`hipo_double_double_retry` (default **off**; same build) does this for FactorHighs:
+from the first direction with an error above 1e-6 on, gtlu factorises in
+double-double, below the same number of operations. If that fails, or the
+iterations stop making progress, FactorHighs comes back.
+
+When `hipo_ldlt_backend` = `gtlu` or `auto` helps. Measured on dse.8
+against `native` (`adaptive` engine); only the last row was repeated on
+dse.11. The machine was shared, so there is one rule for all times: only
+repetitions in which other work disturbed none of the variants count; the
+median per LP is taken, then the sum; an LP without such a repetition has no
+valid time and is left out. Cycles are user CPU cycles of the whole solve,
+median of all repetitions of every LP; they vary by 8 to 18 % with the load.
+IPM time is that of HiPO without crossover.
+
+| LPs | threads | effect |
+|---|---|---|
+| 79 LPs of power systems and MIPLIB, used during development | 4 | 28 % fewer cycles in total, fewer on 61 of the 79; on the 64 with a valid time, IPM 181 s instead of 244 s, whole solve 278 s instead of 388 s |
+| 12 of them, unit commitment relaxations of one day | 4 | 29 % fewer cycles in total, fewer on all 12; only 4 have a valid time: IPM 65 s instead of 72 s, less on 2 of the 4 |
+| 36 other power system LPs, not used before | 4 | on the 33 with a valid time, IPM 50 s instead of 85 s, whole solve 89 s instead of 127 s; IPM is faster on 27 and slower on 4, on one of them 1.6 times |
+| 3 unit commitment relaxations of one day | 1 | **slower**: 13 to 15 % more CPU cycles |
+| 2 unit commitment relaxations of 168 hours, 0.8 million rows | 4 | **no gain**: cycles of the whole solve 9 % lower on one, 1 % higher on the other; on dse.11 9 % lower and 4 % higher |
+
+- It helps small and medium LPs with 4 threads, and it helps accuracy: on the
+  one-day relaxations with 1 thread 2 or 3 directions stay inaccurate instead
+  of 31 to 41. One LP on which `native` stops making progress is solved.
+- It does not help LPs whose factor needs more than 3e9 operations. There
+  FactorHighs takes over at the first inaccurate direction (iterations 44 and
+  30 of the two 168-hour relaxations on dse.8), and most of the solve is `native`.
+- With 1 thread, compare on your own LPs first.
+- It is not faster on every LP, so `native` stays the default.
+
 Crossover shortcut (`adaptive` engine; since dse.5, on by default except in
 dse.10): when HiPO stops optimal but its infeasibility after dropping to
 complementarity is above `start_crossover_tolerance`, IPX iterates (with its

@@ -77,6 +77,8 @@ inline ActionProperties actionProperties(RecoveryAction action) {
 // Actions that the current linear solver allows.
 struct SolverCapabilities {
   bool can_switch = false;
+  // switch only when all else has failed
+  bool can_switch_last = false;
   bool can_drop_pivots = false;
   bool can_decrease_reg = false;
 };

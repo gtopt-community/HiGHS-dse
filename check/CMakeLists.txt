@@ -127,8 +127,14 @@ if ((NOT FAST_BUILD OR ALL_TESTS) AND NOT (BUILD_EXTRA_UNIT_ONLY))
   if (FAST_BUILD)
     target_link_libraries(unit_tests highs Catch)
     if(HIGHS_WITH_GTLU)
+      # an installed gtlu (HIGHS_GTLU_FIND_PACKAGE) has no target "gtlu"
+      if(TARGET gtlu)
+        set(_gtlu_version "$<TARGET_PROPERTY:gtlu,VERSION>")
+      else()
+        set(_gtlu_version "${gtlu_VERSION}")
+      endif()
       set_source_files_properties(TestLuBackend.cpp PROPERTIES
-        COMPILE_DEFINITIONS "GTLU_EXPECTED_VERSION=\"$<TARGET_PROPERTY:gtlu,VERSION>\"")
+        COMPILE_DEFINITIONS "GTLU_EXPECTED_VERSION=\"${_gtlu_version}\"")
     endif()
 
     if (CUPDLP_GPU)
