@@ -1199,16 +1199,9 @@ HighsStatus HEkk::solveStalledLp() {
     return_status = interpretCallStatus(options_->log_options, call_status,
                                         HighsStatus::kOk, "HEkkPrimal::solve");
     if (return_status == HighsStatus::kError) continue;
-    if (model_status_ == HighsModelStatus::kInfeasible) {
-      if (proofFromPrimalPhase1()) break;
-      // Primal simplex can wrongly find an LP with very large primal values
-      // infeasible
-      model_status_ = HighsModelStatus::kUnknown;
-      return_status = HighsStatus::kWarning;
-    } else if (model_status_ != HighsModelStatus::kUnbounded &&
-               model_status_ != HighsModelStatus::kUnknown) {
+    if (model_status_ != HighsModelStatus::kUnbounded &&
+        model_status_ != HighsModelStatus::kUnknown)
       break;
-    }
   }
   return return_status;
 }
@@ -1218,6 +1211,8 @@ bool HEkk::proofFromPrimalPhase1() {
   HVector ray;
   ray.setup(lp_.num_row_);
   ray.clear();
+  // Without bound perturbation, as in the claim to be proved
+  assert(!info_.bounds_shifted && !info_.bounds_perturbed);
   for (HighsInt iRow = 0; iRow < lp_.num_row_; iRow++) {
     const double value = info_.baseValue_[iRow];
     const double tolerance = options_->primal_feasibility_tolerance;
@@ -1229,8 +1224,13 @@ bool HEkk::proofFromPrimalPhase1() {
     ray.index[ray.count++] = iRow;
   }
   btran(ray, 1.0);
+  ray.count = 0;
+  for (HighsInt iRow = 0; iRow < lp_.num_row_; iRow++)
+    if (ray.array[iRow]) ray.index[ray.count++] = iRow;
+  HVector ray_copy = ray;
   clearImpliedBoundProof();
-  const bool proven = proofWithImpliedBounds(ray);
+  const bool proven = proofOfPrimalInfeasibility(ray_copy, 1, kNoRayIndex) ||
+                      proofWithImpliedBounds(ray);
   clearImpliedBoundProof();
   return proven;
 }

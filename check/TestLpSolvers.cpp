@@ -1668,7 +1668,7 @@ TEST_CASE("infeasible-needs-proof-within-tolerance", "[highs_lp_solver]") {
     for (const std::string& presolve : {kHighsOffString}) {
       for (const HighsInt scale : {0, 2}) {
         for (const HighsInt strategy :
-             {kSimplexStrategyDual}) {
+             {kSimplexStrategyDual, kSimplexStrategyPrimal}) {
           CAPTURE(delta, presolve, scale, strategy);
           Highs h;
           h.setOptionValue("output_flag", dev_run);
