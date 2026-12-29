@@ -61,14 +61,18 @@ inline HighsStatus returnFromSolveLpSimplex(HighsLpSolverObject& solver_object,
   // Ensure that the incumbent LP is neither moved, nor scaled
   assert(!incumbent_lp.is_moved_);
   assert(!incumbent_lp.is_scaled_);
+  // If the LU backend failed and the LP isn't solved, it can be solved again
+  // with HFactor
+  solver_object.lu_backend_failed_ =
+      (return_status == HighsStatus::kError ||
+       solver_object.model_status_ == HighsModelStatus::kUnknown) &&
+      ekk_instance.nativeLuOnly() && !solver_object.native_lu_only_;
   // Cannot expect any more with an error return, and safer to clear
   // HEkk than try to retain any data
   if (return_status == HighsStatus::kError) {
     // An error must not be reported as a model that has not been solved
     if (solver_object.model_status_ == HighsModelStatus::kNotset)
       solver_object.model_status_ = HighsModelStatus::kSolveError;
-    solver_object.lu_backend_failed_ =
-        ekk_instance.nativeLuOnly() && !solver_object.native_lu_only_;
     ekk_instance.clear();
     return return_status;
   }
