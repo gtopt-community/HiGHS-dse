@@ -53,6 +53,11 @@ private:
     // exceeds kDivergeTol times the smallest complementarity gap of all
     // iterates so far.
     static constexpr double kDivergeTol = 1e6;
+    // The IPM stops with no progress if no measure of progress falls below 0.9
+    // times its reference value in this number of iterations. With steps of at
+    // least 0.05 (shorter ones are bad iterations) a residual falls to less
+    // than 0.08 times its value in 50 iterations.
+    static constexpr Int kMaxStalledIter = 50;
 
     void ComputeStartingPoint();
     void Predictor(Step& step);
@@ -78,6 +83,13 @@ private:
                            const double* sl, const double* su, Step& lhs);
     void PrintOutput();
 
+    // Updates the reference values for the progress of the IPM and
+    // num_stalled_iter_.
+    void UpdateProgress(bool reset = false);
+
+    // Returns true if all components of step are finite.
+    static bool StepIsFinite(const Step& step);
+
     const Control& control_;
     KKTSolver* kkt_{nullptr};
     Iterate* iterate_{nullptr};
@@ -89,6 +101,12 @@ private:
     Int num_bad_iter_{0};
     // Smallest complementarity gap of all iterates so far.
     double best_complementarity_{0.0};
+
+    // Complementarity and residuals at the last progress, see UpdateProgress().
+    Int num_stalled_iter_{0};
+    double progress_complementarity_{0.0};
+    double progress_presidual_{0.0};
+    double progress_dresidual_{0.0};
 
     Int maxiter_{-1};
     Int max_optimal_iter_{-1};

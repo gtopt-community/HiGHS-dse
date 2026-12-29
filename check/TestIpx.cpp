@@ -1,9 +1,12 @@
+#include <algorithm>
+#include <limits>
 #include <set>
 
 #include "HCheckConfig.h"
 #include "HConfig.h"
 #include "Highs.h"
 #include "catch.hpp"
+#include "ipm/ipx/ipm.h"
 #include "ipm/ipx/ipx_status.h"
 #include "ipm/ipx/lp_solver.h"
 #include "lp_data/HConst.h"
@@ -11,6 +14,7 @@
 #include "lp_data/HighsLp.h"
 #include "lp_data/HighsStatus.h"
 #include "parallel/HighsParallel.h"
+#include "util/HighsRandom.h"
 
 // Example for using IPX from its C++ interface. The program solves the Netlib
 // problem afiro.
@@ -450,6 +454,198 @@ TEST_CASE("test-ipm-interrupt-in-crossover", "[highs_ipx]") {
         REQUIRE(status != HighsStatus::kError);
         REQUIRE(h.getModelStatus() == HighsModelStatus::kInterrupt);
       }
+    }
+  }
+}
+
+// Each period has a load, whose supply has the value huge, and generators with
+// normal costs. Storage links the periods.
+static HighsLp hugeValueLp(const HighsInt num_period,
+                           const HighsInt num_generator, const double huge,
+                           const HighsInt seed) {
+  HighsRandom random(seed);
+  HighsLp lp;
+  lp.num_row_ = num_period;
+  lp.row_lower_.assign(num_period, 0.0);
+  lp.row_upper_.assign(num_period, kHighsInf);
+  lp.a_matrix_.format_ = MatrixFormat::kColwise;
+  lp.a_matrix_.num_row_ = num_period;
+  auto addCol = [&](double cost, double upper,
+                    const std::vector<std::pair<HighsInt, double>>& entries) {
+    lp.col_cost_.push_back(cost);
+    lp.col_lower_.push_back(0.0);
+    lp.col_upper_.push_back(upper);
+    for (const auto& entry : entries) {
+      lp.a_matrix_.index_.push_back(entry.first);
+      lp.a_matrix_.value_.push_back(entry.second);
+    }
+    lp.a_matrix_.start_.push_back(lp.a_matrix_.index_.size());
+    lp.num_col_++;
+    lp.a_matrix_.num_col_++;
+  };
+  for (HighsInt t = 0; t < num_period; ++t) {
+    const double load = 10.0 * random.integer(8, 22);
+    lp.offset_ += huge * load;
+    addCol(-huge, load, {{t, -1.0}});
+    for (HighsInt g = 0; g < num_generator; ++g) {
+      const double cost = 10.0 * random.integer(0, 16);
+      addCol(cost, 10.0 * random.integer(3, 21), {{t, 1.0}});
+    }
+    if (t + 1 < num_period) addCol(1.0, 40.0, {{t, -1.0}, {t + 1, 1.0}});
+  }
+  return lp;
+}
+
+TEST_CASE("ipx-no-endless-iterations", "[highs_ipx]") {
+  // Rounding of the huge cost keeps the objective gap above its tolerance,
+  // while the residuals and the complementarity stop to fall. The steps are
+  // not short, but not long either, so no iteration is a bad one.
+  const HighsInt max_iter = 500;
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("solver", kIpxString);
+  h.setOptionValue("presolve", kHighsOffString);
+  HighsInt num_iter = 0;
+  HighsInt num_endless = 0;
+  h.setCallback([&](int, const std::string&, const HighsCallbackOutput* out,
+                    HighsCallbackInput* in, void*) {
+    num_iter = std::max(num_iter, HighsInt(out->ipm_iteration_count));
+    // the value stays from the last call, also if that was in another run
+    in->user_interrupt = num_iter > max_iter;
+  });
+  h.startCallback(kCallbackIpmInterrupt);
+  for (const HighsInt num_period : {1, 2, 4, 12}) {
+    for (const HighsInt num_generator : {4, 6}) {
+      for (const double exponent : {50.0, 63.0}) {
+        for (HighsInt seed = 1; seed <= 20; ++seed) {
+          CAPTURE(num_period, num_generator, exponent, seed);
+          num_iter = 0;
+          h.passModel(hugeValueLp(num_period, num_generator,
+                                  std::pow(2.0, exponent), seed));
+          h.run();
+          if (num_iter > max_iter) {
+            num_endless++;
+            continue;
+          }
+          // the clean-up with simplex solves the LP
+          REQUIRE(h.getModelStatus() == HighsModelStatus::kOptimal);
+        }
+      }
+    }
+  }
+  REQUIRE(num_endless == 0);
+}
+
+namespace {
+// Gives a direction of the Newton system that depends on the test
+class TestKKTSolver : public ipx::KKTSolver {
+ public:
+  explicit TestKKTSolver(double value) : value_(value) {}
+
+ private:
+  void _Factorize(ipx::Iterate*, ipx::Info* info) override {
+    info->errflag = 0;
+  }
+  void _Solve(const ipx::Vector&, const ipx::Vector&, double, ipx::Vector& x,
+              ipx::Vector& y, ipx::Info* info) override {
+    x = value_;
+    y = value_;
+    info->errflag = 0;
+  }
+  ipx::Int _iter() const override { return 0; }
+  double value_;
+};
+}  // namespace
+
+TEST_CASE("ipx-direction-without-progress", "[highs_ipx]") {
+  // The IPM must end, without an iteration limit, if the directions are not
+  // finite, or if they give no progress
+  highs::parallel::initialize_scheduler();
+  HighsCallback callback(nullptr);
+  ipx::Control control;
+  ipx::Parameters parameters;
+  parameters.display = 0;
+  parameters.highs_logging = false;
+  parameters.time_limit = kHighsInf;
+  control.parameters(parameters);
+  control.callback(&callback);
+  ipx::Model model;
+  REQUIRE(model.Load(control, num_constr, num_var, Ap, Ai, Ax, rhs, constr_type,
+                     offset, obj, lb, ub) == 0);
+  const ipx::Int dim = model.rows() + model.cols();
+  for (const double value :
+       {std::numeric_limits<double>::quiet_NaN(), kHighsInf, 0.0}) {
+    CAPTURE(value);
+    ipx::Vector x(dim), xl(dim), xu(dim), zl(dim), zu(dim), y(model.rows());
+    for (ipx::Int j = 0; j < dim; ++j) {
+      const bool has_lb = std::isfinite(model.lb(j));
+      const bool has_ub = std::isfinite(model.ub(j));
+      xl[j] = has_lb ? 1.0 : INFINITY;
+      xu[j] = has_ub ? 1.0 : INFINITY;
+      zl[j] = has_lb ? 1.0 : 0.0;
+      zu[j] = has_ub ? 1.0 : 0.0;
+    }
+    ipx::Iterate iterate(model);
+    iterate.Initialize(x, xl, xu, y, zl, zu);
+    ipx::Info info;
+    TestKKTSolver kkt(value);
+    ipx::IPM ipm(control);
+    ipm.maxiter(100000);
+    ipm.Driver(&kkt, &iterate, &info);
+    REQUIRE(info.status_ipm == IPX_STATUS_no_progress);
+    REQUIRE(info.iter <= 100);
+    REQUIRE(std::isfinite(iterate.pobjective()));
+    REQUIRE(std::isfinite(iterate.dobjective()));
+    REQUIRE(std::isfinite(iterate.complementarity()));
+  }
+}
+
+TEST_CASE("ipx-interrupt-at-each-check", "[highs_ipx]") {
+  // The interrupt is checked in each iteration of the IPM and of its centring,
+  // and in crossover. An interrupt at any check ends the solve.
+  Highs h;
+  h.setOptionValue("output_flag", dev_run);
+  h.setOptionValue("solver", kIpxString);
+  h.setOptionValue("presolve", kHighsOffString);
+  h.readModel(std::string(HIGHS_DIR) + "/check/instances/adlittle.mps");
+  std::vector<HighsInt> iterations;
+  HighsInt stop_at = -1;
+  bool stopped = false;
+  h.setCallback([&](int, const std::string&, const HighsCallbackOutput* out,
+                    HighsCallbackInput* in, void*) {
+    REQUIRE(!stopped);
+    stopped = HighsInt(iterations.size()) == stop_at;
+    in->user_interrupt = stopped;
+    iterations.push_back(out->ipm_iteration_count);
+  });
+  h.startCallback(kCallbackIpmInterrupt);
+  for (const bool centring : {false, true}) {
+    CAPTURE(centring);
+    h.setOptionValue("run_centring", centring);
+    h.setOptionValue("run_crossover",
+                     centring ? kHighsOffString : kHighsOnString);
+    iterations.clear();
+    stop_at = -1;
+    stopped = false;
+    h.clearSolver();
+    h.run();
+    const std::vector<HighsInt> all = iterations;
+    const HighsInt num_iter = h.getInfo().ipm_iteration_count;
+    REQUIRE(num_iter > 0);
+    for (HighsInt iter = 0; iter < num_iter; ++iter)
+      REQUIRE(std::count(all.begin(), all.end(), iter) > 0);
+    // The checks of crossover have no iteration count
+    if (!centring) REQUIRE(all.back() == -1);
+    const HighsInt num_check = all.size();
+    for (HighsInt k = 0; k < num_check; k += 1 + num_check / 40) {
+      CAPTURE(k, num_check);
+      iterations.clear();
+      stop_at = k;
+      stopped = false;
+      h.clearSolver();
+      h.run();
+      REQUIRE(stopped);
+      REQUIRE(h.getModelStatus() == HighsModelStatus::kInterrupt);
     }
   }
 }

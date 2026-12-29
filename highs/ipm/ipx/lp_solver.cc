@@ -143,8 +143,10 @@ bool LpSolver::NoProgressCrossover(const bool run_crossover_not_off) {
     if (!iterate_ || !basis_) return false;
     std::stringstream h_logging_stream;
     const double tol = control_.no_progress_crossover_tol();
+    // The residuals of an iterate with NaN may look small.
     const bool small_residuals = info_.rel_presidual <= tol &&
-                                 info_.rel_dresidual <= tol;
+                                 info_.rel_dresidual <= tol &&
+                                 std::isfinite(info_.rel_objgap);
     h_logging_stream << "IPM made no progress: relative residuals primal "
                      << sci2(info_.rel_presidual) << ", dual "
                      << sci2(info_.rel_dresidual) << ", objective gap "
