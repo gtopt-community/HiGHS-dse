@@ -600,6 +600,61 @@ TEST_CASE("ipx-direction-without-progress", "[highs_ipx]") {
   }
 }
 
+TEST_CASE("ipx-implied-variable-dual-sign", "[highs_ipx]") {
+  // The dual of a variable that is implied at a bound is computed from its
+  // reduced cost. It must not be negative if the reduced cost has the wrong
+  // sign
+  ipx::Control control;
+  ipx::Parameters parameters;
+  parameters.display = 0;
+  parameters.highs_logging = false;
+  control.parameters(parameters);
+  ipx::Model model;
+  REQUIRE(model.Load(control, num_constr, num_var, Ap, Ai, Ax, rhs, constr_type,
+                     offset, obj, lb, ub) == 0);
+  const ipx::Int dim = model.rows() + model.cols();
+  HighsInt num_right = 0;
+  HighsInt num_wrong = 0;
+  for (const double dual : {-1e3, 1e3}) {
+    for (const bool at_lb : {true, false}) {
+      for (ipx::Int k = 0; k < dim; ++k) {
+        CAPTURE(dual, at_lb, k);
+        if (!std::isfinite(at_lb ? model.lb(k) : model.ub(k))) continue;
+        ipx::Vector x(dim), xl(dim), xu(dim), zl(dim), zu(dim), y(model.rows());
+        y = dual;
+        for (ipx::Int j = 0; j < dim; ++j) {
+          const bool has_lb = std::isfinite(model.lb(j));
+          const bool has_ub = std::isfinite(model.ub(j));
+          xl[j] = has_lb ? 1.0 : INFINITY;
+          xu[j] = has_ub ? 1.0 : INFINITY;
+          zl[j] = has_lb ? 1.0 : 0.0;
+          zu[j] = has_ub ? 1.0 : 0.0;
+        }
+        ipx::Iterate iterate(model);
+        iterate.Initialize(x, xl, xu, y, zl, zu);
+        if (at_lb)
+          iterate.make_implied_lb(k);
+        else
+          iterate.make_implied_ub(k);
+        iterate.Postprocess();
+        const double reduced_cost =
+            model.c(k) - ipx::DotColumn(model.AI(), k, iterate.y());
+        const bool right = at_lb ? reduced_cost >= 0 : reduced_cost <= 0;
+        (right ? num_right : num_wrong)++;
+        const double bound_dual = at_lb ? iterate.zl(k) : iterate.zu(k);
+        REQUIRE(bound_dual == (right ? std::fabs(reduced_cost) : 0.0));
+        REQUIRE((at_lb ? iterate.zu(k) : iterate.zl(k)) == 0.0);
+        // Crossover starts from this point
+        ipx::Vector z(dim);
+        iterate.DropToComplementarity(x, y, z);
+        REQUIRE((at_lb ? z[k] >= 0 : z[k] <= 0));
+      }
+    }
+  }
+  REQUIRE(num_right > 0);
+  REQUIRE(num_wrong > 0);
+}
+
 TEST_CASE("ipx-interrupt-at-each-check", "[highs_ipx]") {
   // The interrupt is checked in each iteration of the IPM and of its centring,
   // and in crossover. An interrupt at any check ends the solve.

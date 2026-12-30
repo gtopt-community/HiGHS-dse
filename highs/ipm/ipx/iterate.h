@@ -119,13 +119,15 @@ public:
     //                    coefficient of variable j in the remaining LP becomes
     //                    c[j]-zl[j]+zu[j].
     //                    Postprocess() sets x[j]=lb[j], zu[j]=0 and computes
-    //                    zl[j] to satisfy dual feasibility.
+    //                    zl[j]>=0 to satisfy dual feasibility, if the
+    //                    reduced cost has the sign for it, else zl[j]=0.
     // make_implied_ub(j) ub[j] must be finite.
     //                    The method leaves zl[j] and zu[j] unchanged. The cost
     //                    coefficient of variable j in the remaining LP becomes
     //                    c[j]-zl[j]+zu[j].
     //                    Postprocess() sets x[j]=ub[j], zl[j]=0 and computes
-    //                    zu[j] to satisfy dual feasibility.
+    //                    zu[j]>=0 to satisfy dual feasibility, if the
+    //                    reduced cost has the sign for it, else zu[j]=0.
     // make_implied_eq(j) must have lb[j]==ub[j].
     //                    The method sets zl[j]=0 and zu[j]=0.
     //                    Postprocess sets x[j]=lb[j] and chooses either zl[j]
