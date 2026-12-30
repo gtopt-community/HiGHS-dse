@@ -1,4 +1,4 @@
-## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.11)
+## gtopt fork — DSE weight carry-over (gtopt-1.16.1-dse.12)
 
 This branch carries experimental patches on top of upstream HiGHS 1.16.1
 (base `ae2dc9ee9`) so that dual steepest edge (DSE) weights - recomputed
@@ -71,7 +71,7 @@ Known limit of `v1`: on a few small LPs with badly scaled coefficients (5 of
 4000 random ones) a NaN in the direction ends the solve with an error;
 `adaptive` solves them.
 
-LDL^T of HiPO (`adaptive` engine, not in a release yet): `hipo_ldlt_backend` (default
+LDL^T of HiPO (`adaptive` engine, since dse.12): `hipo_ldlt_backend` (default
 **native**: FactorHighs) = `gtlu` uses gtlu, in a build with
 `-DHIGHS_WITH_GTLU=ON`. It eliminates the columns of the augmented system with
 at most 4 entries before the analyse phase, and factorises what is left with
@@ -80,9 +80,9 @@ uses the matrix without the pivots that gtlu replaces. If it leaves the first
 direction of an iteration with a blockwise error above 1e-12, or a componentwise
 error above 1e-6, the direction is computed again with a factorisation in
 double-double (logged with `log_dev_level` = 1), and the next factorisation is
-plain again; where that fails again and again, double-double stays for longer. If the factor needs more than 3e9 operations, there is no
-double-double, and FactorHighs takes over from the first direction with an error
-above 1e-6 on.
+plain again; where that fails again and again, double-double stays for longer.
+If the factor needs more than 3e9 operations, there is no double-double, and
+FactorHighs takes over from the first direction with an error above 1e-6 on.
 `auto` uses gtlu when at least half of the columns have at most 4 entries, the
 reduced system has at least 4000 rows and the factor at most a fifth of the
 entries of a dense Cholesky factor of the normal equations. The rule is symbolic: no times are measured.
@@ -289,6 +289,40 @@ Other changes of dse.10. These have no option, except where one is named:
   `libopenblas.so.0` could take the place of the one of the system.
 - With `log_dev_level` > 0, the log has the cost and the yield of each round of
   root separation, and a line per sub-MIP.
+
+Changes of dse.12. The defaults of the solvers stay; what changes by default is
+how a solve ends:
+
+- "Infeasible" for an LP needs a proof that holds within the feasibility
+  tolerance: see "Infeasible LPs" above. An infeasible LP can take a second,
+  short solve (`confirm_presolve_infeasible`).
+- After simplex has gone on from a numerical failure, "Optimal" needs the
+  tolerances themselves, not 100 times them: such a solve can end "Unknown"
+  where another result would have been doubtful.
+
+Fixes (the faults marked * are also in HiGHS 1.16.1):
+
+- * HiPO with `hipo_engine` = `v1` and IPX could iterate without end on LPs with
+  a very large cost (2^46 or more) next to normal ones. They now stop after 50
+  iterations in which neither the complementarity nor an infeasibility above
+  its tolerance falls by 10 %. No rule depends on time.
+- * A HiPO step could go just past the boundary and end the solve with "Iterate
+  has negative component".
+- * Feasible LPs, and nodes of a MIP, with equality rows that are dependent but
+  for rounding could be reported infeasible.
+- * MIP presolve could fix columns that a row with small coefficients lets move:
+  a MIP with coefficients of 1e-8 ended "Optimal" with 4 instead of 3.5.
+- A singular basis in simplex ended the solve with "Solve error" or "Not Set"
+  for a valid LP; simplex now goes on.
+- An interrupt set by a callback in one run also stopped all later runs of the
+  same `Highs` object.
+- IPX and HiPO check for an interrupt more often.
+- The dual of a variable that IPX had taken as fixed at a bound could be
+  negative by rounding.
+
+New options, all off or `native` by default: `hipo_ldlt_backend` and
+`hipo_double_double_retry`, see above. They need gtlu 0.6.0, which the build
+fetches.
 
 Changes of dse.11. Two defaults are new:
 

@@ -12,6 +12,6 @@
 #ifndef LP_DATA_HIGHS_FORK_RELEASE_H_
 #define LP_DATA_HIGHS_FORK_RELEASE_H_
 
-#define HIGHS_FORK_RELEASE "dse.11"
+#define HIGHS_FORK_RELEASE "dse.12"
 
 #endif
