@@ -545,9 +545,9 @@ TEST_CASE("highs-callback-interrupt-not-kept", "[highs_callback]") {
       {kIpxString, "adlittle", kCallbackIpmInterrupt},
       {kHiPdlpString, "adlittle", kCallbackPdlpInterrupt},
       {kHighsChooseString, "flugpl", kCallbackMipInterrupt}};
-#ifdef HIPO
-  cases.push_back({kHipoString, "adlittle", kCallbackIpmInterrupt});
-#endif
+  // Without the library of HiPO, "hipo" is solved with simplex
+  if (HighsExternalApi::isAvailable<HighsExtras::hipo>())
+    cases.push_back({kHipoString, "adlittle", kCallbackIpmInterrupt});
   for (const Case& test : cases) {
     CAPTURE(test.solver, test.model);
     Highs highs;
