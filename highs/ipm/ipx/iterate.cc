@@ -314,13 +314,16 @@ void Iterate::Postprocess() {
                 x_[j] = lb[j];
                 break;
             case StateDetail::IMPLIED_LB:
-                zl_[j] = z;
+                // gtopt fork: z can have the wrong sign, for example by
+                // rounding when the costs are huge. Then zl[j] is zero and z
+                // is a dual residual.
+                zl_[j] = std::max(z, 0.0);
                 zu_[j] = 0.0;
                 x_[j] = lb[j];
                 break;
             case StateDetail::IMPLIED_UB:
                 zl_[j] = 0.0;
-                zu_[j] = -z;
+                zu_[j] = std::max(-z, 0.0);  // as for IMPLIED_LB
                 x_[j] = ub[j];
                 break;
             default:
