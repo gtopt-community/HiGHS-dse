@@ -573,8 +573,13 @@ TEST_CASE("ipx-direction-without-progress", "[highs_ipx]") {
   REQUIRE(model.Load(control, num_constr, num_var, Ap, Ai, Ax, rhs, constr_type,
                      offset, obj, lb, ub) == 0);
   const ipx::Int dim = model.rows() + model.cols();
-  for (const double value :
-       {std::numeric_limits<double>::quiet_NaN(), kHighsInf, 0.0}) {
+  std::vector<double> values{0.0};
+#ifdef NDEBUG
+  // IPX asserts that its directions are finite
+  values.push_back(std::numeric_limits<double>::quiet_NaN());
+  values.push_back(kHighsInf);
+#endif
+  for (const double value : values) {
     CAPTURE(value);
     ipx::Vector x(dim), xl(dim), xu(dim), zl(dim), zu(dim), y(model.rows());
     for (ipx::Int j = 0; j < dim; ++j) {
